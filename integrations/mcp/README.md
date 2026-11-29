@@ -15,7 +15,7 @@ pipx install "codebase-map[mcp]"
 cbm-mcp           # stdio server — blocks silently (this is correct)
 ```
 
-The `[mcp]` extra pulls in `mcp>=1.27.0` alongside CBM. The `cbm-mcp` entry
+The `[mcp]` extra pulls in `mcp>=1.27.0,<2` alongside CBM. The `cbm-mcp` entry
 point lands on your `PATH`.
 
 Verify the entry point:

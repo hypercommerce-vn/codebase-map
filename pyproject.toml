@@ -36,7 +36,9 @@ dev = [
     "flake8>=7.0",
 ]
 mcp = [
-    "mcp>=1.27.0",
+    # HC-AI | ticket: FDD-TOOL-CODEMAP — mcp 2.x removed Server.list_tools /
+    # call_tool decorators; mcp_server/server.py targets the 1.x low-level API.
+    "mcp>=1.27.0,<2",
 ]
 
 [project.urls]
