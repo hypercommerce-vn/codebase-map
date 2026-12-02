@@ -5,11 +5,23 @@ description: "Usage: /cbm-diff [git-ref] — generate PR impact report for this 
 
 Produce a Markdown PR-body section describing what this branch changed, using dual-snapshot diff when possible and git-diff as fallback.
 
-Default base ref: `main`. Override with `$ARGUMENTS`, e.g. `/cbm-diff develop`.
+Base ref: `$ARGUMENTS` if given, e.g. `/cbm-diff develop`. Otherwise the repo's default branch is auto-detected (see step 1).
 
 ## Steps
 
-1. **Resolve base ref.** `BASE_REF=${ARGUMENTS:-main}` conceptually — use `main` if the user passed nothing.
+1. **Resolve base ref.** If the user passed `$ARGUMENTS`, use it as `BASE_REF` as-is. Otherwise auto-detect the default branch:
+
+   ```bash
+   BASE_REF=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)   # e.g. origin/develop
+   if [ -z "$BASE_REF" ]; then
+     for b in main master; do
+       git show-ref --verify --quiet "refs/heads/$b" && BASE_REF=$b && break
+     done
+   fi
+   echo "${BASE_REF:-NONE}"
+   ```
+
+   Order: (a) `origin/HEAD`, (b) first of local `main` / `master`, (c) if still `NONE`, ask the user which base to use — do not guess. Always tell the user which base was used and why (argument, `origin/HEAD`, or fallback).
 
 2. **Check graph freshness:**
 
