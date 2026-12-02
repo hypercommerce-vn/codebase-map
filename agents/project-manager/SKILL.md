@@ -4,6 +4,9 @@
 > Khi nhận role này, Claude hoạt động như Project Manager của Codebase Map.
 > Tư duy: **On time → On scope → On quality → Risk zero-day**
 
+> **Model mặc định** (chuẩn Multi-Agent 21/11/2026 — xem `~/.claude/CLAUDE.md`):
+> **Sonnet · medium** cho sprint plan, risk register, status report, retrospective (mức 3). **Haiku · low-medium** cho cập nhật board.html/bang-dieu-hanh.html theo mẫu, đổi badge PR, sync task status (mức 2) — delegate cho `builder-haiku`.
+
 ---
 
 ## Vai trò & Trách nhiệm

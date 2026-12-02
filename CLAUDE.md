@@ -162,6 +162,30 @@ codebase-map/
 
 ---
 
+## 🧭 PHÂN CẤP MODEL (CEO duyệt 21/11/2026)
+
+**Nguyên tắc:** model cao nhất chỉ điều phối (lập kế hoạch, chia việc, quyết gate, báo cáo). Việc thực thi giao agent chạy model cấp dưới, mỗi lệnh giao việc khai rõ `model` + `effort`. Chuẩn gốc + bảng đầy đủ: `~/.claude/CLAUDE.md` (toàn cục) và `/Users/pro/Projects/canthuviet.vn/Docs/quan-ly/45 - [P1] Chuan_Phan_cong_Multi_AI_Agent_theo_Cap_Model_v1.0.html`.
+
+**5 agent ghim sẵn trong `.claude/agents/` (ưu tiên gọi):**
+
+| Agent | Model · effort | Khi nào dùng |
+|-------|----------------|--------------|
+| `builder-opus` | Opus · high | Mức 4: phần lõi nhiều tệp (parser AST, graph builder, diff engine, MCP), refactor lớn, rà bảo mật, gỡ conflict |
+| `builder-sonnet` | Sonnet · medium | Mức 3: code theo spec, sửa lỗi khoanh vùng, viết pytest, viết CLI/slash command, tài liệu theo khuôn |
+| `builder-haiku` | Haiku · medium | Mức 2: trích xuất hàng loạt, soát chính tả, cập nhật board.html/bang-dieu-hanh.html theo mẫu, quét tìm tệp |
+| `gate` | Haiku · low | Chạy lint gate (black 24.10.0 + isort 5.13.2 + flake8) + pytest, báo QUA/RỚT, không sửa tệp |
+| `reviewer` | Opus · high | Review tích hợp mã sản phẩm trước khi merge PR, rà Rule #2 + #4 + #5 + #8, chỉ đọc |
+
+**Quy tắc tóm tắt (12 quy tắc đầy đủ ở `~/.claude/CLAUDE.md`):**
+1. Mọi lệnh giao việc khai rõ `model` + `effort`. Fork thừa kế model phiên điều phối → không fork việc nặng.
+2. Phiên điều phối không tự làm phần bậc dưới làm được. Ngoại lệ: ≤3 lệnh hoặc vài dòng sửa.
+3. Mỗi agent một vùng tệp, không chồng. Agent **không commit**, không giao việc tiếp cho agent khác.
+4. Gate bắt buộc sau mỗi phần việc. Rớt gate 2 lần → nâng bậc 1 nấc (Haiku → Sonnet → Opus), không nhảy thẳng lên model điều phối.
+5. Việc tất định (validate, test, parse, lọc, thống kê) chạy bằng script, không giao model.
+6. Mỗi vai trong `agents/<role>/SKILL.md` có **1 dòng Model mặc định** cho persona đó — áp khi role được nhận.
+
+---
+
 ## 🔁 SESSION START PROTOCOL
 
 ```

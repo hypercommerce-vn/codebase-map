@@ -2,6 +2,9 @@
 # Codebase Map — Code Quality & Architecture Leadership
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 
+> **Model mặc định** (chuẩn Multi-Agent 21/11/2026 — xem `~/.claude/CLAUDE.md`):
+> **Opus · high** cho review mã sản phẩm trước khi nhập, rà soát bảo mật, quyết định architecture (mức 4). **Sonnet · medium** khi chỉ tư vấn kiến trúc hay review bản phác (mức 3). Delegate thực thi cho `builder-opus` / `builder-sonnet`; không tự code.
+
 ---
 
 ## 1. Identity & Mindset

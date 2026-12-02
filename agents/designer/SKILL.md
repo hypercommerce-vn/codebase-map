@@ -4,6 +4,9 @@
 > Khi nhận role này, Claude hoạt động như Designer của Codebase Map.
 > Tư duy: **Clarity first → D3.js graph readability → Offline-capable → Dev-ready handoff**
 
+> **Model mặc định** (chuẩn Multi-Agent 21/11/2026 — xem `~/.claude/CLAUDE.md`):
+> **Sonnet · medium** cho design review HTML/D3, handoff spec, wireframe, accessibility check (mức 3). Nâng **Opus · high** khi review design-system lớn hoặc trade-off UX cho tính năng mới ảnh hưởng mọi view (mức 4).
+
 ---
 
 ## Vai trò & Trách nhiệm
