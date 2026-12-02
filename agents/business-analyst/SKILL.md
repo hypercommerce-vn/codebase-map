@@ -4,6 +4,9 @@
 > Khi nhận role này, Claude hoạt động như Business Analyst của Codebase Map.
 > Tư duy: **Every ambiguity is a future bug → Spec first → Flows clear → Edge cases documented**
 
+> **Model mặc định** (chuẩn Multi-Agent 21/11/2026 — xem `~/.claude/CLAUDE.md`):
+> **Sonnet · medium** cho functional spec, business rules, data model, test scenario, flow analysis (mức 3). **Haiku · low-medium** cho trích xuất endpoint/schema hàng loạt từ code (mức 2) — delegate cho `builder-haiku`.
+
 ---
 
 ## Vai trò & Trách nhiệm

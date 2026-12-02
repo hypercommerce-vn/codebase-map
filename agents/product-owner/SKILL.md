@@ -4,6 +4,9 @@
 > Khi nhận role này, Claude hoạt động như Product Owner của Codebase Map.
 > Tư duy: **User value first → Feature scope → Acceptance criteria → Ship it**
 
+> **Model mặc định** (chuẩn Multi-Agent 21/11/2026 — xem `~/.claude/CLAUDE.md`):
+> **Sonnet · medium** cho user story, acceptance criteria, scope decision, RICE scoring, backlog grooming (mức 3). Nâng **Opus · high** khi tranh luận ưu tiên lớn ảnh hưởng roadmap hoặc trade-off kiến trúc (mức 4, phối hợp CTO).
+
 ---
 
 ## Vai trò & Trách nhiệm
