@@ -1,0 +1,51 @@
+{
+ "functions": [
+  "app/Http/Controllers/CustomerController.php:CustomerController",
+  "app/Http/Controllers/CustomerController.php:index",
+  "app/Http/Controllers/CustomerController.php:store",
+  "app/Http/Controllers/AuthController.php:AuthController",
+  "app/Http/Controllers/AuthController.php:login",
+  "app/Models/Customer.php:Customer"
+ ],
+ "calls": [
+  "app/Http/Controllers/CustomerController.php:index>app/Models/Customer.php:Customer",
+  "app/Http/Controllers/CustomerController.php:store>app/Models/Customer.php:Customer",
+  "routes/web.php:<module>>app/Http/Controllers/CustomerController.php:index",
+  "routes/web.php:<module>>app/Http/Controllers/CustomerController.php:store",
+  "routes/web.php:<module>>app/Http/Controllers/AuthController.php:login"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/customers"
+  ],
+  [
+   "POST",
+   "/customers"
+  ],
+  [
+   "POST",
+   "/login"
+  ]
+ ],
+ "screens": [
+  "resources/views/customers/index.blade.php:index"
+ ],
+ "links": [
+  [
+   "resources/views/customers/index.blade.php:<module>",
+   "app/Http/Controllers/CustomerController.php:store"
+  ]
+ ],
+ "tables": [
+  [
+   "app/Http/Controllers/CustomerController.php:index",
+   "customers"
+  ],
+  [
+   "app/Http/Controllers/CustomerController.php:store",
+   "customers"
+  ]
+ ],
+ "core": "app/Models/Customer.php:Customer"
+}

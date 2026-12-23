@@ -1,0 +1,66 @@
+{
+ "functions": [
+  "pages/customers.vue:createCustomer",
+  "pages/customers.vue:customers",
+  "pages/login.vue:onSubmit",
+  "pages/login.vue:login",
+  "components/CustomerList.vue:CustomerList",
+  "composables/useAuth.ts:useAuth",
+  "composables/useAuth.ts:login",
+  "server/utils/customers.ts:findCustomers",
+  "server/utils/customers.ts:insertCustomer"
+ ],
+ "calls": [
+  "pages/customers.vue:customers>components/CustomerList.vue:CustomerList",
+  "pages/login.vue:onSubmit>composables/useAuth.ts:login",
+  "pages/login.vue:login>composables/useAuth.ts:useAuth",
+  "server/api/customers.get.ts:<module>>server/utils/customers.ts:findCustomers",
+  "server/api/customers.post.ts:<module>>server/utils/customers.ts:insertCustomer",
+  "pages/customers.vue:customers>pages/customers.vue:createCustomer",
+  "pages/login.vue:login>pages/login.vue:onSubmit",
+  "composables/useAuth.ts:useAuth>composables/useAuth.ts:login"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/login"
+  ]
+ ],
+ "screens": [
+  "pages/customers.vue:customers",
+  "pages/login.vue:login"
+ ],
+ "links": [
+  [
+   "pages/customers.vue:createCustomer",
+   "server/api/customers.post.ts"
+  ],
+  [
+   "pages/customers.vue:customers",
+   "server/api/customers.get.ts"
+  ],
+  [
+   "composables/useAuth.ts:login",
+   "server/api/login.post.ts"
+  ]
+ ],
+ "tables": [
+  [
+   "server/utils/customers.ts:findCustomers",
+   "customers"
+  ],
+  [
+   "server/utils/customers.ts:insertCustomer",
+   "customers"
+  ]
+ ],
+ "core": "server/utils/customers.ts:findCustomers"
+}

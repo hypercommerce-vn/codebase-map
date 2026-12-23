@@ -1,0 +1,51 @@
+{
+ "functions": [
+  "src/db.ts:getAllCustomers",
+  "src/db.ts:insertCustomer",
+  "src/main.ts:handleListCustomers",
+  "src/main.ts:handleCreateCustomer",
+  "src/main.ts:createWindow",
+  "src/preload.ts:listCustomers",
+  "src/preload.ts:createCustomer",
+  "src/renderer/App.tsx:App",
+  "src/renderer/App.tsx:loadCustomers",
+  "src/renderer/CustomerForm.tsx:CustomerForm",
+  "src/renderer/CustomerForm.tsx:handleSubmit"
+ ],
+ "calls": [
+  "src/main.ts:<module>>src/main.ts:createWindow",
+  "src/main.ts:<module>>src/main.ts:handleListCustomers",
+  "src/main.ts:<module>>src/main.ts:handleCreateCustomer",
+  "src/main.ts:handleListCustomers>src/db.ts:getAllCustomers",
+  "src/main.ts:handleCreateCustomer>src/db.ts:insertCustomer",
+  "src/renderer/index.tsx:<module>>src/renderer/App.tsx:App",
+  "src/renderer/App.tsx:App>src/renderer/App.tsx:loadCustomers",
+  "src/renderer/App.tsx:App>src/renderer/CustomerForm.tsx:CustomerForm",
+  "src/renderer/CustomerForm.tsx:CustomerForm>src/renderer/CustomerForm.tsx:handleSubmit"
+ ],
+ "endpoints": [],
+ "screens": [
+  "src/renderer/App.tsx:App"
+ ],
+ "links": [
+  [
+   "src/renderer/App.tsx:loadCustomers",
+   "src/main.ts:handleListCustomers"
+  ],
+  [
+   "src/renderer/CustomerForm.tsx:handleSubmit",
+   "src/main.ts:handleCreateCustomer"
+  ]
+ ],
+ "tables": [
+  [
+   "src/db.ts:getAllCustomers",
+   "customers"
+  ],
+  [
+   "src/db.ts:insertCustomer",
+   "customers"
+  ]
+ ],
+ "core": "src/db.ts:getAllCustomers"
+}
