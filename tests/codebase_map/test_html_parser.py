@@ -13,7 +13,6 @@ from codebase_map.config import Config, SourceConfig
 from codebase_map.exporters import html_exporter
 from codebase_map.graph.builder import GraphBuilder
 from codebase_map.graph.models import Graph
-from codebase_map.parsers.typescript_parser import TypeScriptParser
 
 TWO_FUNCTIONS = """<!DOCTYPE html>
 <html>
@@ -41,7 +40,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def _build(language: str = "javascript", use_cache: bool = False) -> Graph:
+def _build(language: str = "html", use_cache: bool = False) -> Graph:
     config = Config(
         project="page",
         sources=[SourceConfig(path=".", language=language)],
@@ -69,12 +68,11 @@ def _calls(graph: Graph) -> set[tuple[str, str]]:
 
 
 class TestGenerate:
-    @pytest.mark.parametrize("language", ["javascript", "typescript", "html"])
-    def test_page_with_two_functions(self, project: Path, language: str) -> None:
+    def test_page_with_two_functions(self, project: Path) -> None:
         """The command a user runs, twice: the second run also sees its own map."""
         (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
         (project / "codebase-map.yaml").write_text(
-            f"project: page\nsources:\n  - path: .\n    language: {language}\n",
+            "project: page\nsources:\n  - path: .\n    language: html\n",
             encoding="utf-8",
         )
         for _ in range(2):
@@ -142,6 +140,8 @@ export const render = () => {
             "<!-- <script>\nfunction ghost() {\n}\n</script> -->",
             "<p>function ghost() { }</p>",
             "<pre>\nfunction ghost() {\n}\n</pre>",
+            "<textarea>\n<script>\nfunction ghost() {\n}\n</script></textarea>",
+            "<style>/* <script>\nfunction ghost() {\n}\n</script> */</style>",
             "<script></script>",
             "",
         ],
@@ -150,6 +150,25 @@ export const render = () => {
         graph = _page(project, f"<html>\n{html}\n</html>\n")
         assert graph.nodes == {}
         assert graph.edges == []
+
+    @pytest.mark.parametrize(
+        "before",
+        [
+            "<!-->",
+            "<!-- x --!>",
+            "<p>x <![foo[ y ]]></p>",
+            "<script-list></script-list>",
+            "<title-bar><textarea></textarea>",
+            "<script type='text/babel' data-note=\"a > b\">let a;</script>",
+        ],
+    )
+    def test_script_after_unusual_markup(self, project: Path, before: str) -> None:
+        graph = _page(project, f"{before}\n<script>\nfunction a() {{\n}}\n</script>")
+        assert _lines(graph) == {"index.html.a": 3}
+
+    def test_upper_case_extension(self, project: Path) -> None:
+        graph = _page(project, "<script>function a() {\n}</script>", "OLD.HTM")
+        assert _lines(graph) == {"OLD.HTM.a": 1}
 
     def test_unclosed_brace_stays_in_its_script(self, project: Path) -> None:
         graph = _page(
@@ -182,6 +201,9 @@ function rows() {
 function clearForm() {
   form.reset();
 }
+function clearLater() {
+  window?.reset();
+}
 function clearAll() {
   window.reset();
   const all = [...rows()];
@@ -191,6 +213,7 @@ function clearAll() {
 """,
         )
         assert _calls(graph) == {
+            ("index.html.clearLater", "index.html.reset"),
             ("index.html.clearAll", "index.html.reset"),
             ("index.html.clearAll", "index.html.rows"),
         }
@@ -200,8 +223,10 @@ function clearAll() {
 
     def test_page_and_script_of_the_same_name(self, project: Path) -> None:
         (project / "index.js").write_text("function run() {\n}\n", encoding="utf-8")
-        graph = _page(project, "<script>\n\nfunction run() {\n}\n</script>\n")
-        assert _lines(graph) == {"index.run": 1, "index.html.run": 3}
+        page = _page(project, "<script>\n\nfunction run() {\n}\n</script>\n")
+        script = _build("javascript")
+        assert _lines(page) == {"index.html.run": 3}
+        assert _lines(script) == {"index.run": 1}
 
 
 class TestGeneratedCode:
@@ -212,7 +237,9 @@ class TestGeneratedCode:
         assert _lines(again) == _lines(graph)
         assert again.metadata["stats"]["total_files"] == 1
 
-    def test_bundled_library_next_to_page_code(self, project: Path) -> None:
+    def test_bundled_library_next_to_page_code(
+        self, project: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
         library = "function a(t){return t}function b(n){return a(n)}" * 40
         d3 = html_exporter._load_d3_bundle()
         graph = _page(
@@ -225,9 +252,41 @@ class TestGeneratedCode:
         text = (project / "index.html").read_text(encoding="utf-8")
         line = _lines(graph)["index.html.draw"]
         assert text.split("\n")[line - 1] == "function draw() {"
+        assert (
+            "index.html: skipped minified code on line 2, 5" in capsys.readouterr().out
+        )
+
+    def test_long_hand_written_line_is_kept(self, project: Path) -> None:
+        """AI-written pages build a card's HTML on one line of template text."""
+        style = "color: red; padding: 8px; " * 20
+        graph = _page(
+            project,
+            "<script>\nfunction render(rows) {\n"
+            "  list.innerHTML = rows.filter((r) => r.name).map((r) => { "
+            f"if (r.hidden) return ''; return `<li style=\"{style}\">${{esc(r)}}`;\n"
+            "  }).join('');\n  save();\n}\n"
+            "function esc(r) { return [r].map((x) => x).filter((x) => x); "
+            f"/* {style} */ }}\n"
+            "function save() {\n}\n</script>\n",
+        )
+        assert _lines(graph) == {
+            "index.html.render": 2,
+            "index.html.esc": 7,
+            "index.html.save": 8,
+        }
+        assert _calls(graph) >= {
+            ("index.html.render", "index.html.esc"),
+            ("index.html.render", "index.html.save"),
+        }
 
     def test_embedded_data_does_not_hide_the_page_code(self, project: Path) -> None:
-        rows = json.dumps([{"id": i, "name": "Cà phê (đá)"} for i in range(500)])
+        """Also a guard on time: a slow pattern takes minutes on this page."""
+        rows = json.dumps(
+            [
+                {"name": "Cà phê (đá)", "img": f"https://cdn.example.com/{i}.jpg"}
+                for i in range(20_000)
+            ]
+        )
         image = "data:image/png;base64," + "ab12" * 50_000
         graph = _page(
             project,
@@ -249,48 +308,35 @@ class TestExistingProjects:
         "function reset() {\n  sum([]);\n}\n"
     )
 
-    def test_typescript_files_parse_as_before(self, project: Path) -> None:
-        """A .ts file gives exactly what the TS parser alone gives for it."""
-        for name in ("cart.ts", "cart.tsx", "cart.js", "cart.jsx"):
-            path = Path(name)
-            path.write_text(self.TS, encoding="utf-8")
-            nodes, edges = GraphBuilder.PARSERS["typescript"]().parse_file(path)
-            expected_nodes, expected_edges = TypeScriptParser().parse_file(path)
-            assert [n.to_dict() for n in nodes] == [n.to_dict() for n in expected_nodes]
-            assert [e.to_dict() for e in edges] == [e.to_dict() for e in expected_edges]
-            assert {n.id for n in nodes} == {
-                "cart.Cart",
-                "cart.Cart.total",
-                "cart.sum",
-                "cart.reset",
-            }
+    def test_same_graph_with_a_page_in_the_project(self, project: Path) -> None:
+        """HTML is read only by `language: html` sources."""
 
-    def test_page_without_script_adds_nothing(self, project: Path) -> None:
-        """A Python + TS project gains no node or edge from a plain index.html."""
-
-        def build() -> tuple[list[dict], list[dict]]:
+        def build() -> tuple[list[dict], list[dict], int]:
             config = Config(
                 project="shop",
                 sources=[
-                    SourceConfig(path="api", language="python"),
-                    SourceConfig(path="web", language="typescript"),
+                    SourceConfig(path=".", language="python"),
+                    SourceConfig(path=".", language="typescript"),
                 ],
                 project_root=Path("."),
             )
             graph = GraphBuilder(config, use_cache=False).build()
             return (
-                [n.to_dict() for n in graph.nodes.values()],
-                [e.to_dict() for e in graph.edges],
+                [node.to_dict() for node in graph.nodes.values()],
+                [edge.to_dict() for edge in graph.edges],
+                graph.metadata["stats"]["total_files"],
             )
 
-        (project / "api").mkdir()
-        (project / "web").mkdir()
-        (project / "api" / "data.py").write_text(self.PYTHON, encoding="utf-8")
-        (project / "web" / "cart.ts").write_text(self.TS, encoding="utf-8")
+        (project / "data.py").write_text(self.PYTHON, encoding="utf-8")
+        (project / "cart.ts").write_text(self.TS, encoding="utf-8")
         before = build()
-        assert len(before[0]) == 6
-        (project / "web" / "index.html").write_text(
-            '<div id="root"></div>\n<script type="module" src="/cart.ts"></script>\n',
-            encoding="utf-8",
-        )
+        assert {node["id"]: node["line_start"] for node in before[0]} == {
+            "data.load": 1,
+            "data.parse": 5,
+            "cart.Cart": 2,
+            "cart.Cart.total": 3,
+            "cart.sum": 7,
+            "cart.reset": 11,
+        }
+        (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
         assert build() == before

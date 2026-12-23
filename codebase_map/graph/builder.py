@@ -16,6 +16,7 @@ from codebase_map.graph.models import Edge, Graph
 from codebase_map.parsers.base import BaseParser
 from codebase_map.parsers.html_parser import HtmlParser, is_codebase_map_export
 from codebase_map.parsers.python_parser import PythonParser
+from codebase_map.parsers.typescript_parser import TypeScriptParser
 
 logger = logging.getLogger(__name__)
 
@@ -25,11 +26,10 @@ class GraphBuilder:
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # CM-S3-06: Register TypeScript parser alongside Python
-    # HtmlParser is the TS/JS parser plus the scripts inside .html files
     PARSERS: dict[str, type[BaseParser]] = {
         "python": PythonParser,
-        "typescript": HtmlParser,
-        "javascript": HtmlParser,
+        "typescript": TypeScriptParser,
+        "javascript": TypeScriptParser,
         "html": HtmlParser,
     }
 
@@ -137,8 +137,9 @@ class GraphBuilder:
         extensions = parser.supported_extensions()
         files = self._collect_files(source_path, extensions, source.exclude)
         # HC-AI | ticket: FDD-TOOL-CODEMAP
-        # The map this tool wrote on the last run is not project code
-        files = [f for f in files if not is_codebase_map_export(f)]
+        # The map this tool wrote on the last run is not project code. A set,
+        # because ".html" and ".HTML" find the same file on Windows.
+        files = list({f for f in files if not is_codebase_map_export(f)})
 
         for file_path in sorted(files):
             rel_path = str(file_path.relative_to(self.config.project_root))

@@ -1,26 +1,41 @@
 # HC-AI | ticket: FDD-TOOL-CODEMAP
-"""JavaScript inside HTML pages.
+"""JavaScript inside HTML pages (``language: html``).
 
-Extends the TS/JS parser to ``.html`` / ``.htm`` files: each inline
-``<script>`` is handed to that parser on its own, padded with blank lines so
-that every line number is the one in the HTML file.
+Each inline ``<script>`` of an ``.html`` / ``.htm`` file is handed to the TS/JS
+parser on its own, padded with blank lines so that every line number is the
+one in the HTML file.
 
 Skipped: scripts with ``src`` (browsers ignore their inline text), scripts
 whose type is not JavaScript (JSON, templates, import maps), scripts inside
-HTML comments, and minified code. Pages exported by Codebase Map itself are
+HTML comments, and minified lines. Pages exported by Codebase Map itself are
 left out by the builder (``is_codebase_map_export``).
 """
 
 from __future__ import annotations
 
 import re
-from html.parser import HTMLParser
 from pathlib import Path
 
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node
 from codebase_map.parsers.typescript_parser import _CALL_BLOCKLIST, TypeScriptParser
 
-HTML_EXTENSIONS = (".html", ".htm")
+# The builder matches extensions case-sensitively; Windows tools write .HTM
+HTML_EXTENSIONS = (".html", ".htm", ".HTML", ".HTM")
+
+# Comments and raw-text elements are matched first, so a <script> written
+# inside them is not taken for one. Not html.parser: what it makes of
+# comments and <textarea> differs between Python patch releases.
+_ELEMENT = re.compile(
+    r"<!--(?:-?>|.*?(?:--!?>|\Z))"
+    r"|<(?P<raw>style|textarea|title)(?=[\s/>]).*?(?:</(?P=raw)(?=[\s/>])|\Z)"
+    r"|<script(?P<attrs>(?=[\s/>])(?:[^>\"']|\"[^\"]*\"|'[^']*')*)>"
+    r"(?P<body>.*?)(?:</script(?=[\s/>])|\Z)",
+    re.DOTALL | re.IGNORECASE,
+)
+_ATTRIBUTE = re.compile(
+    r"(?P<name>[^\s\"'>/=]+)"
+    r"(?:\s*=\s*(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>[^\s\"'>]+)))?"
+)
 
 # <script type="..."> values that hold JavaScript; "" is a missing or empty type.
 # text/babel and text/jsx are how single-file React pages mark their code.
@@ -36,16 +51,19 @@ _JS_TYPES = {
     "text/jsx",
 }
 
-# A line is minified when it is this long and has function syntax at least once
-# every _MINIFIED_DENSITY characters. D3's bundle has it every ~60 characters;
-# a line of embedded data (JSON, base64) has next to none and is kept.
+# Minified: a long line with code written without spaces (`){`, `}var`, `n=>n`)
+# at least once every _MINIFIED_DENSITY characters. Long lines of hand-written
+# code have the spaces, and lines of embedded data or CSS have no such syntax.
 _MINIFIED_LENGTH = 500
 _MINIFIED_DENSITY = 200
-_FUNCTION_SYNTAX = re.compile(r"\bfunction\b|=>|\breturn\b")
+_MINIFIED_SYNTAX = re.compile(
+    r"\)\{|[^\s]=>[^\s]|[;{})](?:return|var|let|const|function|if|for|throw|this)\b"
+)
 
-# Embedded data without a break (base64, hex). It holds no code, and the call
-# pattern of the JS parser takes quadratic time on it.
-_DATA_RUN = re.compile(r"[\w$+/=]{200,}")
+# Two things the JS parser takes quadratic time on when a page keeps its data
+# on one line: an unbroken run (base64, hex), and one "//" per URL.
+_DATA_RUN = re.compile(r"[\w$+/=]{100}")
+_URL = re.compile(r"\b(https?|wss?)://")
 
 # str.splitlines() also breaks on these; an editor counts them as text.
 _NOT_LINE_BREAKS = re.compile("[\v\f\x1c-\x1e\x85\u2028\u2029]")
@@ -55,8 +73,8 @@ _NOT_LINE_BREAKS = re.compile("[\v\f\x1c-\x1e\x85\u2028\u2029]")
 # be told apart after it. `window.reset(` is the page's own function, and in
 # `...rows(` the dots are a spread.
 _MEMBER_CALL = re.compile(
-    r"(?P<keep>@[\w$.]*|(?<![\w$.])(?:window|globalThis|self)\s*)?"
-    r"(?P<dot>(?<!\.)\.\s*)(?P<name>[A-Za-z_$][\w$]*)(?=\s*(?:\?\.\s*)?\()"
+    r"(?P<keep>@[\w$.]*|(?<![\w$.])(?:window|globalThis|self)\s*\??)?"
+    r"(?<!\.)\.\s*(?P<name>[A-Za-z_$][\w$]*)(?=\s*(?:\?\.\s*)?\()"
 )
 _MEMBER_SUFFIX = "__cbm_member__"
 
@@ -67,7 +85,7 @@ _EXPORT_DATA = '\nconst DATA = {"project": '
 
 def is_codebase_map_export(path: Path) -> bool:
     """True for an HTML map written by ``codebase-map generate``."""
-    if path.suffix.lower() not in HTML_EXTENSIONS:
+    if path.suffix not in HTML_EXTENSIONS:
         return False
     try:
         source = path.read_text(encoding="utf-8", errors="replace")
@@ -77,33 +95,41 @@ def is_codebase_map_export(path: Path) -> bool:
 
 
 class HtmlParser(TypeScriptParser):
-    """TS/JS parser that also reads the scripts written inside HTML pages."""
+    """Runs the TS/JS parser on the scripts written inside an HTML page."""
 
     def supported_extensions(self) -> list[str]:
-        return [*super().supported_extensions(), *HTML_EXTENSIONS]
+        return list(HTML_EXTENSIONS)
 
     def _parse_source(
         self, source: str, file_path: Path, base_module: str
     ) -> tuple[list[Node], list[Edge]]:
-        if file_path.suffix.lower() not in HTML_EXTENSIONS:
-            return super()._parse_source(source, file_path, base_module)
-
         # Scripts are parsed one by one: an unclosed brace or comment ends with
         # its own script, as it does in a browser.
         nodes: list[Node] = []
         edges: list[Edge] = []
-        for line, body in _inline_scripts(source):
-            padded = "\n" * (line - 1) + _prepare(body)
+        minified: list[int] = []
+        for first_line, body in _inline_scripts(source):
+            lines = body.split("\n")
+            for index, line in enumerate(lines):
+                if _is_minified(line):
+                    minified.append(first_line + index)
+                    lines[index] = ""
+            padded = "\n" * (first_line - 1) + _prepare("\n".join(lines))
             found = super()._parse_source(padded, file_path, base_module)
             nodes.extend(found[0])
             edges.extend(found[1])
+        if minified:
+            where = ", ".join(map(str, minified[:5])) + (", ..." * (len(minified) > 5))
+            print(f"[WARN] {file_path}: skipped minified code on line {where}")
         return nodes, self._link_page_calls(nodes, edges)
 
     def _link_page_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
         """Point calls at the page's own functions, across its scripts.
 
         Other targets (``fetch``, ``getElementById``) keep their bare name, as
-        in ``.js`` files.
+        in ``.js`` files. A method call that shares its name with a page
+        function gets no edge: ``form.reset()`` is far more common than
+        ``utils.reset()`` with ``utils = { reset }``.
         """
         own = {node.name: node.id for node in nodes if not node.parent_class}
         linked: list[Edge] = []
@@ -113,7 +139,7 @@ class HtmlParser(TypeScriptParser):
                 if name == edge.target:
                     edge.target = own.get(name, name)
                 elif name in own:
-                    continue  # form.reset() while the page has a reset() too
+                    continue
                 else:
                     edge.target = name
             linked.append(edge)
@@ -121,66 +147,43 @@ class HtmlParser(TypeScriptParser):
 
     def _module_id(self, file_path: Path, base_module: str) -> str:
         """Keep the extension, so index.html and index.js do not share ids."""
-        module = super()._module_id(file_path, base_module)
-        suffix = file_path.suffix.lower()
-        return module + suffix if suffix in HTML_EXTENSIONS else module
+        return super()._module_id(file_path, base_module) + file_path.suffix
 
     def _infer_layer(self, file_path: Path) -> LayerType:
         """A page's functions are UI code, like the .tsx/.jsx fallback."""
         layer = super()._infer_layer(file_path)
-        is_page = file_path.suffix.lower() in HTML_EXTENSIONS
-        return LayerType.UTIL if is_page and layer is LayerType.UNKNOWN else layer
-
-
-class _ScriptCollector(HTMLParser):
-    """Collect (first line, text) of every inline JavaScript element."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.scripts: list[tuple[int, str]] = []
-        self._line = 0  # 0: not inside a script that is wanted
-        self._text: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag != "script":
-            return
-        values = dict(attrs)
-        kind = (values.get("type") or "").split(";")[0].strip().lower()
-        if "src" not in values and kind in _JS_TYPES:
-            # the text starts on the line where the tag ends
-            tag_text = self.get_starttag_text() or ""
-            self._line = self.getpos()[0] + tag_text.count("\n")
-            self._text = []
-
-    def handle_data(self, data: str) -> None:
-        if self._line:
-            self._text.append(data)
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "script" and self._line:
-            self.scripts.append((self._line, "".join(self._text)))
-            self._line = 0
+        return LayerType.UTIL if layer is LayerType.UNKNOWN else layer
 
 
 def _inline_scripts(source: str) -> list[tuple[int, str]]:
-    collector = _ScriptCollector()
-    collector.feed(source)
-    collector.close()
-    return collector.scripts
-
-
-def _prepare(body: str) -> str:
-    """Script text for the JS parser, with the same number of lines."""
-    lines = ["" if _is_minified(line) else line for line in body.split("\n")]
-    text = _NOT_LINE_BREAKS.sub(" ", "\n".join(lines))
-    text = _DATA_RUN.sub("_", text)
-    return _MEMBER_CALL.sub(_mark_member, text)
+    """(line in the page, text) of every inline JavaScript element."""
+    scripts: list[tuple[int, str]] = []
+    for match in _ELEMENT.finditer(source):
+        if match["body"] is None:
+            continue
+        attrs: dict[str, str] = {}
+        for attr in _ATTRIBUTE.finditer(match["attrs"]):
+            value = attr["dq"] or attr["sq"] or attr["bare"] or ""
+            attrs.setdefault(attr["name"].lower(), value)
+        kind = attrs.get("type", "").split(";")[0].strip().lower()
+        if "src" not in attrs and kind in _JS_TYPES:
+            line = source.count("\n", 0, match.start("body")) + 1
+            scripts.append((line, match["body"]))
+    return scripts
 
 
 def _is_minified(line: str) -> bool:
     if len(line) < _MINIFIED_LENGTH:
         return False
-    return len(_FUNCTION_SYNTAX.findall(line)) * _MINIFIED_DENSITY >= len(line)
+    return len(_MINIFIED_SYNTAX.findall(line)) * _MINIFIED_DENSITY >= len(line)
+
+
+def _prepare(text: str) -> str:
+    """Script text for the JS parser, with the same number of lines."""
+    text = _NOT_LINE_BREAKS.sub(" ", text)
+    text = _DATA_RUN.sub(r"\g<0> ", text)
+    text = _URL.sub(r"\1:  ", text)
+    return _MEMBER_CALL.sub(_mark_member, text)
 
 
 def _mark_member(match: re.Match[str]) -> str:
