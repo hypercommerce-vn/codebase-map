@@ -1332,7 +1332,10 @@ const svg = d3.select('#svg');
 const graphEl = document.getElementById('graph-container');
 let width = graphEl.clientWidth || 1024;
 let height = graphEl.clientHeight || 768;
+// Work skipped while the canvas is hidden, done once it is shown.
 let fitWhenShown = false;
+let minimapWhenShown = false;
+let shownTimer;
 
 const g = svg.append('g');
 
@@ -1722,6 +1725,10 @@ zoom.on('zoom', (e) => {{
 }});
 
 function updateMinimap() {{
+  if (!graphEl.clientWidth || !graphEl.clientHeight) {{
+    minimapWhenShown = true;
+    return;
+  }}
   minimapSvg.selectAll('*').remove();
   const bounds = g.node().getBBox();
   if (bounds.width === 0) return;
@@ -1812,11 +1819,19 @@ function onCanvasResize() {{
   width = graphEl.clientWidth;
   height = graphEl.clientHeight;
   updateMinimapViewport();
-  if (fitWhenShown) {{
-    fitWhenShown = false;
-    fitToScreen();
-    setTimeout(updateMinimap, 800);
-  }}
+  if (!fitWhenShown && !minimapWhenShown) return;
+  // A pane that slides open passes through many sizes; use the last one.
+  clearTimeout(shownTimer);
+  shownTimer = setTimeout(() => {{
+    minimapWhenShown = false;
+    if (fitWhenShown) {{
+      fitWhenShown = false;
+      fitToScreen();
+      setTimeout(updateMinimap, 800);
+    }} else {{
+      updateMinimap();
+    }}
+  }}, 300);
 }}
 new ResizeObserver(onCanvasResize).observe(graphEl);
 

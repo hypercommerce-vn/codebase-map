@@ -9,6 +9,7 @@ was NaN, so the map stayed blank even after it was shown and "Fit" was pressed.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,16 +20,35 @@ import pytest
 from codebase_map.exporters.html_exporter import export_html
 from codebase_map.graph.models import Graph, LayerType, Node, NodeType
 
-needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+# On CI a missing node must fail these tests, not skip them.
+needs_node = pytest.mark.skipif(
+    shutil.which("node") is None and not os.environ.get("CI"), reason="needs node"
+)
 
 # Stand-ins for the parts of the page that the size functions touch.
 STUBS = """
 const graphEl = {clientWidth: 0, clientHeight: 0};
-let fitWhenShown = false;
 const zooms = [];
-const updateMinimap = () => {};
+let minimaps = 0;
+const chain = new Proxy(() => {}, {get: () => () => chain});
+const minimapSvg = {
+  selectAll: () => { minimaps += 1; return chain; },
+  attr: () => chain,
+  append: () => chain,
+};
+const nodes = [];
 const updateMinimapViewport = () => {};
-const setTimeout = () => {};
+const timers = new Map();
+let timerId = 0;
+const setTimeout = fn => { timers.set(++timerId, fn); return timerId; };
+const clearTimeout = id => timers.delete(id);
+const settle = () => {
+  while (timers.size) {
+    const [id, fn] = timers.entries().next().value;
+    timers.delete(id);
+    fn();
+  }
+};
 const g = {node: () => ({
   getBBox: () => ({x: 0, y: 0, width: 500, height: 400}),
 })};
@@ -64,7 +84,8 @@ def _run(html: str, steps: str) -> dict:
     """Run the page's own size code against the stubs, then the given steps."""
     parts = [STUBS]
     for pattern in (
-        r"^let width = .*?;\n^let height = .*?;$",
+        r"^let width = .*?^let shownTimer;$",
+        r"^function updateMinimap\(\) \{.*?^\}$",
         r"^function fitToScreen\(\) \{.*?^\}$",
         r"^function onCanvasResize\(\) \{.*?^\}$",
     ):
@@ -73,7 +94,7 @@ def _run(html: str, steps: str) -> dict:
         parts.append(match.group(0))
     parts += [
         steps,
-        "console.log(JSON.stringify({width, height, zooms, fitWhenShown}));",
+        "console.log(JSON.stringify({width, height, zooms, minimaps, fitWhenShown}));",
     ]
     result = subprocess.run(
         ["node", "-e", "\n".join(parts)], capture_output=True, text=True, check=True
@@ -93,16 +114,44 @@ class TestCanvasSize:
         state = _run(
             html,
             "fitToScreen(); onCanvasResize(); show(1000, 600);"
-            "onCanvasResize(); onCanvasResize();",
+            "onCanvasResize(); settle(); onCanvasResize(); settle();",
         )
         assert (state["width"], state["height"]) == (1000, 600)
         # 0.8 / max(500/1000, 400/600), centred on the graph's middle
         assert len(state["zooms"]) == 1
         assert state["zooms"][0] == pytest.approx({"x": 200, "y": 60, "k": 1.2})
+        assert state["minimaps"] == 1
+
+    def test_pane_that_slides_open_is_fitted_at_its_final_size(self, html: str) -> None:
+        state = _run(
+            html,
+            "fitToScreen(); show(40, 24); onCanvasResize(); show(500, 300);"
+            "onCanvasResize(); show(1000, 600); onCanvasResize(); settle();",
+        )
+        assert len(state["zooms"]) == 1
+        assert state["zooms"][0] == pytest.approx({"x": 200, "y": 60, "k": 1.2})
+
+    def test_hidden_again_before_the_fit_still_fits_later(self, html: str) -> None:
+        state = _run(
+            html,
+            "fitToScreen(); show(1000, 600); onCanvasResize(); show(0, 0);"
+            "settle(); show(1000, 600); onCanvasResize(); settle();",
+        )
+        assert len(state["zooms"]) == 1
+        assert state["fitWhenShown"] is False
+
+    def test_minimap_skipped_while_hidden_is_drawn_when_shown(self, html: str) -> None:
+        state = _run(
+            html, "updateMinimap(); show(1000, 600); onCanvasResize(); settle();"
+        )
+        assert state["minimaps"] == 1
+        assert state["zooms"] == []
 
     def test_resize_updates_size_but_keeps_the_users_zoom(self, html: str) -> None:
         state = _run(
-            html, "show(1000, 600); onCanvasResize(); show(700, 500); onCanvasResize();"
+            html,
+            "show(1000, 600); onCanvasResize(); show(700, 500); onCanvasResize();"
+            "settle();",
         )
         assert (state["width"], state["height"]) == (700, 500)
         assert state["zooms"] == []
