@@ -1803,6 +1803,13 @@ a:hover { text-decoration: underline; }
         <td>Rà soát độc lập 2 vòng (1 lỗi chặn, đã sửa) · chưa chạy <code>/review-gate</code> 3 tầng</td>
         <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
       </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/181" target="_blank">#181</a></td>
+        <td>fix(diff): stop reporting Python functions of look-alike files</td>
+        <td><code>claude/diff-python-exact-paths</code></td>
+        <td>Nối tiếp #179 · rà soát độc lập 2 vòng (1 lỗi chặn, đã sửa) · chưa chạy <code>/review-gate</code> 3 tầng</td>
+        <td><span class="badge active">⏳ Chờ CEO duyệt, merge sau #179</span></td>
+      </tr>
     </tbody>
   </table>
 
@@ -2107,6 +2114,10 @@ a:hover { text-decoration: underline; }
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Diff</div>
       <div class="tl-content"><strong>Lệnh <code>diff &lt;ref&gt;</code> báo cả tệp TypeScript và HTML</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/179" target="_blank">PR #179</a>, ⏳ chờ CEO duyệt): trước đây chỉ xét tệp <code>.py</code>, sửa tệp khác thì báo không có thay đổi. Nay xét mọi ngôn ngữ có trong đồ thị; dự án chỉ có Python cho kết quả như cũ. Phần <code>.html</code> chạy khi <a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a> đã merge.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">24/12/2026 · Diff</div>
+      <div class="tl-content"><strong>Lệnh <code>diff &lt;ref&gt;</code> hết báo nhầm hàm Python của tệp tên gần giống</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/181" target="_blank">PR #181</a>, ⏳ chờ CEO duyệt, merge sau #179): trước đây sửa <code>my_utils.py</code> thì hàm của <code>utils.py</code> cũng bị báo. Đồ thị nay ghi thư mục dự án nằm ở đâu trong repo. Sau khi nâng cấp nên chạy lại <code>generate</code> một lần.</div>
     </div>
   </div>
 

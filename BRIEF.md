@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.6 | Cập nhật: 24/12/2026 (PR #179 lệnh `diff` báo cả tệp TypeScript và HTML, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.7 | Cập nhật: 24/12/2026 (PR #181 lệnh `diff` hết báo nhầm hàm Python của tệp tên gần giống, chờ CEO duyệt, merge sau #179 · PR #179 lệnh `diff` báo cả tệp TypeScript và HTML, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -60,8 +60,9 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Dự án chỉ có Python: kết quả như cũ (so bản cũ và mới trên 63 mốc git của repo này, trùng khớp). Tài liệu `.html`, `.md` của dự án Python không bị tính.
 - Tệp trùng tên ở nhiều thư mục (`index.html`, `index.ts`) được so theo vị trí thật trên đĩa, kể cả khi chạy lệnh từ thư mục khác. Tên tệp tiếng Việt có dấu được nhận. Bản đồ HTML do công cụ xuất ra không bị liệt kê.
 - Phần `.html` chỉ chạy khi PR #176 đã merge: 5 test HTML tự bỏ qua cho đến lúc đó, đã chạy qua trên bản ghép thử với #176. Hai PR cùng sửa BRIEF và board, PR merge sau phải gộp tay và dùng chung một hàm nhận bản đồ (`is_codebase_map_export` của #176).
-- Giữ như cũ: tệp đã xoá không được liệt kê; tệp Python vẫn so tên theo cách lỏng (sửa `my_utils.py` có thể báo nhầm hàm của `utils.py`).
+- Giữ như cũ: tệp đã xoá không được liệt kê.
 - Mã: `codebase_map/graph/diff.py`, `codebase_map/cli.py`; test: `tests/codebase_map/test_git_diff.py`. Rà soát độc lập 2 vòng (1 lỗi chặn, đã sửa). Chưa chạy `/review-gate` 3 tầng.
+- **⏳ PR #181** (nối tiếp #179, merge sau #179): tệp Python cũng so theo vị trí thật, nên sửa `my_utils.py` không còn báo nhầm hàm của `utils.py`. `generate` ghi thêm `metadata.project_dir` (thư mục dự án trong repo) để `diff` không phải đoán. So với đáp án chuẩn trên 40 repo ngẫu nhiên: 992 hàm báo nhầm xuống 0, không sót hàm nào. Sau khi nâng cấp nên chạy lại `generate` một lần. Rà soát độc lập 2 vòng, chưa chạy `/review-gate`.
 
 ---
 
