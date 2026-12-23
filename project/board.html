@@ -1796,6 +1796,13 @@ a:hover { text-decoration: underline; }
         <td>Rà soát độc lập vòng 1: 5 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 616 test qua · không đổi mã sản phẩm</td>
         <td><span class="badge open">⏳ Chờ CEO merge</span></td>
       </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/179" target="_blank">#179</a></td>
+        <td>fix(diff): report changed files of every language in the graph</td>
+        <td><code>claude/sweet-ptolemy-a4c1b0</code></td>
+        <td>Rà soát độc lập 2 vòng (1 lỗi chặn, đã sửa) · chưa chạy <code>/review-gate</code> 3 tầng</td>
+        <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
+      </tr>
     </tbody>
   </table>
 
@@ -2096,6 +2103,10 @@ a:hover { text-decoration: underline; }
     <div class="tl-item">
       <div class="tl-date">23/12/2026 · CBM-STACK</div>
       <div class="tl-content"><strong>CEO yêu cầu mở rộng CBM ra 10 combo vibecoding dùng nhiều nhất 2026</strong>, nghiên cứu thị trường bằng số liệu tháng 12 và đề xuất kế hoạch. Đề xuất dựa trên 950 repo và 14 app mẫu. <strong>CEO duyệt kế hoạch cùng ngày</strong>: ba đợt, 31 SP, bỏ Java, dừng sau đợt 2 để chờ người dùng thử. CEO xác nhận nhập PR #151 (CBM-VIBE tầng 1) vào <code>main</code>: thử nhập trước cho 579 test qua, lint sạch, không xung đột. Chi tiết từng PR của tầng 1 nằm ở PR #166, chưa nhập.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">24/12/2026 · Diff</div>
+      <div class="tl-content"><strong>Lệnh <code>diff &lt;ref&gt;</code> báo cả tệp TypeScript và HTML</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/179" target="_blank">PR #179</a>, ⏳ chờ CEO duyệt): trước đây chỉ xét tệp <code>.py</code>, sửa tệp khác thì báo không có thay đổi. Nay xét mọi ngôn ngữ có trong đồ thị; dự án chỉ có Python cho kết quả như cũ. Phần <code>.html</code> chạy khi <a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a> đã merge.</div>
     </div>
   </div>
 
