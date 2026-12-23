@@ -115,7 +115,7 @@ def is_codebase_map_export(path: Path) -> bool:
 class HtmlParser(TypeScriptParser):
     """Runs the TS/JS parser on the scripts written inside an HTML page."""
 
-    member_suffix = _MEMBER_SUFFIX
+    member_suffix = _FOREIGN_SUFFIX
 
     def supported_extensions(self) -> list[str]:
         return list(HTML_EXTENSIONS)
