@@ -1835,10 +1835,10 @@ function onCanvasResize() {{
 }}
 new ResizeObserver(onCanvasResize).observe(graphEl);
 
-// Fit to screen after simulation settles
+// Fit to screen after simulation settles (once shown, if hidden right now)
 setTimeout(() => {{
-  fitToScreen();
-  setTimeout(updateMinimap, 800);
+  fitWhenShown = true;
+  onCanvasResize();
 }}, 3000);
 </script>
 </body>

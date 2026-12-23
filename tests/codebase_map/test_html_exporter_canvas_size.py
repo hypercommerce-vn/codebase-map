@@ -130,6 +130,8 @@ class TestCanvasSize:
         )
         assert len(state["zooms"]) == 1
         assert state["zooms"][0] == pytest.approx({"x": 200, "y": 60, "k": 1.2})
+        # Only the last size counts: the earlier waits were cancelled
+        assert state["minimaps"] == 1
 
     def test_hidden_again_before_the_fit_still_fits_later(self, html: str) -> None:
         state = _run(
@@ -141,6 +143,7 @@ class TestCanvasSize:
         assert state["fitWhenShown"] is False
 
     def test_minimap_skipped_while_hidden_is_drawn_when_shown(self, html: str) -> None:
+        assert _run(html, "updateMinimap();")["minimaps"] == 0
         state = _run(
             html, "updateMinimap(); show(1000, 600); onCanvasResize(); settle();"
         )
@@ -165,3 +168,8 @@ class TestCanvasSize:
 
 def test_page_watches_the_canvas(html: str) -> None:
     assert "new ResizeObserver(onCanvasResize).observe(graphEl);" in html
+
+
+def test_first_fit_also_waits_for_the_final_size(html: str) -> None:
+    timer = "setTimeout(() => {\n  fitWhenShown = true;\n  onCanvasResize();\n}, 3000);"
+    assert timer in html
