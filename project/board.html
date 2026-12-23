@@ -775,7 +775,7 @@ a:hover { text-decoration: underline; }
           <li>✅ QĐ-3: thay CBM-LANG-P1 (JS + Java) bằng CBM-STACK, bỏ Java</li>
           <li>✅ QĐ-4: dừng sau đợt 2 để chờ 5 người dùng thử</li>
           <li>✅ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 merged 23/12 (<code>02c9341</code>) · rà soát độc lập 2 vòng</li>
-          <li>🔄 STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết"</li>
+          <li>⏳ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · PR #183 · báo an toàn sai trên 17 app mẫu 73/129 → 0/129 · trên mã thật còn sai 2/80 (JavaScript), 5/266 (Python) · chờ CEO merge</li>
           <li>⬜ STACK-103 (3 SP) · STACK-104 (2 SP)</li>
         </ul>
       </div>
@@ -1796,6 +1796,13 @@ a:hover { text-decoration: underline; }
         <td><code>feat/stack-101-bench</code></td>
         <td>Rà soát độc lập vòng 1: 5 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 616 test qua · không đổi mã sản phẩm</td>
         <td><span class="badge merged">✅ Merged 23/12 (<code>02c9341</code>)</span></td>
+      </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/183" target="_blank">#183</a></td>
+        <td>feat(impact): say "unknown" instead of "[OK]" when CBM cannot tell (STACK-102)</td>
+        <td><code>feat/stack-102-unknown</code></td>
+        <td>Rà soát độc lập vòng 1: 7 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 862 test qua · có đổi chữ in ra của <code>impact</code></td>
+        <td><span class="badge open">⏳ Chờ CEO merge</span></td>
       </tr>
     </tbody>
   </table>
