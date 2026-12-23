@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.7 | Cập nhật: 24/12/2026 (PR #180 nối lời gọi phương thức object giữa các tệp TS/JS, chờ CEO duyệt, merge sau #178 · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, chờ CEO duyệt, merge sau #176 · PR #176 đọc hàm JavaScript trong tệp .html, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.8 | Cập nhật: 24/12/2026 (PR #182 nối lời gọi qua object liệt kê tên hàm, chờ CEO duyệt, merge sau #180 · PR #180 nối lời gọi phương thức object giữa các tệp TS/JS, chờ CEO duyệt, merge sau #178 · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, chờ CEO duyệt, merge sau #176 · PR #176 đọc hàm JavaScript trong tệp .html, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -72,7 +72,7 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Không thành node: callback ẩn danh, thuộc tính cấu hình, kết quả của lời gọi hàm.
 - Dự án TS sẵn có có thể có thêm node. Trên bộ mẫu trong `tests/` (111 tệp): 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Hai node mới là form action của SvelteKit; `tests/stacks/baseline.json` đã ghi mức tăng (nhận 106 → 108/152 hàm).
 - Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `features.py` (sửa phương thức vẫn làm hết hạn bằng chứng của tính năng ở tệp khác), `exporters/html_exporter.py` (thanh bên liệt kê phương thức của object, giao diện giữ nguyên), cache 1.4.
-- 666 test qua, lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.725/2.739 hàm khớp tên và dòng. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
+- 688 test qua, lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.725/2.739 hàm khớp tên và dòng. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
 - Chưa làm: chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`. `App.save()` gọi từ tệp khác: xem CBM-OBJCALL ngay dưới.
 
 ---
@@ -83,8 +83,19 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Bỏ một loại cạnh sai có từ trước: `db.query()` của thư viện ngoài từng bị nối vào hàm `query` cùng tệp.
 - Bộ mẫu trong `tests/` (111 tệp) không đổi: 176 node, 664 cạnh. Đối chiếu trình biên dịch TypeScript trên khoảng 6.600 tệp mã thật: nối đúng 525/525 lời gọi phương thức object và 57/57 lời gọi qua `import * as` (trước đó là 0); không có cạnh thêm nào sai; 30 cạnh bị bỏ đều là cạnh sai.
 - Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/builder.py`, cache 1.5. Test: `tests/codebase_map/test_object_calls.py`.
-- 714 test qua, lint đạt bản CI ghim. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
-- Chưa làm: object chỉ liệt kê tên hàm (`export const api = { create, cancel }`), 114 lời gọi trong cùng tập mã thật; phương thức `static` của class; phương thức của đối tượng tạo bằng `new`.
+- 720 test qua, lint đạt bản CI ghim. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
+- Chưa làm: phương thức `static` của class; phương thức của đối tượng tạo bằng `new`. Object chỉ liệt kê tên hàm: xem CBM-OBJLIST ngay dưới.
+
+---
+
+## 🔗 CBM-OBJLIST — Nối lời gọi qua object liệt kê tên hàm (⏳ PR #182, chờ CEO duyệt, merge sau #180)
+
+- Với `export const bookings = { create, cancel: cancelBooking }`, lời gọi `bookings.cancel()` nay nối đúng hàm `cancelBooking`: cùng tệp, cùng trang `.html`, hoặc qua import từ tệp khác. Hàm được liệt kê có thể nằm ở tệp thứ ba.
+- Object và thuộc tính không thành node; liệt kê tên hàm không tính là một lời gọi. Giá trị không phải hàm của dự án (`port`, `limit: 5`) không được nối. Một tệp có hai object trùng tên thì không đoán, để nguyên không nối.
+- Bộ mẫu trong `tests/` (111 tệp) không đổi: 176 node, 664 cạnh. Đối chiếu trình biên dịch TypeScript trên khoảng 6.600 tệp mã thật: 114/114 lời gọi từ tệp khác (trước là 0) và 37/37 lời gọi cùng tệp (trước là 32); thêm 48 cạnh, không cạnh nào sai, không mất cạnh nào.
+- Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/builder.py`, cache 1.6. Test: `tests/codebase_map/test_listed_functions.py`.
+- 745 test qua, lint đạt bản CI ghim. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
+- Chưa làm: object khai báo bên trong hàm; `module.exports = { cancel: cancelBooking }`; `export default { … }`; `api.bookings.create()`.
 
 ---
 
