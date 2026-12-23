@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.4 | Cập nhật: 23/12/2026 (PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.5 | Cập nhật: 23/12/2026 (CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -20,6 +20,17 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 **Repo split 16/04/2026:** KMP (Knowledge AI Platform) tách sang repo riêng (private):
 - KMP repo: https://github.com/hypercommerce-vn/knowledge-AI-platform
 - CBM repo (this): standalone public OSS — free unlimited CI on GitHub Actions
+
+---
+
+## 🧭 CBM-STACK — 10 combo vibecoding (✅ CEO duyệt 23/12/2026 · đang làm đợt 1)
+
+- Đề xuất: `docs/active/cbm-top-stacks/De_Xuat_Top10_Combo_2026-12.md`. Số liệu và script đo: `docs/active/cbm-top-stacks/do-luong/`.
+- Top 10: Vite React · Next.js · TanStack Start · HTML/JS thuần · Python script · Node/TS · Desktop (Electron/Tauri) · Expo · React + FastAPI · Python web.
+- Số đo xuất phát trên 14 app mẫu (trước → sau PR #151): báo an toàn sai 89/97 → 58/97; nối đúng lời gọi giữa hai hàm 6/79 → 40/79; đúng địa chỉ API 0/21 ở cả hai. Số ghi trước đó (61/69 → 31/69) tính bằng đáp án thiếu, đã đính chính.
+- STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, chờ CEO merge. Kế tiếp: STACK-102, `impact` trả thêm câu "chưa biết".
+- Kế hoạch 31 SP, 14 PR, ba đợt: không báo an toàn sai → nối web TypeScript + Supabase → Python web + desktop. Đợt 2 cần design duyệt trước.
+- CEO đã duyệt: 10 combo và thứ tự ba đợt · thay CBM-LANG-P1, bỏ Java · dừng sau đợt 2 chờ 5 người dùng thử. PR #151 (CBM-VIBE tầng 1, gồm #145–#150 trừ #148) đã nhập `main` ngày 23/12 (`a065193`). Phần board/BRIEF của tầng 1 còn ở PR #166, đang xung đột.
 
 ---
 
