@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.6 | Cập nhật: 24/12/2026 (PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, chờ CEO duyệt, merge sau #176 · PR #176 đọc hàm JavaScript trong tệp .html, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.6 | Cập nhật: 24/12/2026 (PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, chờ CEO duyệt, merge sau #176 · PR #176 đọc hàm JavaScript trong tệp .html, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 

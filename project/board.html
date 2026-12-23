@@ -1783,13 +1783,6 @@ a:hover { text-decoration: underline; }
         <td><span class="badge merged">✅ Merged 23/12</span></td>
       </tr>
       <tr>
-        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">#176</a></td>
-        <td>feat(parser): read JavaScript inside HTML pages</td>
-        <td><code>claude/sad-diffie-608c44</code></td>
-        <td>Rà soát độc lập 1 vòng (2 lỗi chặn, đã sửa) · 613 tests · chưa chạy <code>/review-gate</code> 3 tầng</td>
-        <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
-      </tr>
-      <tr>
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/175" target="_blank">#175</a></td>
         <td>docs(stack): CBM-STACK plan for the top 10 vibecoding stacks</td>
         <td><code>claude/vibecoding-top-10-combo-886c30</code></td>
@@ -1802,6 +1795,13 @@ a:hover { text-decoration: underline; }
         <td><code>feat/stack-101-bench</code></td>
         <td>Rà soát độc lập vòng 1: 5 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 616 test qua · không đổi mã sản phẩm</td>
         <td><span class="badge open">⏳ Chờ CEO merge</span></td>
+      </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">#176</a></td>
+        <td>feat(parser): read JavaScript inside HTML pages</td>
+        <td><code>claude/sad-diffie-608c44</code></td>
+        <td>Rà soát độc lập 1 vòng (2 lỗi chặn, đã sửa) · 613 tests · chưa chạy <code>/review-gate</code> 3 tầng</td>
+        <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
       </tr>
       <tr>
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">#178</a></td>
@@ -2108,12 +2108,12 @@ a:hover { text-decoration: underline; }
       <div class="tl-content"><strong>CEO test website trên máy local, yêu cầu sửa luôn lỗi bản đồ</strong> tải lúc khung có kích thước 0 thì trống hẳn. Sửa ở PR #173 (kèm lỗi chuyển tab lúc đang tải, minimap trống và Fit lệch sau khi đổi cỡ cửa sổ), review gate 99,0%, CEO duyệt merge cùng ngày (<code>1220e86</code>). CEO đã duyệt deploy website ngày 02/12; còn chờ tên miền + VPS.</div>
     </div>
     <div class="tl-item">
-      <div class="tl-date">23/12/2026 · Parser</div>
-      <div class="tl-content"><strong>Codebase Map đọc được hàm JavaScript trong tệp <code>.html</code></strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a>, ⏳ chờ CEO duyệt): <code>generate</code> trên một công cụ chỉ có <code>index.html</code> ra đúng hàm và đúng số dòng, trước đây ra 0 node. Khai nguồn với <code>language: html</code>. Bỏ qua thẻ có <code>src</code>, JSON, thư viện đã nén và bản đồ do chính công cụ xuất ra; dự án Python/TS sẵn có giữ nguyên kết quả. Chưa làm: lệnh <code>diff &lt;ref&gt;</code> chỉ xét tệp <code>.py</code> (dùng <code>snapshot-diff</code>); chưa nhận hàm viết kiểu <code>const f = function () {}</code>.</div>
-    </div>
-    <div class="tl-item">
       <div class="tl-date">23/12/2026 · CBM-STACK</div>
       <div class="tl-content"><strong>CEO yêu cầu mở rộng CBM ra 10 combo vibecoding dùng nhiều nhất 2026</strong>, nghiên cứu thị trường bằng số liệu tháng 12 và đề xuất kế hoạch. Đề xuất dựa trên 950 repo và 14 app mẫu. <strong>CEO duyệt kế hoạch cùng ngày</strong>: ba đợt, 31 SP, bỏ Java, dừng sau đợt 2 để chờ người dùng thử. CEO xác nhận nhập PR #151 (CBM-VIBE tầng 1) vào <code>main</code>: thử nhập trước cho 579 test qua, lint sạch, không xung đột. Chi tiết từng PR của tầng 1 nằm ở PR #166, chưa nhập.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">23/12/2026 · Parser</div>
+      <div class="tl-content"><strong>Codebase Map đọc được hàm JavaScript trong tệp <code>.html</code></strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a>, ⏳ chờ CEO duyệt): <code>generate</code> trên một công cụ chỉ có <code>index.html</code> ra đúng hàm và đúng số dòng, trước đây ra 0 node. Khai nguồn với <code>language: html</code>. Bỏ qua thẻ có <code>src</code>, JSON, thư viện đã nén và bản đồ do chính công cụ xuất ra; dự án Python/TS sẵn có giữ nguyên kết quả. Chưa làm: lệnh <code>diff &lt;ref&gt;</code> chỉ xét tệp <code>.py</code> (dùng <code>snapshot-diff</code>); chưa nhận hàm viết kiểu <code>const f = function () {}</code>.</div>
     </div>
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Parser</div>

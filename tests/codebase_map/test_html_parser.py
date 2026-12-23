@@ -62,6 +62,15 @@ def _spans(graph: Graph) -> dict[str, tuple[int, int]]:
     return {node.id: (node.line_start, node.line_end) for node in graph.nodes.values()}
 
 
+def _changed(before: Graph, after: Graph) -> set[str]:
+    """Functions whose fingerprint, which snapshot-diff compares, moved."""
+    return {
+        node_id
+        for node_id, node in after.nodes.items()
+        if node.metadata["body_hash"] != before.nodes[node_id].metadata["body_hash"]
+    }
+
+
 def _calls(graph: Graph) -> set[tuple[str, str]]:
     """Calls between two functions of the graph."""
     return {
@@ -148,6 +157,7 @@ export const render = () => {
             "<pre>\nfunction ghost() {\n}\n</pre>",
             "<textarea>\n<script>\nfunction ghost() {\n}\n</script></textarea>",
             "<style>/* <script>\nfunction ghost() {\n}\n</script> */</style>",
+            '<iframe srcdoc="<script>\nfunction ghost() {\n}\n</script>"></iframe>',
             "<script></script>",
             "",
         ],
@@ -165,6 +175,9 @@ export const render = () => {
             "<p>x <![foo[ y ]]></p>",
             "<script-list></script-list>",
             "<title-bar><textarea></textarea>",
+            "<svg><title/><path d=''/></svg>",
+            '<a title="use <!-- here">x</a>',
+            "<p data-x=don't = / title='>'>it's</p>",
             "<script type='text/babel' data-note=\"a > b\">let a;</script>",
         ],
     )
@@ -172,9 +185,24 @@ export const render = () => {
         graph = _page(project, f"{before}\n<script>\nfunction a() {{\n}}\n</script>")
         assert _lines(graph) == {"index.html.a": 3}
 
+    @pytest.mark.parametrize(
+        "comment",
+        [
+            "// " + "=" * 110 + " don`t",
+            "//" + "=" * 110 + " don`t",
+            "/" * 60 + " don`t " + "/" * 60,
+            "let n = 1; " + "/" * 60 + " don`t",
+            "// " + "https://example.com/ " * 30 + " don`t",
+        ],
+    )
+    def test_long_comment_stays_a_comment(self, project: Path, comment: str) -> None:
+        graph = _page(project, f"<script>\n{comment}\nfunction a() {{\n}}\n</script>")
+        assert _lines(graph) == {"index.html.a": 3}
+
     def test_upper_case_extension(self, project: Path) -> None:
         graph = _page(project, "<script>function a() {\n}</script>", "OLD.HTM")
         assert _lines(graph) == {"OLD.HTM.a": 1}
+        assert detect_languages(project) == ["html"]
 
     def test_unclosed_brace_stays_in_its_script(self, project: Path) -> None:
         graph = _page(
@@ -227,17 +255,23 @@ document.addEventListener("DOMContentLoaded", init);
     def test_edit_shows_in_the_edited_function_only(self, project: Path) -> None:
         """What snapshot-diff compares, also for data embedded in a function."""
 
-        def hashes(image: str) -> dict[str, str]:
-            graph = _page(
+        def build(image: str) -> Graph:
+            return _page(
                 project,
                 f'<script>\nfunction logo() {{\n  return "{image}";\n}}\n'
                 "function other() {\n  return 1;\n}\n</script>\n",
             )
-            return {n.name: n.metadata["body_hash"] for n in graph.nodes.values()}
 
-        before, after = hashes("ab12" * 100 + "A"), hashes("ab12" * 100 + "B")
-        assert before["logo"] != after["logo"]
-        assert before["other"] == after["other"]
+        before, after = build("ab12" * 100 + "A"), build("ab12" * 100 + "B")
+        assert _changed(before, after) == {"index.html.logo"}
+
+    def test_edit_to_a_name_used_by_two_scripts(self, project: Path) -> None:
+        script = (
+            "<script type=module>\nfunction init() {{\n  return {};\n}}\n</script>\n"
+        )
+        before = _page(project, script.format(1) + script.format(2))
+        after = _page(project, script.format(9) + script.format(2))
+        assert _changed(before, after) == {"index.html.init"}
 
     def test_method_with_the_name_of_a_page_function(self, project: Path) -> None:
         """form.reset() is the form's; reset(), window.reset() are the page's."""
@@ -290,7 +324,7 @@ class TestGeneratedCode:
     def test_bundled_library_next_to_page_code(
         self, project: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        library = "function a(t){return t}function b(n){return a(n)}" * 40
+        library = "function a(t){return t}function b(n){return a(n)}" * 400
         d3 = html_exporter._load_d3_bundle()
         graph = _page(
             project,
@@ -303,7 +337,8 @@ class TestGeneratedCode:
         line = _lines(graph)["index.html.draw"]
         assert text.split("\n")[line - 1] == "function draw() {"
         assert (
-            "index.html: skipped minified code on line 2, 5" in capsys.readouterr().out
+            "index.html: skipped minified library at line 2, 5"
+            in capsys.readouterr().out
         )
 
     def test_long_hand_written_line_is_kept(self, project: Path) -> None:
@@ -329,6 +364,30 @@ class TestGeneratedCode:
             ("index.html.render", "index.html.save"),
         }
 
+    @pytest.mark.parametrize("columns", [1, 3, 8, 40])
+    def test_long_compact_line_is_kept(self, project: Path, columns: int) -> None:
+        """`r=>r.x` without spaces is also how one table row is written by hand."""
+        cells = "".join(
+            f'<td class="cell">${{rows.map(r=>r.c{i}).filter(x=>x).join("")}}</td>'
+            for i in range(columns)
+        )
+
+        def build(order: str) -> Graph:
+            return _page(
+                project,
+                "<script>\nfunction render(rows) {\n  $('tb').innerHTML=rows"
+                f".sort((a,b)=>{order}).map(r=>`<tr>{cells}${{esc(r.name)}}</tr>`)"
+                ".join('');\n  save();\n}\n"
+                "function esc(s) {\n}\nfunction save() {\n}\n</script>\n",
+            )
+
+        graph, edited = build("a.id-b.id"), build("b.id-a.id")
+        assert _calls(graph) == {
+            ("index.html.render", "index.html.esc"),
+            ("index.html.render", "index.html.save"),
+        }
+        assert _changed(graph, edited) == {"index.html.render"}
+
     def test_embedded_data_does_not_hide_the_page_code(self, project: Path) -> None:
         """Also a guard on time: a slow pattern takes minutes on this page."""
         rows = json.dumps(
@@ -336,10 +395,13 @@ class TestGeneratedCode:
                 {"name": "Cà phê (đá)", "img": f"https://cdn.example.com/{i}.jpg"}
                 for i in range(20_000)
             ]
+            + [f"s3://photos//{i}.jpg" for i in range(20_000)]
         )
+        items = "<li>mục</li><br/>" * 50_000
         image = "data:image/png;base64," + "ab12" * 50_000
         graph = _page(
             project,
+            f'<ul>{items}</ul><img src=data:image/png;base64,{"ab/12" * 200_000}>'
             f'<script>\nconst ROWS = {rows};\nconst LOGO = "{image}";\n'
             "// one\u2028line\nfunction show() {\n  total();\n}\n"
             "function total() {\n}\n</script>\n",
@@ -391,6 +453,37 @@ class TestExistingProjects:
         (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
         assert build() == before
         assert detect_languages(project) == ["python", "typescript"]
+
+
+class TestWithoutConfig:
+    """A page next to other code is left out of the map, and the user is told."""
+
+    def _generate(self, capsys: pytest.CaptureFixture[str]) -> tuple[set[str], str]:
+        assert main(["generate"]) == 0
+        data = json.loads(Path("docs/function-map/graph.json").read_text("utf-8"))
+        return {node["id"] for node in data["nodes"]}, capsys.readouterr().out
+
+    def test_page_with_a_library_file(
+        self, project: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (project / "chart.min.js").write_text("function a(){}", encoding="utf-8")
+        (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
+        ids, out = self._generate(capsys)
+        assert ids == {"index.html.addRow", "index.html.sumRows"}
+        assert "language: html" not in out
+
+    def test_page_next_to_a_script(
+        self, project: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (project / "app.js").write_text("function run() {\n}\n", encoding="utf-8")
+        for _ in range(2):  # the second run also finds the exported map
+            ids, out = self._generate(capsys)
+            assert ids == {"app.run"}
+            assert "language: html" not in out
+        (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
+        ids, out = self._generate(capsys)
+        assert ids == {"app.run"}
+        assert "`language: html` source" in out
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
