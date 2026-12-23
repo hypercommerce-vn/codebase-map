@@ -1,0 +1,30 @@
+{
+ "functions": [
+  "index.html:refresh",
+  "login.html:doLogin",
+  "js/api.js:fetchCustomers",
+  "js/api.js:createCustomer",
+  "js/api.js:login",
+  "js/main.js:renderCustomers",
+  "js/main.js:customerRow",
+  "js/main.js:escapeHtml"
+ ],
+ "calls": [
+  "index.html:refresh>js/api.js:fetchCustomers",
+  "index.html:refresh>js/main.js:renderCustomers",
+  "index.html:<module>>js/api.js:createCustomer",
+  "index.html:<module>>index.html:refresh",
+  "login.html:doLogin>js/api.js:login",
+  "js/main.js:renderCustomers>js/main.js:customerRow",
+  "js/main.js:customerRow>js/main.js:escapeHtml",
+  "login.html:<module>>login.html:doLogin"
+ ],
+ "endpoints": [],
+ "screens": [
+  "index.html:index",
+  "login.html:login"
+ ],
+ "links": [],
+ "tables": [],
+ "core": "js/api.js:fetchCustomers"
+}

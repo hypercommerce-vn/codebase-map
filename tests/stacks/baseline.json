@@ -1,0 +1,987 @@
+{
+  "django": {
+    "totals": {
+      "functions": 7,
+      "calls": 4,
+      "module_calls": 4,
+      "endpoints": 3,
+      "links": 0,
+      "tables": 2,
+      "impact": 7
+    },
+    "missing_functions": [],
+    "missing_calls": [
+      "customers/services.py:create_customer>customers/models.py:Customer",
+      "customers/services.py:list_customers>customers/models.py:Customer"
+    ],
+    "missing_module_calls": [
+      "customers/urls.py:@module>customers/views.py:customer_create",
+      "customers/urls.py:@module>customers/views.py:customer_list",
+      "customers/urls.py:@module>customers/views.py:login_view"
+    ],
+    "missing_endpoints": [
+      "GET /customers",
+      "POST /customers/new",
+      "POST /login"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [
+      "customers/services.py:create_customer>customers",
+      "customers/services.py:list_customers>customers"
+    ],
+    "impact_missing": [
+      "customers/models.py:Customer <- customers/services.py:create_customer",
+      "customers/models.py:Customer <- customers/services.py:list_customers",
+      "customers/models.py:Customer <- customers/urls.py:@module",
+      "customers/models.py:Customer <- customers/views.py:customer_create",
+      "customers/models.py:Customer <- customers/views.py:customer_list",
+      "customers/views.py:customer_create <- customers/urls.py:@module",
+      "customers/views.py:customer_list <- customers/urls.py:@module",
+      "customers/views.py:login_view <- customers/urls.py:@module",
+      "manage.py:main <- manage.py:@module"
+    ],
+    "impact_extra": [
+      "customers/models.py:Customer <- customers/services.py:@module",
+      "customers/services.py:create_customer <- customers/views.py:@module",
+      "customers/services.py:list_customers <- customers/views.py:@module"
+    ],
+    "impact_no_node": [],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "electron": {
+    "totals": {
+      "functions": 11,
+      "calls": 5,
+      "module_calls": 4,
+      "endpoints": 0,
+      "links": 2,
+      "tables": 2,
+      "impact": 9
+    },
+    "missing_functions": [
+      "src/preload.ts:createCustomer",
+      "src/preload.ts:listCustomers"
+    ],
+    "missing_calls": [],
+    "missing_module_calls": [
+      "src/main.ts:@module>src/main.ts:handleCreateCustomer",
+      "src/main.ts:@module>src/main.ts:handleListCustomers"
+    ],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [
+      "src/renderer/App.tsx:loadCustomers>src/main.ts:handleListCustomers",
+      "src/renderer/CustomerForm.tsx:handleSubmit>src/main.ts:handleCreateCustomer"
+    ],
+    "missing_tables": [
+      "src/db.ts:getAllCustomers>customers",
+      "src/db.ts:insertCustomer>customers"
+    ],
+    "impact_missing": [
+      "src/db.ts:getAllCustomers <- src/main.ts:@module",
+      "src/db.ts:getAllCustomers <- src/renderer/App.tsx:App",
+      "src/db.ts:getAllCustomers <- src/renderer/App.tsx:loadCustomers",
+      "src/db.ts:insertCustomer <- src/main.ts:@module",
+      "src/db.ts:insertCustomer <- src/renderer/CustomerForm.tsx:CustomerForm",
+      "src/db.ts:insertCustomer <- src/renderer/CustomerForm.tsx:handleSubmit",
+      "src/main.ts:createWindow <- src/main.ts:@module",
+      "src/main.ts:handleCreateCustomer <- src/main.ts:@module",
+      "src/main.ts:handleCreateCustomer <- src/renderer/App.tsx:App",
+      "src/main.ts:handleCreateCustomer <- src/renderer/CustomerForm.tsx:CustomerForm",
+      "src/main.ts:handleCreateCustomer <- src/renderer/CustomerForm.tsx:handleSubmit",
+      "src/main.ts:handleListCustomers <- src/main.ts:@module",
+      "src/main.ts:handleListCustomers <- src/renderer/App.tsx:App",
+      "src/main.ts:handleListCustomers <- src/renderer/App.tsx:loadCustomers",
+      "src/main.ts:handleListCustomers <- src/renderer/index.tsx:@module",
+      "src/renderer/App.tsx:App <- src/renderer/index.tsx:@module",
+      "src/renderer/App.tsx:loadCustomers <- src/renderer/index.tsx:@module",
+      "src/renderer/CustomerForm.tsx:CustomerForm <- src/renderer/index.tsx:@module",
+      "src/renderer/CustomerForm.tsx:handleSubmit <- src/renderer/index.tsx:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "expo-supabase": {
+    "totals": {
+      "functions": 9,
+      "calls": 5,
+      "module_calls": 0,
+      "endpoints": 0,
+      "links": 0,
+      "tables": 2,
+      "impact": 5
+    },
+    "missing_functions": [],
+    "missing_calls": [],
+    "missing_module_calls": [],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [
+      "lib/customers.ts:addCustomer>customers",
+      "lib/customers.ts:listCustomers>customers"
+    ],
+    "impact_missing": [],
+    "impact_extra": [],
+    "impact_no_node": [],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "express-react": {
+    "totals": {
+      "functions": 8,
+      "calls": 5,
+      "module_calls": 2,
+      "endpoints": 3,
+      "links": 2,
+      "tables": 2,
+      "impact": 7
+    },
+    "missing_functions": [],
+    "missing_calls": [],
+    "missing_module_calls": [
+      "server/routes/customers.js:@module>server/controllers/customerController.js:getCustomers",
+      "server/routes/customers.js:@module>server/controllers/customerController.js:postCustomer"
+    ],
+    "missing_endpoints": [
+      "GET /api/customers",
+      "POST /api/customers",
+      "POST /api/login"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [
+      "client/src/App.jsx:load>server/controllers/customerController.js:getCustomers",
+      "client/src/CustomerForm.jsx:submit>server/controllers/customerController.js:postCustomer"
+    ],
+    "missing_tables": [
+      "server/services/customerService.js:createCustomer>customers",
+      "server/services/customerService.js:listCustomers>customers"
+    ],
+    "impact_missing": [
+      "server/controllers/customerController.js:getCustomers <- client/src/App.jsx:App",
+      "server/controllers/customerController.js:getCustomers <- client/src/App.jsx:load",
+      "server/controllers/customerController.js:getCustomers <- server/routes/customers.js:@module",
+      "server/controllers/customerController.js:postCustomer <- client/src/App.jsx:App",
+      "server/controllers/customerController.js:postCustomer <- client/src/CustomerForm.jsx:CustomerForm",
+      "server/controllers/customerController.js:postCustomer <- client/src/CustomerForm.jsx:submit",
+      "server/controllers/customerController.js:postCustomer <- server/routes/customers.js:@module",
+      "server/services/customerService.js:createCustomer <- client/src/CustomerForm.jsx:CustomerForm",
+      "server/services/customerService.js:createCustomer <- client/src/CustomerForm.jsx:submit",
+      "server/services/customerService.js:createCustomer <- server/routes/customers.js:@module",
+      "server/services/customerService.js:listCustomers <- client/src/App.jsx:App",
+      "server/services/customerService.js:listCustomers <- client/src/App.jsx:load",
+      "server/services/customerService.js:listCustomers <- server/routes/customers.js:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "flutter-firebase": {
+    "totals": {
+      "functions": 8,
+      "calls": 7,
+      "module_calls": 0,
+      "endpoints": 0,
+      "links": 0,
+      "tables": 2,
+      "impact": 7
+    },
+    "missing_functions": [
+      "lib/main.dart:CrmApp",
+      "lib/main.dart:main",
+      "lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn",
+      "lib/services/customer_service.dart:CustomerService",
+      "lib/services/customer_service.dart:createCustomer",
+      "lib/services/customer_service.dart:listCustomers"
+    ],
+    "missing_calls": [
+      "lib/main.dart:CrmApp>lib/screens/login_screen.dart:LoginScreen",
+      "lib/main.dart:main>lib/main.dart:CrmApp",
+      "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:CustomerService",
+      "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:createCustomer",
+      "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:listCustomers",
+      "lib/screens/login_screen.dart:LoginScreen>lib/screens/login_screen.dart:signIn",
+      "lib/screens/login_screen.dart:signIn>lib/screens/customers_screen.dart:CustomersScreen"
+    ],
+    "missing_module_calls": [],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [
+      "lib/services/customer_service.dart:createCustomer>customers",
+      "lib/services/customer_service.dart:listCustomers>customers"
+    ],
+    "impact_missing": [
+      "lib/main.dart:CrmApp <- lib/main.dart:main",
+      "lib/screens/customers_screen.dart:CustomersScreen <- lib/main.dart:CrmApp",
+      "lib/screens/customers_screen.dart:CustomersScreen <- lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/customers_screen.dart:CustomersScreen <- lib/screens/login_screen.dart:signIn",
+      "lib/screens/login_screen.dart:LoginScreen <- lib/main.dart:CrmApp",
+      "lib/screens/login_screen.dart:LoginScreen <- lib/main.dart:main",
+      "lib/screens/login_screen.dart:signIn <- lib/main.dart:CrmApp",
+      "lib/screens/login_screen.dart:signIn <- lib/main.dart:main",
+      "lib/screens/login_screen.dart:signIn <- lib/screens/login_screen.dart:LoginScreen",
+      "lib/services/customer_service.dart:CustomerService <- lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/services/customer_service.dart:CustomerService <- lib/screens/login_screen.dart:LoginScreen",
+      "lib/services/customer_service.dart:CustomerService <- lib/screens/login_screen.dart:signIn",
+      "lib/services/customer_service.dart:createCustomer <- lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/services/customer_service.dart:createCustomer <- lib/screens/login_screen.dart:LoginScreen",
+      "lib/services/customer_service.dart:createCustomer <- lib/screens/login_screen.dart:signIn",
+      "lib/services/customer_service.dart:listCustomers <- lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/services/customer_service.dart:listCustomers <- lib/screens/login_screen.dart:LoginScreen",
+      "lib/services/customer_service.dart:listCustomers <- lib/screens/login_screen.dart:signIn"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "lib/main.dart:CrmApp",
+      "lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn",
+      "lib/services/customer_service.dart:CustomerService",
+      "lib/services/customer_service.dart:createCustomer",
+      "lib/services/customer_service.dart:listCustomers"
+    ],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "html-js": {
+    "totals": {
+      "functions": 8,
+      "calls": 5,
+      "module_calls": 3,
+      "endpoints": 0,
+      "links": 0,
+      "tables": 0,
+      "impact": 8
+    },
+    "missing_functions": [
+      "index.html:refresh",
+      "login.html:doLogin"
+    ],
+    "missing_calls": [
+      "index.html:refresh>js/api.js:fetchCustomers",
+      "index.html:refresh>js/main.js:renderCustomers",
+      "js/main.js:renderCustomers>js/main.js:customerRow",
+      "login.html:doLogin>js/api.js:login"
+    ],
+    "missing_module_calls": [
+      "index.html:@module>index.html:refresh",
+      "index.html:@module>js/api.js:createCustomer",
+      "login.html:@module>login.html:doLogin"
+    ],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [],
+    "impact_missing": [
+      "index.html:refresh <- index.html:@module",
+      "js/api.js:createCustomer <- index.html:@module",
+      "js/api.js:fetchCustomers <- index.html:@module",
+      "js/api.js:fetchCustomers <- index.html:refresh",
+      "js/api.js:login <- login.html:@module",
+      "js/api.js:login <- login.html:doLogin",
+      "js/main.js:customerRow <- index.html:@module",
+      "js/main.js:customerRow <- index.html:refresh",
+      "js/main.js:customerRow <- js/main.js:renderCustomers",
+      "js/main.js:escapeHtml <- index.html:refresh",
+      "js/main.js:escapeHtml <- js/main.js:renderCustomers",
+      "js/main.js:renderCustomers <- index.html:@module",
+      "js/main.js:renderCustomers <- index.html:refresh",
+      "login.html:doLogin <- login.html:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "index.html:refresh",
+      "login.html:doLogin"
+    ],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "laravel": {
+    "totals": {
+      "functions": 6,
+      "calls": 2,
+      "module_calls": 3,
+      "endpoints": 3,
+      "links": 1,
+      "tables": 2,
+      "impact": 4
+    },
+    "missing_functions": [
+      "app/Http/Controllers/AuthController.php:AuthController",
+      "app/Http/Controllers/AuthController.php:login",
+      "app/Http/Controllers/CustomerController.php:CustomerController",
+      "app/Http/Controllers/CustomerController.php:index",
+      "app/Http/Controllers/CustomerController.php:store",
+      "app/Models/Customer.php:Customer"
+    ],
+    "missing_calls": [
+      "app/Http/Controllers/CustomerController.php:index>app/Models/Customer.php:Customer",
+      "app/Http/Controllers/CustomerController.php:store>app/Models/Customer.php:Customer"
+    ],
+    "missing_module_calls": [
+      "routes/web.php:@module>app/Http/Controllers/AuthController.php:login",
+      "routes/web.php:@module>app/Http/Controllers/CustomerController.php:index",
+      "routes/web.php:@module>app/Http/Controllers/CustomerController.php:store"
+    ],
+    "missing_endpoints": [
+      "GET /customers",
+      "POST /customers",
+      "POST /login"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [
+      "resources/views/customers/index.blade.php:<module>>app/Http/Controllers/CustomerController.php:store"
+    ],
+    "missing_tables": [
+      "app/Http/Controllers/CustomerController.php:index>customers",
+      "app/Http/Controllers/CustomerController.php:store>customers"
+    ],
+    "impact_missing": [
+      "app/Http/Controllers/AuthController.php:login <- routes/web.php:@module",
+      "app/Http/Controllers/CustomerController.php:index <- routes/web.php:@module",
+      "app/Http/Controllers/CustomerController.php:store <- resources/views/customers/index.blade.php:@module",
+      "app/Http/Controllers/CustomerController.php:store <- routes/web.php:@module",
+      "app/Models/Customer.php:Customer <- app/Http/Controllers/CustomerController.php:index",
+      "app/Models/Customer.php:Customer <- app/Http/Controllers/CustomerController.php:store",
+      "app/Models/Customer.php:Customer <- resources/views/customers/index.blade.php:@module",
+      "app/Models/Customer.php:Customer <- routes/web.php:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "app/Http/Controllers/AuthController.php:login",
+      "app/Http/Controllers/CustomerController.php:index",
+      "app/Http/Controllers/CustomerController.php:store",
+      "app/Models/Customer.php:Customer"
+    ],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "nextjs-supabase": {
+    "totals": {
+      "functions": 10,
+      "calls": 9,
+      "module_calls": 0,
+      "endpoints": 2,
+      "links": 1,
+      "tables": 2,
+      "impact": 7
+    },
+    "missing_functions": [],
+    "missing_calls": [
+      "app/login/page.tsx:LoginPage>app/login/actions.ts:login"
+    ],
+    "missing_module_calls": [],
+    "missing_endpoints": [
+      "GET /api/customers",
+      "POST /api/customers"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [
+      "components/customer-form.tsx:handleSubmit>app/api/customers/route.ts:POST"
+    ],
+    "missing_tables": [
+      "lib/customers.ts:getCustomers>customers",
+      "lib/customers.ts:insertCustomer>customers"
+    ],
+    "impact_missing": [
+      "app/api/customers/route.ts:POST <- app/customers/page.tsx:CustomersPage",
+      "app/api/customers/route.ts:POST <- components/customer-form.tsx:CustomerForm",
+      "app/api/customers/route.ts:POST <- components/customer-form.tsx:handleSubmit",
+      "app/login/actions.ts:login <- app/login/page.tsx:LoginPage",
+      "lib/customers.ts:insertCustomer <- components/customer-form.tsx:CustomerForm",
+      "lib/customers.ts:insertCustomer <- components/customer-form.tsx:handleSubmit",
+      "lib/supabase/server.ts:createClient <- app/login/page.tsx:LoginPage",
+      "lib/supabase/server.ts:createClient <- components/customer-form.tsx:handleSubmit"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "nuxt": {
+    "totals": {
+      "functions": 9,
+      "calls": 6,
+      "module_calls": 2,
+      "endpoints": 3,
+      "links": 3,
+      "tables": 2,
+      "impact": 7
+    },
+    "missing_functions": [
+      "components/CustomerList.vue:CustomerList",
+      "pages/customers.vue:createCustomer",
+      "pages/customers.vue:customers",
+      "pages/login.vue:login",
+      "pages/login.vue:onSubmit"
+    ],
+    "missing_calls": [
+      "pages/customers.vue:customers>components/CustomerList.vue:CustomerList",
+      "pages/customers.vue:customers>pages/customers.vue:createCustomer",
+      "pages/login.vue:login>composables/useAuth.ts:useAuth",
+      "pages/login.vue:login>pages/login.vue:onSubmit",
+      "pages/login.vue:onSubmit>composables/useAuth.ts:login"
+    ],
+    "missing_module_calls": [
+      "server/api/customers.get.ts:@module>server/utils/customers.ts:findCustomers",
+      "server/api/customers.post.ts:@module>server/utils/customers.ts:insertCustomer"
+    ],
+    "missing_endpoints": [
+      "GET /api/customers",
+      "POST /api/customers",
+      "POST /api/login"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [
+      "composables/useAuth.ts:login>server/api/login.post.ts",
+      "pages/customers.vue:createCustomer>server/api/customers.post.ts",
+      "pages/customers.vue:customers>server/api/customers.get.ts"
+    ],
+    "missing_tables": [
+      "server/utils/customers.ts:findCustomers>customers",
+      "server/utils/customers.ts:insertCustomer>customers"
+    ],
+    "impact_missing": [
+      "components/CustomerList.vue:CustomerList <- pages/customers.vue:customers",
+      "composables/useAuth.ts:login <- pages/login.vue:login",
+      "composables/useAuth.ts:login <- pages/login.vue:onSubmit",
+      "composables/useAuth.ts:useAuth <- pages/login.vue:login",
+      "pages/customers.vue:createCustomer <- pages/customers.vue:customers",
+      "pages/login.vue:onSubmit <- pages/login.vue:login",
+      "server/utils/customers.ts:findCustomers <- pages/customers.vue:customers",
+      "server/utils/customers.ts:findCustomers <- server/api/customers.get.ts:@module",
+      "server/utils/customers.ts:insertCustomer <- pages/customers.vue:createCustomer",
+      "server/utils/customers.ts:insertCustomer <- pages/customers.vue:customers",
+      "server/utils/customers.ts:insertCustomer <- server/api/customers.post.ts:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "components/CustomerList.vue:CustomerList",
+      "pages/customers.vue:createCustomer",
+      "pages/login.vue:onSubmit"
+    ],
+    "name_lookup_differs": [
+      "composables/useAuth.ts:useAuth"
+    ],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "python-script": {
+    "totals": {
+      "functions": 12,
+      "calls": 14,
+      "module_calls": 1,
+      "endpoints": 0,
+      "links": 0,
+      "tables": 2,
+      "impact": 12
+    },
+    "missing_functions": [],
+    "missing_calls": [
+      "crm/ai.py:summarize_customers>crm/ai.py:format_line",
+      "crm/store.py:fetch_customers>crm/store.py:row_to_customer",
+      "main.py:build_parser>crm/commands.py:cmd_add",
+      "main.py:build_parser>crm/commands.py:cmd_list",
+      "main.py:build_parser>crm/commands.py:cmd_summarize"
+    ],
+    "missing_module_calls": [],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [
+      "crm/store.py:fetch_customers>customers",
+      "crm/store.py:insert_customer>customers"
+    ],
+    "impact_missing": [
+      "crm/ai.py:format_line <- crm/ai.py:summarize_customers",
+      "crm/ai.py:format_line <- crm/commands.py:cmd_summarize",
+      "crm/ai.py:format_line <- main.py:build_parser",
+      "crm/ai.py:summarize_customers <- main.py:build_parser",
+      "crm/ai.py:summarize_customers <- main.py:main",
+      "crm/commands.py:cmd_add <- main.py:build_parser",
+      "crm/commands.py:cmd_add <- main.py:main",
+      "crm/commands.py:cmd_list <- main.py:build_parser",
+      "crm/commands.py:cmd_list <- main.py:main",
+      "crm/commands.py:cmd_summarize <- main.py:build_parser",
+      "crm/commands.py:cmd_summarize <- main.py:main",
+      "crm/models.py:Customer <- crm/commands.py:cmd_list",
+      "crm/models.py:Customer <- crm/commands.py:cmd_summarize",
+      "crm/models.py:Customer <- crm/store.py:fetch_customers",
+      "crm/models.py:Customer <- main.py:build_parser",
+      "crm/store.py:connect <- main.py:build_parser",
+      "crm/store.py:fetch_customers <- main.py:build_parser",
+      "crm/store.py:fetch_customers <- main.py:main",
+      "crm/store.py:insert_customer <- main.py:build_parser",
+      "crm/store.py:insert_customer <- main.py:main",
+      "crm/store.py:row_to_customer <- crm/commands.py:cmd_list",
+      "crm/store.py:row_to_customer <- crm/commands.py:cmd_summarize",
+      "crm/store.py:row_to_customer <- crm/store.py:fetch_customers",
+      "crm/store.py:row_to_customer <- main.py:build_parser",
+      "main.py:build_parser <- main.py:@module",
+      "main.py:main <- main.py:@module"
+    ],
+    "impact_extra": [
+      "crm/ai.py:summarize_customers <- crm/commands.py:@module",
+      "crm/ai.py:summarize_customers <- main.py:@module",
+      "crm/models.py:Customer <- crm/commands.py:@module",
+      "crm/models.py:Customer <- crm/store.py:@module",
+      "crm/models.py:Customer <- main.py:@module",
+      "crm/store.py:connect <- crm/commands.py:@module",
+      "crm/store.py:connect <- main.py:@module",
+      "crm/store.py:fetch_customers <- crm/commands.py:@module",
+      "crm/store.py:fetch_customers <- main.py:@module",
+      "crm/store.py:insert_customer <- crm/commands.py:@module",
+      "crm/store.py:insert_customer <- main.py:@module"
+    ],
+    "impact_no_node": [],
+    "name_lookup_differs": [
+      "main.py:main"
+    ],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "react-fastapi": {
+    "totals": {
+      "functions": 15,
+      "calls": 12,
+      "module_calls": 0,
+      "endpoints": 3,
+      "links": 3,
+      "tables": 2,
+      "impact": 13
+    },
+    "missing_functions": [],
+    "missing_calls": [
+      "backend/app/routers/customers.py:add_customer>backend/app/database.py:get_db",
+      "backend/app/routers/customers.py:read_customers>backend/app/database.py:get_db",
+      "backend/app/services.py:list_customers>backend/app/models.py:Customer"
+    ],
+    "missing_module_calls": [],
+    "missing_endpoints": [
+      "GET /api/customers",
+      "POST /api/auth/login",
+      "POST /api/customers"
+    ],
+    "fp_endpoints": [
+      "GET /read_customers",
+      "POST /add_customer",
+      "POST /login"
+    ],
+    "missing_links": [
+      "frontend/src/api.ts:createCustomer>backend/app/routers/customers.py:add_customer",
+      "frontend/src/api.ts:getCustomers>backend/app/routers/customers.py:read_customers",
+      "frontend/src/api.ts:login>backend/app/routers/auth.py:login"
+    ],
+    "missing_tables": [
+      "backend/app/services.py:list_customers>customers"
+    ],
+    "impact_missing": [
+      "backend/app/database.py:get_db <- backend/app/routers/customers.py:add_customer",
+      "backend/app/database.py:get_db <- backend/app/routers/customers.py:read_customers",
+      "backend/app/database.py:get_db <- frontend/src/CustomersPage.tsx:CustomersPage",
+      "backend/app/database.py:get_db <- frontend/src/CustomersPage.tsx:handleAdd",
+      "backend/app/database.py:get_db <- frontend/src/api.ts:createCustomer",
+      "backend/app/database.py:get_db <- frontend/src/api.ts:getCustomers",
+      "backend/app/models.py:Customer <- backend/app/routers/customers.py:read_customers",
+      "backend/app/models.py:Customer <- backend/app/services.py:list_customers",
+      "backend/app/models.py:Customer <- frontend/src/api.ts:createCustomer",
+      "backend/app/models.py:Customer <- frontend/src/api.ts:getCustomers",
+      "backend/app/routers/auth.py:login <- frontend/src/LoginPage.tsx:LoginPage",
+      "backend/app/routers/auth.py:login <- frontend/src/LoginPage.tsx:onSubmit",
+      "backend/app/routers/auth.py:login <- frontend/src/api.ts:login",
+      "backend/app/routers/auth.py:verify_password <- frontend/src/LoginPage.tsx:onSubmit",
+      "backend/app/routers/auth.py:verify_password <- frontend/src/api.ts:login",
+      "backend/app/routers/customers.py:add_customer <- frontend/src/CustomersPage.tsx:CustomersPage",
+      "backend/app/routers/customers.py:add_customer <- frontend/src/CustomersPage.tsx:handleAdd",
+      "backend/app/routers/customers.py:add_customer <- frontend/src/api.ts:createCustomer",
+      "backend/app/routers/customers.py:read_customers <- frontend/src/CustomersPage.tsx:CustomersPage",
+      "backend/app/routers/customers.py:read_customers <- frontend/src/api.ts:getCustomers",
+      "backend/app/services.py:create_customer <- frontend/src/CustomersPage.tsx:handleAdd",
+      "backend/app/services.py:create_customer <- frontend/src/api.ts:createCustomer",
+      "backend/app/services.py:list_customers <- frontend/src/CustomersPage.tsx:CustomersPage",
+      "backend/app/services.py:list_customers <- frontend/src/api.ts:getCustomers"
+    ],
+    "impact_extra": [
+      "backend/app/database.py:get_db <- backend/app/main.py:@module",
+      "backend/app/database.py:get_db <- backend/app/routers/customers.py:@module",
+      "backend/app/models.py:Customer <- backend/app/main.py:@module",
+      "backend/app/models.py:Customer <- backend/app/routers/customers.py:@module",
+      "backend/app/models.py:Customer <- backend/app/services.py:@module"
+    ],
+    "impact_no_node": [],
+    "name_lookup_differs": [
+      "frontend/src/api.ts:login"
+    ],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "streamlit": {
+    "totals": {
+      "functions": 4,
+      "calls": 2,
+      "module_calls": 3,
+      "endpoints": 0,
+      "links": 0,
+      "tables": 2,
+      "impact": 4
+    },
+    "missing_functions": [],
+    "missing_calls": [],
+    "missing_module_calls": [],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [
+      "helpers.py:add_customer>customers",
+      "helpers.py:list_customers>customers"
+    ],
+    "impact_missing": [],
+    "impact_extra": [],
+    "impact_no_node": [],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "sveltekit": {
+    "totals": {
+      "functions": 8,
+      "calls": 4,
+      "module_calls": 1,
+      "endpoints": 2,
+      "links": 4,
+      "tables": 2,
+      "impact": 7
+    },
+    "missing_functions": [
+      "src/routes/customers/+page.server.ts:create",
+      "src/routes/customers/+page.svelte:refresh",
+      "src/routes/login/+page.server.ts:default"
+    ],
+    "missing_calls": [
+      "src/routes/api/customers/+server.ts:GET>src/lib/server/customers.ts:listCustomers",
+      "src/routes/api/customers/+server.ts:POST>src/lib/server/customers.ts:createCustomer",
+      "src/routes/customers/+page.server.ts:create>src/lib/server/customers.ts:createCustomer",
+      "src/routes/customers/+page.server.ts:load>src/lib/server/customers.ts:listCustomers"
+    ],
+    "missing_module_calls": [
+      "src/routes/customers/+page.svelte:@module>src/routes/customers/+page.svelte:refresh"
+    ],
+    "missing_endpoints": [
+      "GET /api/customers",
+      "POST /api/customers"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [
+      "src/routes/customers/+page.svelte:<module>>src/routes/customers/+page.server.ts:create",
+      "src/routes/customers/+page.svelte:<module>>src/routes/customers/+page.server.ts:load",
+      "src/routes/customers/+page.svelte:refresh>src/routes/api/customers/+server.ts:GET",
+      "src/routes/login/+page.svelte:<module>>src/routes/login/+page.server.ts:default"
+    ],
+    "missing_tables": [
+      "src/lib/server/customers.ts:createCustomer>customer",
+      "src/lib/server/customers.ts:listCustomers>customer"
+    ],
+    "impact_missing": [
+      "src/lib/server/customers.ts:createCustomer <- src/routes/api/customers/+server.ts:POST",
+      "src/lib/server/customers.ts:createCustomer <- src/routes/customers/+page.server.ts:create",
+      "src/lib/server/customers.ts:createCustomer <- src/routes/customers/+page.svelte:@module",
+      "src/lib/server/customers.ts:listCustomers <- src/routes/api/customers/+server.ts:GET",
+      "src/lib/server/customers.ts:listCustomers <- src/routes/customers/+page.server.ts:load",
+      "src/lib/server/customers.ts:listCustomers <- src/routes/customers/+page.svelte:@module",
+      "src/lib/server/customers.ts:listCustomers <- src/routes/customers/+page.svelte:refresh",
+      "src/routes/api/customers/+server.ts:GET <- src/routes/customers/+page.svelte:@module",
+      "src/routes/api/customers/+server.ts:GET <- src/routes/customers/+page.svelte:refresh",
+      "src/routes/customers/+page.server.ts:create <- src/routes/customers/+page.svelte:@module",
+      "src/routes/customers/+page.server.ts:load <- src/routes/customers/+page.svelte:@module",
+      "src/routes/customers/+page.svelte:refresh <- src/routes/customers/+page.svelte:@module",
+      "src/routes/login/+page.server.ts:default <- src/routes/login/+page.svelte:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "src/routes/customers/+page.server.ts:create",
+      "src/routes/customers/+page.svelte:refresh",
+      "src/routes/login/+page.server.ts:default"
+    ],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "swiftui": {
+    "totals": {
+      "functions": 8,
+      "calls": 6,
+      "module_calls": 0,
+      "endpoints": 0,
+      "links": 0,
+      "tables": 0,
+      "impact": 6
+    },
+    "missing_functions": [
+      "CRM/CRMApp.swift:CRMApp",
+      "CRM/Customer.swift:Customer",
+      "CRM/CustomerService.swift:CustomerService",
+      "CRM/CustomerService.swift:listCustomers",
+      "CRM/CustomersView.swift:CustomersView",
+      "CRM/CustomersView.swift:load",
+      "CRM/LoginView.swift:LoginView",
+      "CRM/LoginView.swift:signIn"
+    ],
+    "missing_calls": [
+      "CRM/CRMApp.swift:CRMApp>CRM/LoginView.swift:LoginView",
+      "CRM/CustomersView.swift:CustomersView>CRM/CustomerService.swift:CustomerService",
+      "CRM/CustomersView.swift:CustomersView>CRM/CustomersView.swift:load",
+      "CRM/CustomersView.swift:load>CRM/CustomerService.swift:listCustomers",
+      "CRM/LoginView.swift:LoginView>CRM/CustomersView.swift:CustomersView",
+      "CRM/LoginView.swift:LoginView>CRM/LoginView.swift:signIn"
+    ],
+    "missing_module_calls": [],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [],
+    "impact_missing": [
+      "CRM/CustomerService.swift:CustomerService <- CRM/CRMApp.swift:CRMApp",
+      "CRM/CustomerService.swift:CustomerService <- CRM/CustomersView.swift:CustomersView",
+      "CRM/CustomerService.swift:CustomerService <- CRM/LoginView.swift:LoginView",
+      "CRM/CustomerService.swift:listCustomers <- CRM/CustomersView.swift:CustomersView",
+      "CRM/CustomerService.swift:listCustomers <- CRM/CustomersView.swift:load",
+      "CRM/CustomerService.swift:listCustomers <- CRM/LoginView.swift:LoginView",
+      "CRM/CustomersView.swift:CustomersView <- CRM/CRMApp.swift:CRMApp",
+      "CRM/CustomersView.swift:CustomersView <- CRM/LoginView.swift:LoginView",
+      "CRM/CustomersView.swift:load <- CRM/CRMApp.swift:CRMApp",
+      "CRM/CustomersView.swift:load <- CRM/CustomersView.swift:CustomersView",
+      "CRM/CustomersView.swift:load <- CRM/LoginView.swift:LoginView",
+      "CRM/LoginView.swift:LoginView <- CRM/CRMApp.swift:CRMApp",
+      "CRM/LoginView.swift:signIn <- CRM/CRMApp.swift:CRMApp",
+      "CRM/LoginView.swift:signIn <- CRM/LoginView.swift:LoginView"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "CRM/CustomerService.swift:CustomerService",
+      "CRM/CustomerService.swift:listCustomers",
+      "CRM/CustomersView.swift:CustomersView",
+      "CRM/CustomersView.swift:load",
+      "CRM/LoginView.swift:LoginView",
+      "CRM/LoginView.swift:signIn"
+    ],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "tanstack-start": {
+    "totals": {
+      "functions": 8,
+      "calls": 5,
+      "module_calls": 3,
+      "endpoints": 1,
+      "links": 0,
+      "tables": 2,
+      "impact": 7
+    },
+    "missing_functions": [
+      "src/routes/api/customers.ts:GET",
+      "src/server/auth.ts:loginFn",
+      "src/server/customers.ts:createCustomer",
+      "src/server/customers.ts:getCustomers"
+    ],
+    "missing_calls": [
+      "src/routes/api/customers.ts:GET>src/server/customers.ts:findCustomers",
+      "src/routes/customers.tsx:handleAdd>src/server/customers.ts:createCustomer",
+      "src/routes/login.tsx:LoginPage>src/server/auth.ts:loginFn",
+      "src/server/customers.ts:getCustomers>src/server/customers.ts:findCustomers"
+    ],
+    "missing_module_calls": [
+      "src/routes/customers.tsx:@module>src/routes/customers.tsx:CustomersPage",
+      "src/routes/customers.tsx:@module>src/server/customers.ts:getCustomers",
+      "src/routes/login.tsx:@module>src/routes/login.tsx:LoginPage"
+    ],
+    "missing_endpoints": [
+      "GET /api/customers"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [],
+    "missing_tables": [
+      "src/server/customers.ts:createCustomer>customers",
+      "src/server/customers.ts:findCustomers>customers"
+    ],
+    "impact_missing": [
+      "src/routes/customers.tsx:CustomersPage <- src/routes/customers.tsx:@module",
+      "src/routes/customers.tsx:handleAdd <- src/routes/customers.tsx:@module",
+      "src/routes/login.tsx:LoginPage <- src/routes/login.tsx:@module",
+      "src/server/auth.ts:loginFn <- src/routes/login.tsx:@module",
+      "src/server/auth.ts:loginFn <- src/routes/login.tsx:LoginPage",
+      "src/server/customers.ts:createCustomer <- src/routes/customers.tsx:@module",
+      "src/server/customers.ts:createCustomer <- src/routes/customers.tsx:CustomersPage",
+      "src/server/customers.ts:createCustomer <- src/routes/customers.tsx:handleAdd",
+      "src/server/customers.ts:findCustomers <- src/routes/api/customers.ts:GET",
+      "src/server/customers.ts:findCustomers <- src/routes/customers.tsx:@module",
+      "src/server/customers.ts:findCustomers <- src/server/customers.ts:getCustomers",
+      "src/server/customers.ts:getCustomers <- src/routes/customers.tsx:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "src/server/auth.ts:loginFn",
+      "src/server/customers.ts:createCustomer",
+      "src/server/customers.ts:getCustomers"
+    ],
+    "name_lookup_differs": [],
+    "fp_nodes": [],
+    "fp_edges": [
+      "src/routes/api/customers.ts:@module>src/server/customers.ts:findCustomers",
+      "src/server/customers.ts:@module>src/server/customers.ts:findCustomers"
+    ]
+  },
+  "tauri": {
+    "totals": {
+      "functions": 12,
+      "calls": 11,
+      "module_calls": 1,
+      "endpoints": 0,
+      "links": 2,
+      "tables": 2,
+      "impact": 11
+    },
+    "missing_functions": [
+      "src-tauri/src/db.rs:Customer",
+      "src-tauri/src/db.rs:insert_customer",
+      "src-tauri/src/db.rs:list_customers",
+      "src-tauri/src/db.rs:open_db",
+      "src-tauri/src/lib.rs:add_customer",
+      "src-tauri/src/lib.rs:get_customers",
+      "src-tauri/src/lib.rs:run",
+      "src-tauri/src/main.rs:main"
+    ],
+    "missing_calls": [
+      "src-tauri/src/db.rs:insert_customer>src-tauri/src/db.rs:open_db",
+      "src-tauri/src/db.rs:list_customers>src-tauri/src/db.rs:Customer",
+      "src-tauri/src/db.rs:list_customers>src-tauri/src/db.rs:open_db",
+      "src-tauri/src/lib.rs:add_customer>src-tauri/src/db.rs:insert_customer",
+      "src-tauri/src/lib.rs:get_customers>src-tauri/src/db.rs:list_customers",
+      "src-tauri/src/lib.rs:run>src-tauri/src/lib.rs:add_customer",
+      "src-tauri/src/lib.rs:run>src-tauri/src/lib.rs:get_customers",
+      "src-tauri/src/main.rs:main>src-tauri/src/lib.rs:run"
+    ],
+    "missing_module_calls": [],
+    "missing_endpoints": [],
+    "fp_endpoints": [],
+    "missing_links": [
+      "src/App.tsx:loadCustomers>src-tauri/src/lib.rs:get_customers",
+      "src/CustomerForm.tsx:handleSubmit>src-tauri/src/lib.rs:add_customer"
+    ],
+    "missing_tables": [
+      "src-tauri/src/db.rs:insert_customer>customers",
+      "src-tauri/src/db.rs:list_customers>customers"
+    ],
+    "impact_missing": [
+      "src-tauri/src/db.rs:Customer <- src-tauri/src/db.rs:list_customers",
+      "src-tauri/src/db.rs:Customer <- src-tauri/src/lib.rs:get_customers",
+      "src-tauri/src/db.rs:Customer <- src-tauri/src/lib.rs:run",
+      "src-tauri/src/db.rs:Customer <- src/App.tsx:loadCustomers",
+      "src-tauri/src/db.rs:insert_customer <- src-tauri/src/lib.rs:add_customer",
+      "src-tauri/src/db.rs:insert_customer <- src-tauri/src/lib.rs:run",
+      "src-tauri/src/db.rs:insert_customer <- src-tauri/src/main.rs:main",
+      "src-tauri/src/db.rs:insert_customer <- src/CustomerForm.tsx:CustomerForm",
+      "src-tauri/src/db.rs:insert_customer <- src/CustomerForm.tsx:handleSubmit",
+      "src-tauri/src/db.rs:list_customers <- src-tauri/src/lib.rs:get_customers",
+      "src-tauri/src/db.rs:list_customers <- src-tauri/src/lib.rs:run",
+      "src-tauri/src/db.rs:list_customers <- src-tauri/src/main.rs:main",
+      "src-tauri/src/db.rs:list_customers <- src/App.tsx:App",
+      "src-tauri/src/db.rs:list_customers <- src/App.tsx:loadCustomers",
+      "src-tauri/src/db.rs:open_db <- src-tauri/src/db.rs:insert_customer",
+      "src-tauri/src/db.rs:open_db <- src-tauri/src/db.rs:list_customers",
+      "src-tauri/src/db.rs:open_db <- src-tauri/src/lib.rs:add_customer",
+      "src-tauri/src/db.rs:open_db <- src-tauri/src/lib.rs:get_customers",
+      "src-tauri/src/db.rs:open_db <- src-tauri/src/lib.rs:run",
+      "src-tauri/src/db.rs:open_db <- src/App.tsx:loadCustomers",
+      "src-tauri/src/db.rs:open_db <- src/CustomerForm.tsx:handleSubmit",
+      "src-tauri/src/lib.rs:add_customer <- src-tauri/src/lib.rs:run",
+      "src-tauri/src/lib.rs:add_customer <- src-tauri/src/main.rs:main",
+      "src-tauri/src/lib.rs:add_customer <- src/App.tsx:App",
+      "src-tauri/src/lib.rs:add_customer <- src/CustomerForm.tsx:CustomerForm",
+      "src-tauri/src/lib.rs:add_customer <- src/CustomerForm.tsx:handleSubmit",
+      "src-tauri/src/lib.rs:get_customers <- src-tauri/src/lib.rs:run",
+      "src-tauri/src/lib.rs:get_customers <- src-tauri/src/main.rs:main",
+      "src-tauri/src/lib.rs:get_customers <- src/App.tsx:App",
+      "src-tauri/src/lib.rs:get_customers <- src/App.tsx:loadCustomers",
+      "src-tauri/src/lib.rs:get_customers <- src/main.tsx:@module",
+      "src-tauri/src/lib.rs:run <- src-tauri/src/main.rs:main",
+      "src/App.tsx:App <- src/main.tsx:@module",
+      "src/App.tsx:loadCustomers <- src/main.tsx:@module",
+      "src/CustomerForm.tsx:CustomerForm <- src/main.tsx:@module",
+      "src/CustomerForm.tsx:handleSubmit <- src/main.tsx:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [
+      "src-tauri/src/db.rs:Customer",
+      "src-tauri/src/db.rs:insert_customer",
+      "src-tauri/src/db.rs:list_customers",
+      "src-tauri/src/db.rs:open_db",
+      "src-tauri/src/lib.rs:add_customer",
+      "src-tauri/src/lib.rs:get_customers",
+      "src-tauri/src/lib.rs:run"
+    ],
+    "name_lookup_differs": [
+      "src-tauri/src/db.rs:Customer"
+    ],
+    "fp_nodes": [],
+    "fp_edges": []
+  },
+  "vite-react-supabase": {
+    "totals": {
+      "functions": 9,
+      "calls": 7,
+      "module_calls": 1,
+      "endpoints": 1,
+      "links": 1,
+      "tables": 2,
+      "impact": 8
+    },
+    "missing_functions": [],
+    "missing_calls": [
+      "src/hooks/useCustomers.ts:useCustomers>src/hooks/useCustomers.ts:fetchCustomers"
+    ],
+    "missing_module_calls": [],
+    "missing_endpoints": [
+      "POST /functions/v1/create-customer"
+    ],
+    "fp_endpoints": [],
+    "missing_links": [
+      "src/hooks/useCustomers.ts:useCreateCustomer>supabase/functions/create-customer/index.ts"
+    ],
+    "missing_tables": [
+      "src/hooks/useCustomers.ts:fetchCustomers>customers",
+      "supabase/functions/create-customer/index.ts>customers"
+    ],
+    "impact_missing": [
+      "src/hooks/useCustomers.ts:fetchCustomers <- src/App.tsx:App",
+      "src/hooks/useCustomers.ts:fetchCustomers <- src/hooks/useCustomers.ts:useCustomers",
+      "src/hooks/useCustomers.ts:fetchCustomers <- src/pages/Customers.tsx:Customers",
+      "supabase/functions/create-customer/index.ts:validate <- src/hooks/useCustomers.ts:useCreateCustomer",
+      "supabase/functions/create-customer/index.ts:validate <- src/pages/Customers.tsx:Customers",
+      "supabase/functions/create-customer/index.ts:validate <- supabase/functions/create-customer/index.ts:@module"
+    ],
+    "impact_extra": [],
+    "impact_no_node": [],
+    "name_lookup_differs": [
+      "src/hooks/useCustomers.ts:useCustomers"
+    ],
+    "fp_nodes": [],
+    "fp_edges": []
+  }
+}

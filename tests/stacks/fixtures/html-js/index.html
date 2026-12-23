@@ -1,0 +1,17 @@
+<!doctype html>
+<ul id="list"></ul>
+<form id="form"><input id="name"><button>Add</button></form>
+<script src="js/api.js"></script>
+<script src="js/main.js"></script>
+<script>
+  async function refresh() {
+    const customers = await fetchCustomers()
+    renderCustomers(customers)
+  }
+  document.getElementById('form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    await createCustomer(document.getElementById('name').value)
+    refresh()
+  })
+  refresh()
+</script>

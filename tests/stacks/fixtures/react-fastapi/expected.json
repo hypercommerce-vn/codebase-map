@@ -1,0 +1,76 @@
+{
+ "functions": [
+  "frontend/src/api.ts:getCustomers",
+  "frontend/src/api.ts:createCustomer",
+  "frontend/src/api.ts:login",
+  "frontend/src/CustomersPage.tsx:CustomersPage",
+  "frontend/src/CustomersPage.tsx:handleAdd",
+  "frontend/src/LoginPage.tsx:LoginPage",
+  "frontend/src/LoginPage.tsx:onSubmit",
+  "backend/app/database.py:get_db",
+  "backend/app/models.py:Customer",
+  "backend/app/services.py:list_customers",
+  "backend/app/services.py:create_customer",
+  "backend/app/routers/customers.py:read_customers",
+  "backend/app/routers/customers.py:add_customer",
+  "backend/app/routers/auth.py:verify_password",
+  "backend/app/routers/auth.py:login"
+ ],
+ "calls": [
+  "frontend/src/CustomersPage.tsx:CustomersPage>frontend/src/api.ts:getCustomers",
+  "frontend/src/CustomersPage.tsx:CustomersPage>frontend/src/CustomersPage.tsx:handleAdd",
+  "frontend/src/CustomersPage.tsx:handleAdd>frontend/src/api.ts:createCustomer",
+  "frontend/src/LoginPage.tsx:LoginPage>frontend/src/LoginPage.tsx:onSubmit",
+  "frontend/src/LoginPage.tsx:onSubmit>frontend/src/api.ts:login",
+  "backend/app/services.py:list_customers>backend/app/models.py:Customer",
+  "backend/app/services.py:create_customer>backend/app/models.py:Customer",
+  "backend/app/routers/customers.py:read_customers>backend/app/services.py:list_customers",
+  "backend/app/routers/customers.py:read_customers>backend/app/database.py:get_db",
+  "backend/app/routers/customers.py:add_customer>backend/app/services.py:create_customer",
+  "backend/app/routers/customers.py:add_customer>backend/app/database.py:get_db",
+  "backend/app/routers/auth.py:login>backend/app/routers/auth.py:verify_password"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/auth/login"
+  ]
+ ],
+ "screens": [
+  "frontend/src/CustomersPage.tsx:CustomersPage",
+  "frontend/src/LoginPage.tsx:LoginPage"
+ ],
+ "links": [
+  [
+   "frontend/src/api.ts:getCustomers",
+   "backend/app/routers/customers.py:read_customers"
+  ],
+  [
+   "frontend/src/api.ts:createCustomer",
+   "backend/app/routers/customers.py:add_customer"
+  ],
+  [
+   "frontend/src/api.ts:login",
+   "backend/app/routers/auth.py:login"
+  ]
+ ],
+ "tables": [
+  [
+   "backend/app/services.py:list_customers",
+   "customers"
+  ],
+  [
+   "backend/app/services.py:create_customer",
+   "customers"
+  ]
+ ],
+ "core": "backend/app/services.py:list_customers"
+}

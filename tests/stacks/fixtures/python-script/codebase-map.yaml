@@ -1,0 +1,8 @@
+project: python-script
+sources:
+  - path: '.'
+    language: python
+    exclude: [node_modules]
+output:
+  dir: cbm-out
+  formats: [json]

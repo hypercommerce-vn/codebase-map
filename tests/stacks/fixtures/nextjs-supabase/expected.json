@@ -1,0 +1,56 @@
+{
+ "functions": [
+  "lib/supabase/server.ts:createClient",
+  "lib/customers.ts:getCustomers",
+  "lib/customers.ts:insertCustomer",
+  "app/api/customers/route.ts:GET",
+  "app/api/customers/route.ts:POST",
+  "app/login/actions.ts:login",
+  "app/login/page.tsx:LoginPage",
+  "app/customers/page.tsx:CustomersPage",
+  "components/customer-form.tsx:CustomerForm",
+  "components/customer-form.tsx:handleSubmit"
+ ],
+ "calls": [
+  "lib/customers.ts:getCustomers>lib/supabase/server.ts:createClient",
+  "lib/customers.ts:insertCustomer>lib/supabase/server.ts:createClient",
+  "app/api/customers/route.ts:GET>lib/customers.ts:getCustomers",
+  "app/api/customers/route.ts:POST>lib/customers.ts:insertCustomer",
+  "app/login/actions.ts:login>lib/supabase/server.ts:createClient",
+  "app/login/page.tsx:LoginPage>app/login/actions.ts:login",
+  "app/customers/page.tsx:CustomersPage>lib/customers.ts:getCustomers",
+  "app/customers/page.tsx:CustomersPage>components/customer-form.tsx:CustomerForm",
+  "components/customer-form.tsx:CustomerForm>components/customer-form.tsx:handleSubmit"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/customers"
+  ]
+ ],
+ "screens": [
+  "app/login/page.tsx:LoginPage",
+  "app/customers/page.tsx:CustomersPage"
+ ],
+ "links": [
+  [
+   "components/customer-form.tsx:handleSubmit",
+   "app/api/customers/route.ts:POST"
+  ]
+ ],
+ "tables": [
+  [
+   "lib/customers.ts:getCustomers",
+   "customers"
+  ],
+  [
+   "lib/customers.ts:insertCustomer",
+   "customers"
+  ]
+ ],
+ "core": "lib/customers.ts:getCustomers"
+}

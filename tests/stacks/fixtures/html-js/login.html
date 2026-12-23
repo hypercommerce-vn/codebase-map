@@ -1,0 +1,9 @@
+<!doctype html>
+<button onclick="doLogin()">Login</button>
+<script src="js/api.js"></script>
+<script>
+  async function doLogin() {
+    await login('a@b.com', 'x')
+    location.href = 'index.html'
+  }
+</script>

@@ -1,0 +1,62 @@
+{
+ "functions": [
+  "src/lib/server/customers.ts:listCustomers",
+  "src/lib/server/customers.ts:createCustomer",
+  "src/routes/customers/+page.server.ts:load",
+  "src/routes/customers/+page.server.ts:create",
+  "src/routes/customers/+page.svelte:refresh",
+  "src/routes/api/customers/+server.ts:GET",
+  "src/routes/api/customers/+server.ts:POST",
+  "src/routes/login/+page.server.ts:default"
+ ],
+ "calls": [
+  "src/routes/customers/+page.server.ts:load>src/lib/server/customers.ts:listCustomers",
+  "src/routes/customers/+page.server.ts:create>src/lib/server/customers.ts:createCustomer",
+  "src/routes/api/customers/+server.ts:GET>src/lib/server/customers.ts:listCustomers",
+  "src/routes/api/customers/+server.ts:POST>src/lib/server/customers.ts:createCustomer",
+  "src/routes/customers/+page.svelte:<module>>src/routes/customers/+page.svelte:refresh"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/customers"
+  ]
+ ],
+ "screens": [
+  "src/routes/customers/+page.svelte:+page",
+  "src/routes/login/+page.svelte:+page"
+ ],
+ "links": [
+  [
+   "src/routes/customers/+page.svelte:refresh",
+   "src/routes/api/customers/+server.ts:GET"
+  ],
+  [
+   "src/routes/customers/+page.svelte:<module>",
+   "src/routes/customers/+page.server.ts:create"
+  ],
+  [
+   "src/routes/customers/+page.svelte:<module>",
+   "src/routes/customers/+page.server.ts:load"
+  ],
+  [
+   "src/routes/login/+page.svelte:<module>",
+   "src/routes/login/+page.server.ts:default"
+  ]
+ ],
+ "tables": [
+  [
+   "src/lib/server/customers.ts:listCustomers",
+   "customer"
+  ],
+  [
+   "src/lib/server/customers.ts:createCustomer",
+   "customer"
+  ]
+ ],
+ "core": "src/lib/server/customers.ts:listCustomers"
+}
