@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.3 | Cập nhật: 02/12/2026 (PR #155 exporter fixes merged · CBM-WEB website v0.1 chờ deploy · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.4 | Cập nhật: 23/12/2026 (PR #173 sửa bản đồ trống khi tải lúc ẩn, chờ CEO · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -37,6 +37,7 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Ticket riêng (exporter/parser) → **PR #155** (✅ CEO duyệt, merged 02/12/2026, `e31cf33`; kiểm lại trên `main` sau VIBE-106: lint + 289 tests PASS):
   - ✅ Đã sửa: badge "v2.0" viết cứng (nay lấy `codebase_map.__version__`); "1 domains" → "1 domain", và mọi nhãn đếm khác trên trang (kết quả tìm kiếm, panel node, Executive, API Catalog) dùng chung helper `plural()`; dòng Flows trống (CSS `display:flex` đè thuộc tính `hidden`). Graph không đổi.
   - ⏳ Chờ CEO, chưa code: toolbar/minimap che legend và panel node (toolbar che legend là lỗ hổng của design v2; minimap che panel là do exporter lệch design; cần duyệt design trước), và `_detect_domain` chỉ biết domain HC (đề xuất lấy package cấp 1 làm domain). Đề xuất: `docs/active/map-demo-fixes/Proposal_Map_Layout_and_Package_Domains.md`.
+  - 🔍 **PR #173** (23/12/2026, review gate 99,0% SHIPIT+NOTE, chờ CEO duyệt merge): bản đồ trống (NaN) khi tải lúc khung có kích thước 0; không canh khung khi chuyển tab lúc đang tải; minimap trống nếu rời Graph khoảng giây 3,5; Fit lệch sau khi đổi cỡ cửa sổ.
   - Chưa xử lý: màu xanh lá mang hai nghĩa (service ở hero, method ở demo).
 - Phát hiện: `_FLOW_PATTERN` trong `python_parser.py` khớp mọi comment có chữ `flow:` → demo hiện flow giả "name1, name2". ✅ Đã sửa ở PR #148 (merge 15/11); nhánh website đã merge main, demo hết flow giả.
 
