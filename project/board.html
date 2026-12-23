@@ -1810,6 +1810,13 @@ a:hover { text-decoration: underline; }
         <td>Merge sau #176 · 666 tests · chưa rà soát độc lập, chưa chạy <code>/review-gate</code> 3 tầng</td>
         <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
       </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/180" target="_blank">#180</a></td>
+        <td>feat(parser): link object method calls across files</td>
+        <td><code>claude/object-calls-cross-file</code></td>
+        <td>Merge sau #178 · 714 tests · chưa rà soát độc lập, chưa chạy <code>/review-gate</code> 3 tầng</td>
+        <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
+      </tr>
     </tbody>
   </table>
 
@@ -2117,7 +2124,11 @@ a:hover { text-decoration: underline; }
     </div>
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Parser</div>
-      <div class="tl-content"><strong>Codebase Map nhận thêm ba kiểu khai báo hàm JS/TS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">PR #178</a>, ⏳ chờ CEO duyệt, merge sau #176): <code>const f = function () {}</code>, <code>window.f = function () {}</code> và phương thức trong object, với id dạng <code>module.App.init</code>. Trên bộ mẫu TS trong <code>tests/</code>: 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Chưa làm: <code>App.save()</code> gọi từ tệp khác qua import chưa thành cạnh.</div>
+      <div class="tl-content"><strong>Codebase Map nhận thêm ba kiểu khai báo hàm JS/TS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">PR #178</a>, ⏳ chờ CEO duyệt, merge sau #176): <code>const f = function () {}</code>, <code>window.f = function () {}</code> và phương thức trong object, với id dạng <code>module.App.init</code>. Trên bộ mẫu TS trong <code>tests/</code>: 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Lời gọi từ tệp khác: xem PR #180.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">24/12/2026 · Parser</div>
+      <div class="tl-content"><strong>Bản đồ nối được lời gọi phương thức object giữa các tệp TS/JS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/180" target="_blank">PR #180</a>, ⏳ chờ CEO duyệt, merge sau #178): <code>impact</code> nay liệt kê nơi gọi <code>bookings.create()</code> ở tệp khác. Đối chiếu trình biên dịch TypeScript trên khoảng 6.600 tệp mã thật: 525/525 lời gọi khớp, không cạnh thêm nào sai, bỏ 30 cạnh sai có từ trước. Bộ mẫu trong <code>tests/</code> không đổi. Chưa làm: object chỉ liệt kê tên hàm (<code>{ create, cancel }</code>).</div>
     </div>
   </div>
 

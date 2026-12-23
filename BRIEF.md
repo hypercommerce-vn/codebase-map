@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.6 | Cập nhật: 24/12/2026 (PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, chờ CEO duyệt, merge sau #176 · PR #176 đọc hàm JavaScript trong tệp .html, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.7 | Cập nhật: 24/12/2026 (PR #180 nối lời gọi phương thức object giữa các tệp TS/JS, chờ CEO duyệt, merge sau #178 · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, chờ CEO duyệt, merge sau #176 · PR #176 đọc hàm JavaScript trong tệp .html, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -73,7 +73,18 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Dự án TS sẵn có có thể có thêm node. Trên bộ mẫu trong `tests/` (111 tệp): 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Hai node mới là form action của SvelteKit; `tests/stacks/baseline.json` đã ghi mức tăng (nhận 106 → 108/152 hàm).
 - Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `features.py` (sửa phương thức vẫn làm hết hạn bằng chứng của tính năng ở tệp khác), `exporters/html_exporter.py` (thanh bên liệt kê phương thức của object, giao diện giữ nguyên), cache 1.4.
 - 666 test qua, lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.725/2.739 hàm khớp tên và dòng. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
-- Chưa làm: `App.save()` gọi từ tệp khác qua import chưa thành cạnh; chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`.
+- Chưa làm: chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`. `App.save()` gọi từ tệp khác: xem CBM-OBJCALL ngay dưới.
+
+---
+
+## 🔗 CBM-OBJCALL — Nối lời gọi phương thức object giữa các tệp TS/JS (⏳ PR #180, chờ CEO duyệt, merge sau #178)
+
+- `bookings.create()` ở tệp có `import { bookings }` nay nối đúng phương thức `create` của object đó, nên `impact` liệt kê được nơi gọi ở tệp khác. Nhận import có tên, đổi tên, mặc định, `import * as`, `require`, bí danh đường dẫn, export lại qua `index.ts`, trang `.html` dùng `<script type="module">`, và lời gọi bị xuống dòng (`await api` / `.save()`).
+- Bỏ một loại cạnh sai có từ trước: `db.query()` của thư viện ngoài từng bị nối vào hàm `query` cùng tệp.
+- Bộ mẫu trong `tests/` (111 tệp) không đổi: 176 node, 664 cạnh. Đối chiếu trình biên dịch TypeScript trên khoảng 6.600 tệp mã thật: nối đúng 525/525 lời gọi phương thức object và 57/57 lời gọi qua `import * as` (trước đó là 0); không có cạnh thêm nào sai; 30 cạnh bị bỏ đều là cạnh sai.
+- Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/builder.py`, cache 1.5. Test: `tests/codebase_map/test_object_calls.py`.
+- 714 test qua, lint đạt bản CI ghim. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
+- Chưa làm: object chỉ liệt kê tên hàm (`export const api = { create, cancel }`), 114 lời gọi trong cùng tập mã thật; phương thức `static` của class; phương thức của đối tượng tạo bằng `new`.
 
 ---
 
