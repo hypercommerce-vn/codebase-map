@@ -13,7 +13,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from codebase_map import __version__
 from codebase_map.config import Config, SourceConfig
@@ -284,6 +284,9 @@ class GraphBuilder:
     # imports, or a function of the same file — so impact analysis works for
     # these languages. Calls to built-ins and packages keep their bare name.
     def _resolve_typescript_calls(self) -> None:
+        # `bookings` in `bookings.create()`, on calls through an imported name.
+        # Taken out of every edge, resolved or not: it is not part of the graph.
+        receivers = [edge.metadata.pop("receiver", "") for edge in self.graph.edges]
         resolver = self._ts_resolver()
         if not resolver:
             return
@@ -292,10 +295,20 @@ class GraphBuilder:
         # only through their class, so they are left out
         declared: dict[tuple[str, str], str] = {}
         default_export: dict[str, str] = {}  # file -> node id
+        # the same for objects with methods, which have an id but no node
+        objects: dict[tuple[str, str], str] = {}
+        default_object: dict[str, str] = {}
         for node in self.graph.nodes.values():
-            if node.metadata.get("language") != "typescript" or node.parent_class:
+            if node.metadata.get("language") != "typescript":
                 continue
             path = _posix(node.file_path)
+            if node.parent_class:
+                # an object inside a function is not what the file exports
+                if "object" in node.metadata and "nested_in" not in node.metadata:
+                    objects[(path, node.metadata["object"])] = node.parent_class
+                    if node.metadata.get("export_default"):
+                        default_object[path] = node.parent_class
+                continue
             declared.setdefault((path, node.name), node.id)
             if node.metadata.get("export_default"):
                 default_export[path] = node.id
@@ -318,14 +331,8 @@ class GraphBuilder:
                 for local, exported in names.items():
                     table[local] = (edge.target, exported)
 
-        def find_export(path: str, name: str, depth: int = 0) -> str | None:
-            """What a file exports as ``name``, followed through re-exports."""
-            if name == "default":
-                found = default_export.get(path)
-            else:
-                found = declared.get((path, name))
-            if found or depth >= _MAX_REEXPORT_DEPTH:
-                return found
+        def origins(path: str, name: str) -> Iterator[tuple[str, str]]:
+            """(file, name there) for what a file only passes on as ``name``."""
             hops: list[tuple[str, str]] = []
             for source, names in reexports.get(path, []):
                 if names is None:
@@ -338,10 +345,40 @@ class GraphBuilder:
             for source, original in hops:
                 target = resolver.resolve(source, path)
                 if target and target != path:
-                    found = find_export(target, original, depth + 1)
+                    yield target, original
+
+        def find_export(path: str, name: str, depth: int = 0) -> str | None:
+            """What a file exports as ``name``, followed through re-exports."""
+            if name == "default":
+                found = default_export.get(path)
+            else:
+                found = declared.get((path, name))
+            if found or depth >= _MAX_REEXPORT_DEPTH:
+                return found
+            for file, original in origins(path, name):
+                found = find_export(file, original, depth + 1)
+                if found:
+                    return found
+            return None
+
+        def find_method(path: str, name: str, method: str, depth: int = 0) -> str:
+            """``method`` of the object that a file exports as ``name``, or ""."""
+            if name == "*":  # `import * as api`: api.load is what the file exports
+                return find_export(path, method) or ""
+            owner = (
+                default_object.get(path)
+                if name == "default"
+                else objects.get((path, name))
+            )
+            if owner:
+                found = f"{owner}.{method}"
+                return found if found in self.graph.nodes else ""
+            if depth < _MAX_REEXPORT_DEPTH:
+                for file, original in origins(path, name):
+                    found = find_method(file, original, method, depth + 1)
                     if found:
                         return found
-            return None
+            return ""
 
         def resolve_name(path: str, name: str) -> str | None:
             imported = imports.get(path, {}).get(name)
@@ -358,7 +395,19 @@ class GraphBuilder:
                 found = find_export(target, name)
             return found
 
-        for edge in self.graph.edges:
+        def resolve_method(path: str, receiver: str, method: str) -> str:
+            """What ``receiver.method()`` runs. Never a function that only shares
+            the method's name: `db.query()` of a package is not our query()."""
+            source, exported = imports.get(path, {}).get(receiver, ("", ""))
+            target = resolver.resolve(source, path) if source else None
+            if target is None:
+                return ""
+            found = find_method(target, exported, method)
+            if not found and exported == "default":
+                found = find_method(target, receiver, method)  # as in resolve_name
+            return found
+
+        for edge, receiver in zip(self.graph.edges, receivers):
             if edge.edge_type not in (EdgeType.CALLS, EdgeType.INHERITS):
                 continue
             if edge.target in self.graph.nodes:
@@ -369,9 +418,12 @@ class GraphBuilder:
                 if caller is None or caller.metadata.get("language") != "typescript":
                     continue
                 path = _posix(caller.file_path)
-            elif not path.endswith(_TS_EXTENSIONS):
+            elif not receiver and not path.endswith(_TS_EXTENSIONS):
                 continue
-            resolved = resolve_name(path, edge.target)
+            if receiver:
+                resolved = resolve_method(path, receiver, edge.target)
+            else:
+                resolved = resolve_name(path, edge.target)
             if resolved:
                 edge.target = resolved
 

@@ -635,6 +635,34 @@ window.onload = function start() { save(); };
 class TestObjectMethods:
     """const App = { init() {}, save: function () {}, load: () => {} }"""
 
+    def test_receiver_on_the_line_before(self, tmp_path: Path) -> None:
+        _, calls = _functions(
+            tmp_path,
+            """const App = {
+  init() {
+    return this
+      .save()
+      .then(done);
+  },
+  async save() {
+    const rows = await App
+
+      // every row
+      ?.load({ page: 1 });
+    [...rows, other.App]
+      .load();
+  },
+  load() {},
+};
+""",
+        )
+        assert calls == {
+            ("app.App.init", "app.App.save"),
+            ("app.App.init", "then"),
+            ("app.App.save", "app.App.load"),
+            ("app.App.save", "load"),
+        }
+
     APP = """\
 const App = {
   items: [],

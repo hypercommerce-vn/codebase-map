@@ -36,7 +36,8 @@ from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 # VIBE-103: 1.2 — cached import edges now name the importing file.
 # 1.3 — fingerprints keep line breaks; calls outside functions are recorded.
 # 1.4 — functions written as a value and object methods are nodes.
-CACHE_VERSION = "1.4"
+# 1.5 — a method call on an imported name says which name (``receiver``).
+CACHE_VERSION = "1.5"
 CACHE_FILENAME = ".codebase-map-cache.json"
 
 
@@ -197,7 +198,8 @@ class BuildCache:
                 source=e["source"],
                 target=e["target"],
                 edge_type=EdgeType(e["type"]),
-                metadata=e.get("metadata", {}),
+                # a copy, because the builder takes ``receiver`` out of it
+                metadata=dict(e.get("metadata", {})),
             )
             edges.append(edge)
 

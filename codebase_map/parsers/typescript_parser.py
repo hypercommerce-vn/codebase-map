@@ -112,6 +112,10 @@ _CALL = re.compile(
     r"(?:<[^<>()=;]*(?:<[^<>()=;]*>[^<>()=;]*)*>\s*)?(?:\?\.)?\("
 )
 
+# A line that starts with `.save(`, and the name that ends the line before it
+_CONTINUED_CALL = re.compile(r"\s*\??\.\s*[A-Za-z_$]")
+_LAST_NAME = re.compile(r"(?<![\w$.])(?P<name>[A-Za-z_$][\w$]*)\s*$")
+
 # VIBE-102: JSX element that uses a component, e.g. <BookingForm ... />.
 # The look-behind keeps generic type arguments such as Array<Slot> out.
 # The name may be the last thing on its line, with the props on the next ones.
@@ -548,6 +552,24 @@ def _segments(
     return segments
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _calls_with_receiver(segments: list[_Segment], position: int) -> str:
+    """Text to look for calls in, with a receiver left on the line before.
+
+    Formatters break a long call after its receiver: `await api` / `.save()`.
+    """
+    text = segments[position].calls
+    if not _CONTINUED_CALL.match(text):
+        return text
+    while position > 0:
+        position -= 1
+        before = segments[position].calls
+        if before.strip():
+            receiver = _LAST_NAME.search(before)
+            return receiver.group("name") + text.lstrip() if receiver else text
+    return text
+
+
 class _OpenFunction:
     """A function whose end has not been seen yet."""
 
@@ -968,6 +990,7 @@ class TypeScriptParser(BaseParser):
             # Calls belong to the innermost open function. Outside every
             # function they are still dependencies: of the class whose body
             # this is, or of the file (inline handlers, initialisers).
+            call_text = _calls_with_receiver(segments, position)
             if open_funcs:
                 self._harvest_calls(call_text, open_funcs[-1].node.id, edges)
             else:
@@ -993,7 +1016,9 @@ class TypeScriptParser(BaseParser):
 
         for node in nodes:
             node.line_end = node.line_end or node.line_start
-            if node.name in default_names and not node.parent_class:
+            # a method counts when the object it belongs to is the default export
+            name = node.metadata.get("object") if node.parent_class else node.name
+            if name in default_names:
                 node.metadata["export_default"] = True
         hashes = named_hashes(lines, [(n.id, n.line_start, n.line_end) for n in nodes])
         for node in nodes:
@@ -1006,7 +1031,8 @@ class TypeScriptParser(BaseParser):
         """Point `App.save()` and `this.save()` at the methods of the object App.
 
         Only objects of the same file are known here. Any other method call
-        keeps the bare name of the method.
+        keeps the bare name of the method; when it is made on an imported name,
+        ``receiver`` stays on the edge for the builder, which knows all files.
         """
         by_id = {node.id: node for node in nodes}
         owners = {
@@ -1024,9 +1050,14 @@ class TypeScriptParser(BaseParser):
                 node = by_id.get(node.metadata.get("nested_in", ""))
             return ""
 
+        imported: set[str] = set()
+        for edge in edges:
+            if edge.edge_type is EdgeType.IMPORTS and "reexport" not in edge.metadata:
+                imported.update(edge.metadata.get("names", ()))
+
         for edge in edges:
             receiver = edge.metadata.pop("receiver", "")
-            if not receiver or not owners:
+            if not receiver:
                 continue
             if receiver == "this":
                 owner = object_around(by_id.get(edge.source))
@@ -1035,6 +1066,8 @@ class TypeScriptParser(BaseParser):
             method = f"{owner}.{edge.target.removesuffix(self.member_suffix)}"
             if owner and method in by_id:
                 edge.target = method
+            elif receiver in imported:
+                edge.metadata["receiver"] = receiver
         return edges
 
     # ─────────────────────────────────────────────────────────────────
@@ -1202,7 +1235,7 @@ class TypeScriptParser(BaseParser):
         With ``module_file`` the call is made by the file's top-level code,
         which is no node: the edge is marked ``module_level`` and the builder
         turns it into a dependency of the file. ``receiver`` is what a method
-        is called on; ``_link_calls`` uses it and takes it out again.
+        is called on; ``_link_calls`` and the builder use it and take it out.
         """
         found: list[tuple[str, dict]] = []
         for call in _CALL.finditer(text):
@@ -1237,7 +1270,8 @@ class TypeScriptParser(BaseParser):
         which lets the builder resolve calls to the function they refer to.
         ``metadata["file"]`` is the importing file. A statement that brings in
         types only is marked ``type_only``; a re-export is marked ``reexport``
-        (and ``star`` for ``export * from``). ``code_lines`` is the code-only
+        (and ``star`` for ``export * from``; ``export * as x`` has the names
+        ``{"x": "*"}``). ``code_lines`` is the code-only
         view, used to skip statements quoted in a comment or a string.
         """
         source = "\n".join(lines)
@@ -1274,9 +1308,8 @@ class TypeScriptParser(BaseParser):
             clause = match.group("clause")
             if match.group("type"):
                 edge.metadata["type_only"] = True
-            elif clause.startswith("*"):
-                if " as " not in clause:
-                    edge.metadata["star"] = True
+            elif clause.startswith("*") and " as " not in clause:
+                edge.metadata["star"] = True
             else:
                 names = self._import_names(clause)
                 if names:

@@ -180,7 +180,7 @@ class HtmlParser(TypeScriptParser):
                 name = edge.target.removesuffix(_MEMBER_SUFFIX)
                 if name == edge.target:
                     edge.target = own.get(name, name)
-                elif name in own:
+                elif name in own and "receiver" not in edge.metadata:
                     continue
                 else:
                     edge.target = name
