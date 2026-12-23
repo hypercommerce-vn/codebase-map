@@ -7,7 +7,7 @@
 ## 1. Kết luận
 
 1. **Nên mở rộng, nhưng bắt đầu từ độ đúng, chưa phải từ số ngôn ngữ.** Mười combo dưới đây chỉ xoay quanh TypeScript/JavaScript và Python, hai họ CBM đã đọc được. Riêng Tauri có thêm một ít Rust.
-2. **CBM hiện báo an toàn sai.** Trên 14 app mẫu, bản `main` trả lời "không ảnh hưởng gì" cho 61 trên 69 hàm thật ra có nơi gọi. PR #151 đang chờ duyệt giảm còn 31.
+2. **CBM hiện báo an toàn sai.** Trên 14 app mẫu, bản `main` cũ bỏ sót hoàn toàn nơi gọi của 89 trên 97 hàm. PR #151 đã nhập ngày 23/12, giảm còn 58.
 3. **CBM chưa nối được màn hình → API → bảng dữ liệu.** Đây là chuỗi người vibecoding cần thấy nhất, và là phần phải làm mới.
 4. **Đề xuất ba đợt, 31 SP, 14 PR.** Đợt 1 sửa độ tin cậy, đợt 2 nối năm stack web TypeScript, đợt 3 thêm Python web và app desktop.
 5. **Java nên bỏ khỏi kế hoạch gần.** Trong 492 repo có Claude tham gia, Java chỉ chiếm 1,2% (chưa tính app Android, cũng 1,2%).
@@ -42,31 +42,37 @@ Cách đo: lấy mẫu 950 repo GitHub công khai có dấu vết công cụ AI 
 
 ## 3. CBM đang đọc được tới đâu
 
-Đo trên 14 app mẫu nhỏ tự viết, cùng nghiệp vụ khách hàng và đăng nhập. Đáp án được ghi tay trước khi chạy. Bảng dưới là bản PR #151, tốt hơn `main`.
+Đo trên 17 app mẫu nhỏ tự viết, cùng nghiệp vụ khách hàng và đăng nhập. Đáp án viết tay theo mã nguồn, qua hai vòng rà soát độc lập. Bảng dưới là `main` ngày 23/12/2026, sau khi nhập PR #151.
 
-| Combo | Tìm thấy hàm | Nối đúng lời gọi | Đúng địa chỉ API | Báo an toàn sai |
+| Combo | Tìm thấy hàm | Nối đúng lời gọi giữa hai hàm | Đúng địa chỉ API | Báo an toàn sai |
 |---|---|---|---|---|
-| 1 · Vite React + Supabase | 9/9 | 6/7 | 0/1 | 1/7 |
-| 2 · Next.js + Supabase | 10/10 | 8/9 | 0/2 | 1/6 |
-| 3 · TanStack Start | **4/8** | **1/6** | 0/1 | **4/5** |
-| 4 · HTML/JS thuần | 6/8 | **1/7** | – | **6/7** |
-| 5 · Python script | chưa đo riêng | | | |
-| 6 · Express (Node API) | 8/8 | 5/5 | 0/3 | 0/5 |
-| 7 · Desktop | chưa đo | | | |
+| 1 · Vite React + Supabase | 9/9 | 6/7 | 0/1 | 2/8 |
+| 2 · Next.js + Supabase | 10/10 | 8/9 | 0/2 | 2/7 |
+| 3 · TanStack Start | **4/8** | **1/5** | 0/1 | **6/7** |
+| 4 · HTML/JS thuần | 6/8 | **1/5** | – | **7/8** |
+| 5 · Python script | 12/12 | 9/14 | – | 3/12 |
+| 6 · Express (Node API) | 8/8 | 5/5 | 0/3 | 2/7 |
+| 7 · Electron | 9/11 | 5/5 | – | 4/9 |
+| 7 · Tauri | **4/12** | **3/11** | – | **8/11** |
 | 8 · Expo | 9/9 | 5/5 | – | 0/5 |
-| 9 · React + FastAPI | 15/15 | 9/12 | 0/3 | 1/10 |
-| 10 · Django | 7/7 | 2/4 | 0/3 | 1/3 |
-| 10 · Streamlit | 4/4 | 2/5 | – | 0/4 |
+| 9 · React + FastAPI | 15/15 | 9/12 | 0/3 | 4/13 |
+| 10 · Django | 7/7 | 2/4 | 0/3 | **5/7** |
+| 10 · Streamlit | 4/4 | 2/2 | – | 0/4 |
 
-Tính cả 14 app, gồm năm stack ngoài top 10 (Nuxt, SvelteKit, Flutter, SwiftUI, Laravel):
+"Báo an toàn sai" là hàm có nơi khác dùng tới nhưng `impact` không báo được nơi nào, gồm cả hàm không có trong bản đồ.
 
-| Chỉ số | `main` | PR #151 |
+So trước và sau PR #151 trên 14 app (chưa gồm Python script, Electron, Tauri; có năm stack ngoài top 10 là Nuxt, SvelteKit, Flutter, SwiftUI, Laravel):
+
+| Chỉ số | Trước PR #151 | Sau PR #151 |
 |---|---|---|
-| Nối đúng lời gọi giữa các hàm | 6/80 | 39/80 |
-| Báo an toàn sai | 61/69 | 31/69 |
+| Báo an toàn sai | 89/97 | 58/97 |
+| Nối đúng lời gọi giữa hai hàm | 6/79 | 40/79 |
+| Nối đúng lời gọi từ cấp mô-đun | 0/22 | 5/22 |
 | Đúng địa chỉ API | 0/21 | 0/21 |
-| Nối màn hình với API | 0/9 | 0/9 |
-| Nối code với bảng dữ liệu | 1/18 | 1/18 |
+| Nối màn hình với API | 0/15 | 0/15 |
+| Nối code với bảng dữ liệu | 1/24 | 1/24 |
+
+> **Đính chính 23/12/2026:** bản đầu của đề xuất ghi báo an toàn sai 61/69 → 31/69 và lời gọi 6/80 → 39/80. Rà soát độc lập cho thấy đáp án lúc đó thiếu quan hệ và chưa tính ảnh hưởng từ màn hình sang API. CBM không kém đi, thước đo đầy đủ hơn. Mức cải thiện nhờ PR #151 là 92% xuống 60%, không phải 88% xuống 45%.
 
 **Nguyên nhân chính**
 
@@ -171,7 +177,7 @@ Java, Go, Rust, .NET, Laravel, Flutter, Swift, Kotlin, Vue, Svelte. Đo lại m�
 
 ## 8. Quyết định của CEO
 
-CEO duyệt cả kế hoạch ngày 23/12/2026, theo các khuyến nghị dưới đây. PR #151 đã được nhập vào `main` cùng ngày (`a065193`), nên cột "PR #151" trong mục 3 nay là số của `main`.
+CEO duyệt cả kế hoạch ngày 23/12/2026, theo các khuyến nghị dưới đây. PR #151 đã được nhập vào `main` cùng ngày (`a065193`).
 
 | Mã | Câu hỏi | Khuyến nghị đã duyệt |
 |---|---|---|
@@ -185,7 +191,8 @@ CEO duyệt cả kế hoạch ngày 23/12/2026, theo các khuyến nghị dướ
 - **Mẫu GitHub:** chọn ngẫu nhiên khung giờ từ 01 đến 21/12/2026 (v0 đến 22/12). Repo được nhận qua dấu vết công cụ trong commit, khớp ít nhất 98,9% khi kiểm lại từng nhóm. Repo commit nhiều dễ được chọn hơn. Chỉ có repo công khai.
 - **Nhãn combo:** kiểm tay lượt cuối đúng 23/25 (92%, khoảng tin cậy khoảng 75–98%). Agent viết luật cũng là agent kiểm, chưa có người kiểm độc lập. Chênh lệch vài điểm phần trăm giữa hai combo vì vậy không có ý nghĩa.
 - **Chưa lấy mẫu:** Bolt, Base44, Codex.
-- **Bộ đo CBM:** đặt biến `CBM_MAIN` và `CBM_VIBE` trỏ tới hai bản mã nguồn, chạy `make_fixtures.py` rồi `run_bench.py`. Hai lần chạy cho cùng kết quả, lần sau trên `main` ngày 23/12.
+- **App mẫu Electron và Tauri:** chưa đối chiếu với tài liệu chính thức và chưa được build thật.
+- **Bộ đo CBM:** nằm ở `tests/stacks/` (PR #177), chạy `python -m tests.stacks.report`. Số ở mục 3 lấy từ đó. `bench-2026-12.json` và hai script `make_fixtures.py`, `run_bench.py` là lần đo đầu, giữ lại để đối chiếu: đặt biến `CBM_MAIN` và `CBM_VIBE` trỏ tới hai bản mã nguồn, chạy `make_fixtures.py` rồi `run_bench.py`. Hai lần chạy cho cùng kết quả, lần sau trên `main` ngày 23/12.
 - **Không dùng để xếp hạng:** nghiên cứu "Claude Code picks" của Amplifying, vì framework đã cố định sẵn trong bốn repo mẫu của họ.
 
 ## 10. Nguồn
