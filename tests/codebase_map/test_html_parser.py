@@ -190,12 +190,19 @@ export const render = () => {
             "/" * 60 + " don`t " + "/" * 60,
             "let n = 1; " + "/" * 60 + " don`t",
             "// " + "https://example.com/ " * 30 + " don`t",
+            "let n = 1//" + "=" * 110 + " don`t",
             "let u = [" + "'https://example.com', " * 30 + "]; // don`t",
         ],
     )
     def test_long_comment_stays_a_comment(self, project: Path, comment: str) -> None:
         graph = _page(project, f"<script>\n{comment}\nfunction a() {{\n}}\n</script>")
         assert _lines(graph) == {"index.html.a": 3}
+
+    @pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+    def test_line_endings(self, project: Path, line_end: str) -> None:
+        page = "<p>x</p>\n<script>\nlet n;\nfunction a() {\n}\n</script>\n"
+        (project / "index.html").write_bytes(page.replace("\n", line_end).encode())
+        assert _lines(_build()) == {"index.html.a": 4}
 
     def test_upper_case_extension(self, project: Path) -> None:
         graph = _page(project, "<script>function a() {\n}</script>", "OLD.HTM")
@@ -262,6 +269,12 @@ document.addEventListener("DOMContentLoaded", init);
 
         before, after = build("ab12" * 100 + "A"), build("ab12" * 100 + "B")
         assert _changed(before, after) == {"index.html.logo"}
+
+    def test_edit_beside_a_script_on_the_same_line(self, project: Path) -> None:
+        page = "<p>{}</p><script>function a() {{ return 1; }}</script><p>{}</p>"
+        before = _page(project, page.format("x", "y"))
+        after = _page(project, page.format("changed", "changed"))
+        assert _changed(before, after) == set()
 
     def test_edit_to_a_name_used_by_two_scripts(self, project: Path) -> None:
         script = (
@@ -412,7 +425,9 @@ class TestGeneratedCode:
             *cards,
         }
         assert {("index.html.open", "index.html.save")} | {
-            (f"index.html.card{i}", f"index.html.card{i + 1}") for i in range(12)
+            (f"index.html.card{i}", f"index.html.{name}")
+            for i in range(12)
+            for name in (f"card{i + 1}", "ve")
         } <= _calls(graph)
         assert graph.nodes["index.html.open"].line_end == 4
         assert _changed(graph, edited) == {"index.html.card3"}
@@ -420,14 +435,20 @@ class TestGeneratedCode:
     def test_library_and_page_code_in_one_script(self, project: Path) -> None:
         """The library's `ve()` is not the page's `ve()`."""
         library = "!function(t){function ve(n){return n}t.x=ve(ve(1))}(this);" * 200
+        cells = "<td class='cell'>x</td>" * 20
+        page = (
+            "\nfunction ve(id) {\n}\nfunction draw() {\n"
+            f"  ve('list').innerHTML = `<tr>{cells}</tr>`;\n}}\n</script>\n"
+        )
         graph = _page(
             project,
-            f"<script>\n{library}\nfunction ve() {{\n  draw();\n}}\n"
-            "function draw() {\n}\n</script>\n",
+            f"<script>\n{library}{page}",
         )
-        assert _lines(graph) == {"index.html.ve": 3, "index.html.draw": 6}
-        assert _calls(graph) == {("index.html.ve", "index.html.draw")}
+        assert _lines(graph) == {"index.html.ve": 3, "index.html.draw": 5}
+        assert _calls(graph) == {("index.html.draw", "index.html.ve")}
         assert not graph.metadata["files"]["index.html"].get("calls")
+        # Pasting the library in changes none of the page's functions
+        assert _changed(_page(project, f"<script>\n{page}"), graph) == set()
 
     def test_long_sum_keeps_its_call(self, project: Path) -> None:
         total = "+".join(["price"] * 30)
@@ -558,7 +579,7 @@ class TestWithoutConfig:
         ids, out = self._generate(capsys)
         assert ids == {"app.run"}
         # The advice works as printed, and keeps the functions of app.js
-        advice = out[out.index("project: ") :].split("\n\n")[0]
-        (project / "codebase-map.yaml").write_text(advice, encoding="utf-8")
+        advice = out[out.index('{"project": ') :].split("\n\n")[0]
+        (project / "codebase-map.json").write_text(advice, encoding="utf-8")
         ids, out = self._generate(capsys)
         assert ids == {"app.run", "index.html.addRow", "index.html.sumRows"}

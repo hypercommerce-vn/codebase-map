@@ -468,7 +468,7 @@ def _load_generate_config(config_arg: str | None):
     print(f"[AUTO] No config file found. Auto-detected sources: {languages}.")
     if has_unmapped_pages(config):
         print("[AUTO] Scripts inside .html files are not in this map. To add them,")
-        print("       save these lines as codebase-map.yaml and run generate again:")
+        print("       save these lines as codebase-map.json and run generate again:")
         print(f"\n{pages_config_text(config)}\n")
     return config
 

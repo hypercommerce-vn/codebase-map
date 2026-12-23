@@ -14,10 +14,9 @@ Codebase Map itself are left out by the builder (``is_codebase_map_export``).
 from __future__ import annotations
 
 import re
-import zlib
 from pathlib import Path
 
-from codebase_map.fingerprint import text_hash
+from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node
 from codebase_map.parsers.typescript_parser import _CALL_BLOCKLIST, TypeScriptParser
 
@@ -57,8 +56,8 @@ _JS_TYPES = {
 # A minified library: long lines, together this large and with code written
 # without spaces (`){`, `}var`, `n=>n`) at least this often; libraries have it
 # every 30-60 characters. Nothing is cut out of the script, since a page may be
-# written in the same style. Only the library's own names, which the minifier
-# made one or two characters long, are kept apart from the page's.
+# written in the same style. The names a minifier gives, one or two characters
+# long, get a suffix so that the library's own functions can be told apart.
 _LONG_LINE = 300
 _LIBRARY_SIZE = 5000
 _LIBRARY_DENSITY = 100
@@ -66,11 +65,11 @@ _MINIFIED_SYNTAX = re.compile(
     r"\)\{|[^\s]=>[^\s]|[;{})](?:return|var|let|const|function|if|for|throw|this)\b"
 )
 _MINIFIED_NAME = re.compile(r"(?<![\w$.])(?P<name>[A-Za-z_$][\w$]?)(?=\()")
+_MINIFIED_SUFFIX = "__cbm_minified__"
 
-# What makes the JS parser slow on a page that embeds its data. Unbroken runs
-# (base64, hex) become a checksum, so a change in them still changes the
-# function's fingerprint. Every "//" costs a scan to the end of the line; a line
-# with more of them than this is a list of addresses, not code with a comment.
+# What makes the JS parser slow on a page that embeds its data: unbroken runs
+# (base64, hex), and every "//", which costs a scan to the end of the line. A
+# line with more of them than this is a list of addresses, not code with a comment.
 # In an address the slashes follow a character; a comment on that line stays.
 _DATA_RUN = re.compile(r"[\w$][\w$+/=]{99,}")
 _ADDRESS_SLASHES = re.compile(r"(?<=[\w:\"'`])/{2,3}(?!/)")
@@ -88,7 +87,7 @@ _MEMBER_CALL = re.compile(
     r"(?P<keep>@[\w$.]*|(?<![\w$.])(?:window|globalThis|self)\s*\??)?"
     r"(?<!\.)\.[ \t]*(?P<name>[A-Za-z_$][\w$]*)(?=\s*(?:\?\.\s*)?\()"
 )
-_FOREIGN_SUFFIX = "__cbm_foreign__"
+_MEMBER_SUFFIX = "__cbm_member__"
 
 # How the statements that non_runtime_ranges() looks for begin. Most page scripts
 # have none and need no second pass, which takes seconds on a pasted library.
@@ -123,24 +122,31 @@ class HtmlParser(TypeScriptParser):
     ) -> tuple[list[Node], list[Edge]]:
         # Scripts are parsed one by one: an unclosed brace or comment ends with
         # its own script, as it does in a browser.
+        source = source.replace("\r\n", "\n").replace("\r", "\n")
         nodes: list[Node] = []
         edges: list[Edge] = []
         minified: dict[str, int] = {}
+        code, code_line = "", 1  # the page's scripts, each on its own lines
         for first_line, body in _inline_scripts(source):
+            code += "\n" * (first_line - code_line) + body
+            code_line = first_line + body.count("\n")
             padded = "\n" * (first_line - 1) + _prepare(body)
             found = super()._parse_source(padded, file_path, base_module)
-            foreign = {
-                node.id: node.line_start
-                for node in found[0]
-                if _FOREIGN_SUFFIX in node.id
-            }
-            minified.update(foreign)
-            nodes.extend(node for node in found[0] if node.id not in foreign)
-            edges.extend(edge for edge in found[1] if edge.source not in foreign)
+            for node in found[0]:
+                if _MINIFIED_SUFFIX in node.id:
+                    minified[node.id] = node.line_start
+                else:
+                    nodes.append(node)
+            edges.extend(edge for edge in found[1] if edge.source not in minified)
         if minified:
             where = ", ".join(map(str, sorted(set(minified.values()))))
             print(f"[WARN] {file_path}: skipped minified functions on line {where}")
-        self._combine_same_name(nodes)
+        # Fingerprints of the script as written, not as prepared for the parser
+        hashes = named_hashes(
+            code.split("\n"), [(n.id, n.line_start, n.line_end or 0) for n in nodes]
+        )
+        for node in nodes:
+            node.metadata["body_hash"] = hashes[node.id]
         return nodes, self._link_page_calls(nodes, edges)
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
@@ -158,39 +164,27 @@ class HtmlParser(TypeScriptParser):
                 ranges.append((first_line + start - 1, first_line + end - 1))
         return ranges
 
-    @staticmethod
-    def _combine_same_name(nodes: list[Node]) -> None:
-        """Two scripts may declare the same name; an edit to either one shows.
-
-        The graph keeps one node per id. The TS/JS parser combines fingerprints
-        the same way within one script.
-        """
-        hashes: dict[str, list[str]] = {}
-        for node in nodes:
-            hashes.setdefault(node.id, []).append(node.metadata["body_hash"])
-        for node in nodes:
-            if len(hashes[node.id]) > 1:
-                node.metadata["body_hash"] = text_hash(" ".join(hashes[node.id]))
-
     def _link_page_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
         """Point calls at the page's own functions, across its scripts.
 
         Other targets (``fetch``, ``getElementById``) keep their bare name, as
-        in ``.js`` files. A method call that shares its name with a page
-        function gets no edge: ``form.reset()`` is far more common than
-        ``utils.reset()`` with ``utils = { reset }``.
+        in ``.js`` files. Two kinds of call that share their name with a page
+        function get no edge: a method call, because ``form.reset()`` is far
+        more common than ``utils.reset()`` with ``utils = { reset }``, and a
+        call made by a minified library's top-level code.
         """
         own = {node.name: node.id for node in nodes if not node.parent_class}
         linked: list[Edge] = []
         for edge in edges:
             if edge.edge_type is not EdgeType.IMPORTS:
-                name = edge.target.removesuffix(_FOREIGN_SUFFIX)
-                if name == edge.target:
-                    edge.target = own.get(name, name)
-                elif name in own:
+                name = edge.target.removesuffix(_MEMBER_SUFFIX)
+                is_foreign = name != edge.target
+                if name.endswith(_MINIFIED_SUFFIX):
+                    name = name.removesuffix(_MINIFIED_SUFFIX)
+                    is_foreign = "module_level" in edge.metadata
+                if is_foreign and name in own:
                     continue
-                else:
-                    edge.target = name
+                edge.target = name if is_foreign else own.get(name, name)
             linked.append(edge)
         return linked
 
@@ -262,10 +256,14 @@ def _prepare(text: str) -> str:
         lines = [_blank_addresses(line) for line in lines]
     if _has_library(lines):
         lines = [
-            _MINIFIED_NAME.sub(_mark_foreign, line) if len(line) >= _LONG_LINE else line
+            (
+                _MINIFIED_NAME.sub(_mark_minified, line)
+                if len(line) >= _LONG_LINE
+                else line
+            )
             for line in lines
         ]
-    return _MEMBER_CALL.sub(_mark_foreign, "\n".join(lines))
+    return _MEMBER_CALL.sub(_mark_member, "\n".join(lines))
 
 
 def _has_library(lines: list[str]) -> bool:
@@ -279,9 +277,10 @@ def _has_library(lines: list[str]) -> bool:
 
 
 def _shorten_data(run: re.Match[str]) -> str:
-    if run.string[run.end() : run.end() + 1] == "(":  # `price+price+...+calc(`
+    # not data: `price+price+...+calc(`, and a ruler right after code, `x//=====`
+    if run.string[run.end() : run.end() + 1] == "(" or "===" in run[0]:
         return run[0]
-    return f"_{zlib.crc32(run[0].encode('utf-8', 'replace')):x}"
+    return "_"
 
 
 def _blank_addresses(line: str) -> str:
@@ -290,9 +289,15 @@ def _blank_addresses(line: str) -> str:
     return _ADDRESS_SLASHES.sub("  ", line)
 
 
-def _mark_foreign(match: re.Match[str]) -> str:
-    """Mark a name that is not one of the page's own functions."""
-    # `.catch(` and `if(` stay as they are: the JS parser knows them as keywords
-    if match.groupdict().get("keep") or match["name"] in _CALL_BLOCKLIST:
+def _mark_minified(match: re.Match[str]) -> str:
+    # `if(` stays as it is: the JS parser knows it as a keyword
+    if match["name"] in _CALL_BLOCKLIST:
         return match[0]
-    return match[0] + _FOREIGN_SUFFIX
+    return match[0] + _MINIFIED_SUFFIX
+
+
+def _mark_member(match: re.Match[str]) -> str:
+    # `.catch(` stays as it is: the JS parser drops it as a keyword
+    if match["keep"] or match["name"] in _CALL_BLOCKLIST:
+        return match[0]
+    return match[0] + _MEMBER_SUFFIX
