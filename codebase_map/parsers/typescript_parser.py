@@ -751,21 +751,10 @@ class TypeScriptParser(BaseParser):
             if value.owner:
                 owner = f"{rel_module}.{value.owner}"
                 fnode = new_node(value.name, NodeType.METHOD, idx, parent=owner)
-                fnode.metadata["object"] = value.owner
             else:
                 fnode = new_node(value.name, NodeType.FUNCTION, idx)
-            if (value.owner or value.on_window) and not open_funcs:
-                # Other files reach it through the object or `window`, which is
-                # no edge. Code that depends on this file's top-level code
-                # depends on it, as it did when it was part of that code.
-                edges.append(
-                    Edge(
-                        source=rel_module,
-                        target=fnode.id,
-                        edge_type=EdgeType.CALLS,
-                        metadata={"via": "value", "module_level": importer},
-                    )
-                )
+            if value.owner or value.on_window:
+                fnode.metadata["object"] = value.owner or "window"
             link_to_outer_function(fnode)
             last = bisect_left(segment_offsets, value.end) - 1
             fnode.line_end = segments[last].line_number
@@ -1023,7 +1012,7 @@ class TypeScriptParser(BaseParser):
         owners = {
             node.metadata["object"]: node.parent_class
             for node in nodes
-            if "object" in node.metadata
+            if "object" in node.metadata and node.parent_class
         }
 
         def object_around(node: Node | None) -> str:

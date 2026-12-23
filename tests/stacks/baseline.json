@@ -669,9 +669,7 @@
       "impact": 7
     },
     "missing_functions": [
-      "src/routes/customers/+page.server.ts:create",
-      "src/routes/customers/+page.svelte:refresh",
-      "src/routes/login/+page.server.ts:default"
+      "src/routes/customers/+page.svelte:refresh"
     ],
     "missing_calls": [
       "src/routes/api/customers/+server.ts:GET>src/lib/server/customers.ts:listCustomers",
@@ -714,9 +712,7 @@
     ],
     "impact_extra": [],
     "impact_no_node": [
-      "src/routes/customers/+page.server.ts:create",
-      "src/routes/customers/+page.svelte:refresh",
-      "src/routes/login/+page.server.ts:default"
+      "src/routes/customers/+page.svelte:refresh"
     ],
     "name_lookup_differs": [],
     "fp_nodes": [],

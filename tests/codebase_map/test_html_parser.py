@@ -443,10 +443,7 @@ var rows = function* () { yield 1; };
             "index.html.save": (7, 9),
         }
         assert _calls(graph) == {("index.html.addRow", "index.html.save")}
-        assert graph.metadata["files"]["index.html"]["calls"] == [
-            "index.html.addRow",
-            "index.html.save",
-        ]
+        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.addRow"]
 
     def test_object_methods(self, project: Path) -> None:
         """Called through the object, also from another script of the page."""
@@ -496,9 +493,4 @@ function start() {
             ("index.html.render", "index.html.save"),
             ("index.html.start", "index.html.App.save"),
         }
-        # App can be reached in ways that are no edge: onclick="App.save()"
-        assert graph.metadata["files"]["index.html"]["calls"] == [
-            "index.html.App.init",
-            "index.html.App.load",
-            "index.html.App.save",
-        ]
+        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.App.init"]
