@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from codebase_map.cli import main
-from codebase_map.config import Config, SourceConfig
+from codebase_map.config import Config, SourceConfig, detect_languages
 from codebase_map.exporters import html_exporter
 from codebase_map.graph.builder import GraphBuilder
 from codebase_map.graph.models import Graph
@@ -68,13 +68,15 @@ def _calls(graph: Graph) -> set[tuple[str, str]]:
 
 
 class TestGenerate:
-    def test_page_with_two_functions(self, project: Path) -> None:
+    @pytest.mark.parametrize("with_config", [True, False])
+    def test_page_with_two_functions(self, project: Path, with_config: bool) -> None:
         """The command a user runs, twice: the second run also sees its own map."""
         (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
-        (project / "codebase-map.yaml").write_text(
-            "project: page\nsources:\n  - path: .\n    language: html\n",
-            encoding="utf-8",
-        )
+        if with_config:
+            (project / "codebase-map.yaml").write_text(
+                "project: page\nsources:\n  - path: .\n    language: html\n",
+                encoding="utf-8",
+            )
         for _ in range(2):
             assert main(["generate"]) == 0
             data = json.loads(Path("docs/function-map/graph.json").read_text("utf-8"))
@@ -189,6 +191,50 @@ function helper() {
 
 
 class TestCallTargets:
+    def test_typical_single_page_tool(self, project: Path) -> None:
+        """Calls on the declaration line, and after a nested function."""
+        graph = _page(
+            project,
+            """<script>
+const money = (n) => format(n);
+function format(n) { return n + " đ"; }
+function init() {
+  const onReset = () => {
+    render();
+  };
+  form.addEventListener("reset", onReset);
+  render();
+}
+function render() {
+  list.innerHTML = items.map((i) => `<li>${money(i)}</li>`).join("");
+}
+document.addEventListener("DOMContentLoaded", init);
+</script>
+""",
+        )
+        assert _calls(graph) == {
+            ("index.html.money", "index.html.format"),
+            ("index.html.init", "index.html.onReset"),
+            ("index.html.init", "index.html.render"),
+            ("index.html.onReset", "index.html.render"),
+            ("index.html.render", "index.html.money"),
+        }
+
+    def test_edit_shows_in_the_edited_function_only(self, project: Path) -> None:
+        """What snapshot-diff compares, also for data embedded in a function."""
+
+        def hashes(image: str) -> dict[str, str]:
+            graph = _page(
+                project,
+                f'<script>\nfunction logo() {{\n  return "{image}";\n}}\n'
+                "function other() {\n  return 1;\n}\n</script>\n",
+            )
+            return {n.name: n.metadata["body_hash"] for n in graph.nodes.values()}
+
+        before, after = hashes("ab12" * 100 + "A"), hashes("ab12" * 100 + "B")
+        assert before["logo"] != after["logo"]
+        assert before["other"] == after["other"]
+
     def test_method_with_the_name_of_a_page_function(self, project: Path) -> None:
         """form.reset() is the form's; reset(), window.reset() are the page's."""
         graph = _page(
@@ -340,3 +386,4 @@ class TestExistingProjects:
         }
         (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
         assert build() == before
+        assert detect_languages(project) == ["python", "typescript"]

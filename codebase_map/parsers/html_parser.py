@@ -14,6 +14,7 @@ left out by the builder (``is_codebase_map_export``).
 from __future__ import annotations
 
 import re
+import zlib
 from pathlib import Path
 
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node
@@ -60,9 +61,10 @@ _MINIFIED_SYNTAX = re.compile(
     r"\)\{|[^\s]=>[^\s]|[;{})](?:return|var|let|const|function|if|for|throw|this)\b"
 )
 
-# Two things the JS parser takes quadratic time on when a page keeps its data
-# on one line: an unbroken run (base64, hex), and one "//" per URL.
-_DATA_RUN = re.compile(r"[\w$+/=]{100}")
+# What makes the JS parser slow on a page that embeds its data. Unbroken runs
+# (base64, hex) become a checksum, so a change in them still changes the
+# function's fingerprint; "//" in a URL costs a scan to the end of the line.
+_DATA_RUN = re.compile(r"[\w$+/=]{100,}")
 _URL = re.compile(r"\b(https?|wss?)://")
 
 # str.splitlines() also breaks on these; an editor counts them as text.
@@ -181,7 +183,7 @@ def _is_minified(line: str) -> bool:
 def _prepare(text: str) -> str:
     """Script text for the JS parser, with the same number of lines."""
     text = _NOT_LINE_BREAKS.sub(" ", text)
-    text = _DATA_RUN.sub(r"\g<0> ", text)
+    text = _DATA_RUN.sub(lambda run: f"_{zlib.crc32(run[0].encode()):x}", text)
     text = _URL.sub(r"\1:  ", text)
     return _MEMBER_CALL.sub(_mark_member, text)
 
