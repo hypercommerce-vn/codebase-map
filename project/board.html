@@ -1755,6 +1755,13 @@ a:hover { text-decoration: underline; }
         <td><a href="../docs/reference/reviews/ReviewGate_PR173_Round1_2026-12-23.md" target="_blank">Vòng 1</a> 95,0 · <a href="../docs/reference/reviews/ReviewGate_PR173_Round2_2026-12-23.md" target="_blank">Vòng 2</a> 98,0 · <a href="../docs/reference/reviews/ReviewGate_PR173_Round3_2026-12-23.md" target="_blank">Vòng 3</a> <strong>99,0 SHIPIT+NOTE</strong> · CI 9/9</td>
         <td><span class="badge merged">✅ Merged 23/12</span></td>
       </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/PRNUM" target="_blank">#PRNUM</a></td>
+        <td>feat(parser): read JavaScript inside HTML pages</td>
+        <td><code>claude/sad-diffie-608c44</code></td>
+        <td>Rà soát độc lập 1 vòng (2 lỗi chặn, đã sửa) · 329 tests · chưa chạy <code>/review-gate</code> 3 tầng</td>
+        <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
+      </tr>
     </tbody>
   </table>
 
@@ -2051,6 +2058,10 @@ a:hover { text-decoration: underline; }
     <div class="tl-item">
       <div class="tl-date">23/12/2026 · Exporter</div>
       <div class="tl-content"><strong>CEO test website trên máy local, yêu cầu sửa luôn lỗi bản đồ</strong> tải lúc khung có kích thước 0 thì trống hẳn. Sửa ở PR #173 (kèm lỗi chuyển tab lúc đang tải, minimap trống và Fit lệch sau khi đổi cỡ cửa sổ), review gate 99,0%, CEO duyệt merge cùng ngày (<code>1220e86</code>). CEO đã duyệt deploy website ngày 02/12; còn chờ tên miền + VPS.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">23/12/2026 · Parser</div>
+      <div class="tl-content"><strong>Codebase Map đọc được hàm JavaScript trong tệp <code>.html</code></strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/PRNUM" target="_blank">PR #PRNUM</a>, ⏳ chờ CEO duyệt): <code>generate</code> trên một công cụ chỉ có <code>index.html</code> ra đúng hàm và đúng số dòng, trước đây ra 0 node. Khai nguồn với <code>language: html</code>. Bỏ qua thẻ có <code>src</code>, JSON, thư viện đã nén và bản đồ do chính công cụ xuất ra; dự án Python/TS sẵn có giữ nguyên kết quả. <strong>Nên merge PR #151 trước:</strong> bộ phân tích JS trên <code>main</code> còn bỏ sót lời gọi đứng sau hàm lồng bên trong, PR #151 sửa việc này; hai PR xung đột nhỏ ở <code>builder.py</code>. Chưa làm: lệnh <code>diff &lt;ref&gt;</code> chỉ xét tệp <code>.py</code>.</div>
     </div>
   </div>
 

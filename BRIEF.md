@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.4 | Cập nhật: 23/12/2026 (PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.5 | Cập nhật: 23/12/2026 (PR #PRNUM đọc hàm JavaScript trong tệp .html, chờ CEO duyệt · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -40,6 +40,16 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
   - ✅ **PR #173** (review gate 99,0% SHIPIT+NOTE, merged 23/12/2026, `1220e86`): bản đồ trống (NaN) khi tải lúc khung có kích thước 0; không canh khung khi chuyển tab lúc đang tải; minimap trống nếu rời Graph khoảng giây 3,5; Fit lệch sau khi đổi cỡ cửa sổ.
   - Chưa xử lý: màu xanh lá mang hai nghĩa (service ở hero, method ở demo).
 - Phát hiện: `_FLOW_PATTERN` trong `python_parser.py` khớp mọi comment có chữ `flow:` → demo hiện flow giả "name1, name2". ✅ Đã sửa ở PR #148 (merge 15/11); nhánh website đã merge main, demo hết flow giả.
+
+---
+
+## 📄 CBM-HTML — Đọc hàm JavaScript trong tệp `.html` (⏳ PR #PRNUM, chờ CEO duyệt)
+
+- `generate` trên một công cụ chỉ có `index.html` trước đây ra 0 node. Nay mỗi thẻ `<script>` có JavaScript (kể cả `type="module"`) đi qua bộ phân tích JS sẵn có, giữ đúng số dòng của tệp HTML. Khai nguồn với `language: html`; nguồn `typescript`/`javascript` không đọc `.html`, nên dự án sẵn có giữ nguyên kết quả.
+- Bỏ qua: thẻ có `src`, thẻ JSON, script trong chú thích HTML, dòng đã nén (có in cảnh báo), và bản đồ do chính Codebase Map xuất ra.
+- Mã: `codebase_map/parsers/html_parser.py` (mới) + 3 chỗ nhỏ trong `graph/builder.py`. `typescript_parser.py` không sửa.
+- **Phụ thuộc PR #151:** bộ phân tích JS trên `main` bỏ sót lời gọi đứng sau một hàm lồng bên trong và lời gọi nằm cùng dòng khai báo. PR #151 sửa việc này; gộp thử hai nhánh thì trang mẫu ra đủ cạnh, 610 test qua. Xung đột chỉ ở `builder.py`, hai chỗ (cách gỡ ghi trong PR).
+- Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py:202`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh. Chưa nhận hàm viết kiểu `const f = function () {}` và phương thức trong object (cả trên `main` lẫn PR #151).
 
 ---
 
