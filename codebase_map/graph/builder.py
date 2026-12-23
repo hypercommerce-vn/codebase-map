@@ -158,9 +158,8 @@ class GraphBuilder:
             source_path, extensions, source.exclude, source.exclude_dirs
         )
         # HC-AI | ticket: FDD-TOOL-CODEMAP
-        # The map this tool wrote on the last run is not project code. A set,
-        # because ".html" and ".HTML" find the same file on Windows.
-        files = list({f for f in files if not is_codebase_map_export(f)})
+        # The map this tool wrote on the last run is not project code
+        files = [f for f in files if not is_codebase_map_export(f)]
 
         for file_path in sorted(files):
             rel = file_path.relative_to(self.config.project_root)

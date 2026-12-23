@@ -7,36 +7,39 @@ one in the HTML file.
 
 Skipped: scripts with ``src`` (browsers ignore their inline text), scripts
 whose type is not JavaScript (JSON, templates, import maps), scripts inside
-HTML comments, and minified lines. Pages exported by Codebase Map itself are
-left out by the builder (``is_codebase_map_export``).
+HTML comments, and minified libraries. Pages exported by Codebase Map itself
+are left out by the builder (``is_codebase_map_export``).
 """
 
 from __future__ import annotations
 
 import re
 import zlib
+from itertools import groupby
 from pathlib import Path
 
+from codebase_map.fingerprint import text_hash
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node
 from codebase_map.parsers.typescript_parser import _CALL_BLOCKLIST, TypeScriptParser
 
 # The builder matches extensions case-sensitively; Windows tools write .HTM
 HTML_EXTENSIONS = (".html", ".htm", ".HTML", ".HTM")
 
-# Comments and raw-text elements are matched first, so a <script> written
-# inside them is not taken for one. Not html.parser: what it makes of
-# comments and <textarea> differs between Python patch releases.
-_ELEMENT = re.compile(
-    r"<!--(?:-?>|.*?(?:--!?>|\Z))"
-    r"|<(?P<raw>style|textarea|title)(?=[\s/>]).*?(?:</(?P=raw)(?=[\s/>])|\Z)"
-    r"|<script(?P<attrs>(?=[\s/>])(?:[^>\"']|\"[^\"]*\"|'[^']*')*)>"
-    r"(?P<body>.*?)(?:</script(?=[\s/>])|\Z)",
-    re.DOTALL | re.IGNORECASE,
-)
+# The page is scanned tag by tag, as a browser does, so that a "<script>" or a
+# "<!--" inside an attribute, a comment or a <textarea> is not taken for markup.
+# Not html.parser: its result differs between Python patch releases.
+_MARKUP = re.compile(r"<!--|<(?P<tag>[A-Za-z][^\s/>]*)")
+_COMMENT = re.compile(r"<!--(?:-?>|.*?(?:--!?>|\Z))", re.DOTALL)
 _ATTRIBUTE = re.compile(
-    r"(?P<name>[^\s\"'>/=]+)"
-    r"(?:\s*=\s*(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>[^\s\"'>]+)))?"
+    r"[\s/]*(?P<name>[^\s/>=]+)"
+    r"(?:\s*=\s*(?:\"(?P<dq>[^\"]*)\"|'(?P<sq>[^']*)'|(?P<bare>[^\s>]+)))?"
 )
+_TAG_END = re.compile(r"[\s/=]*(?:>|\Z)")
+# Elements whose content is text up to their end tag
+_TEXT_END = {
+    tag: re.compile(rf"</{tag}(?=[\s/>])|\Z", re.IGNORECASE)
+    for tag in ("script", "style", "textarea", "title")
+}
 
 # <script type="..."> values that hold JavaScript; "" is a missing or empty type.
 # text/babel and text/jsx are how single-file React pages mark their code.
@@ -52,20 +55,25 @@ _JS_TYPES = {
     "text/jsx",
 }
 
-# Minified: a long line with code written without spaces (`){`, `}var`, `n=>n`)
-# at least once every _MINIFIED_DENSITY characters. Long lines of hand-written
-# code have the spaces, and lines of embedded data or CSS have no such syntax.
-_MINIFIED_LENGTH = 500
-_MINIFIED_DENSITY = 200
+# A minified library: neighbouring long lines, together this large and with code
+# written without spaces (`){`, `}var`, `n=>n`) at least this often. Libraries
+# have it every 30-60 characters. A single long line is kept however dense it
+# is: people and AI write a table row's template that way.
+_LONG_LINE = 400
+_LIBRARY_SIZE = 5000
+_LIBRARY_DENSITY = 100
 _MINIFIED_SYNTAX = re.compile(
     r"\)\{|[^\s]=>[^\s]|[;{})](?:return|var|let|const|function|if|for|throw|this)\b"
 )
 
 # What makes the JS parser slow on a page that embeds its data. Unbroken runs
 # (base64, hex) become a checksum, so a change in them still changes the
-# function's fingerprint; "//" in a URL costs a scan to the end of the line.
-_DATA_RUN = re.compile(r"[\w$+/=]{100,}")
-_URL = re.compile(r"\b(https?|wss?)://")
+# function's fingerprint. Every "//" costs a scan to the end of the line; a line
+# with more of them than this is a list of addresses, not code with a comment.
+# A ruler (`//////// Section`) is one long run of slashes and stays a comment.
+_DATA_RUN = re.compile(r"[\w$][\w$+/=]{99,}")
+_ADDRESS_SLASHES = re.compile(r"(?<!/)/{2,3}(?!/)")
+_MAX_ADDRESSES = 20
 
 # str.splitlines() also breaks on these; an editor counts them as text.
 _NOT_LINE_BREAKS = re.compile("[\v\f\x1c-\x1e\x85\u2028\u2029]")
@@ -109,21 +117,50 @@ class HtmlParser(TypeScriptParser):
         # its own script, as it does in a browser.
         nodes: list[Node] = []
         edges: list[Edge] = []
-        minified: list[int] = []
+        libraries: list[int] = []
         for first_line, body in _inline_scripts(source):
             lines = body.split("\n")
-            for index, line in enumerate(lines):
-                if _is_minified(line):
-                    minified.append(first_line + index)
-                    lines[index] = ""
+            for start, end in _library_ranges(lines):
+                libraries.append(first_line + start)
+                lines[start:end] = [_checksum("\n".join(lines[start:end]))] + [""] * (
+                    end - start - 1
+                )
             padded = "\n" * (first_line - 1) + _prepare("\n".join(lines))
             found = super()._parse_source(padded, file_path, base_module)
             nodes.extend(found[0])
             edges.extend(found[1])
-        if minified:
-            where = ", ".join(map(str, minified[:5])) + (", ..." * (len(minified) > 5))
-            print(f"[WARN] {file_path}: skipped minified code on line {where}")
+        if libraries:
+            where = ", ".join(map(str, libraries))
+            print(f"[WARN] {file_path}: skipped minified library at line {where}")
+        self._combine_same_name(nodes)
         return nodes, self._link_page_calls(nodes, edges)
+
+    def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
+        """Imports of the page's scripts; its markup counts as runtime code.
+
+        Markup carries behaviour (``onclick``, form fields), so a change in it
+        is reported as a change outside functions.
+        """
+        ranges: list[tuple[int, int]] = []
+        for first_line, body in _inline_scripts("\n".join(lines)):
+            script = _prepare(body).split("\n")
+            for start, end in super().non_runtime_ranges(script):
+                ranges.append((first_line + start - 1, first_line + end - 1))
+        return ranges
+
+    @staticmethod
+    def _combine_same_name(nodes: list[Node]) -> None:
+        """Two scripts may declare the same name; an edit to either one shows.
+
+        The graph keeps one node per id. The TS/JS parser combines fingerprints
+        the same way within one script.
+        """
+        hashes: dict[str, list[str]] = {}
+        for node in nodes:
+            hashes.setdefault(node.id, []).append(node.metadata["body_hash"])
+        for node in nodes:
+            if len(hashes[node.id]) > 1:
+                node.metadata["body_hash"] = text_hash(" ".join(hashes[node.id]))
 
     def _link_page_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
         """Point calls at the page's own functions, across its scripts.
@@ -160,32 +197,83 @@ class HtmlParser(TypeScriptParser):
 def _inline_scripts(source: str) -> list[tuple[int, str]]:
     """(line in the page, text) of every inline JavaScript element."""
     scripts: list[tuple[int, str]] = []
-    for match in _ELEMENT.finditer(source):
-        if match["body"] is None:
+    line, counted = 1, 0
+    position = 0
+    while markup := _MARKUP.search(source, position):
+        if markup["tag"] is None:
+            position = _COMMENT.match(source, markup.start()).end()
             continue
-        attrs: dict[str, str] = {}
-        for attr in _ATTRIBUTE.finditer(match["attrs"]):
-            value = attr["dq"] or attr["sq"] or attr["bare"] or ""
-            attrs.setdefault(attr["name"].lower(), value)
+        attrs, position = _read_attributes(source, markup.end())
+        tag = markup["tag"].lower()
+        # <title/> is an empty element in an inline SVG
+        if tag not in _TEXT_END or (tag == "title" and source[position - 2] == "/"):
+            continue
+        end = _TEXT_END[tag].search(source, position).start()
         kind = attrs.get("type", "").split(";")[0].strip().lower()
-        if "src" not in attrs and kind in _JS_TYPES:
-            line = source.count("\n", 0, match.start("body")) + 1
-            scripts.append((line, match["body"]))
+        if tag == "script" and "src" not in attrs and kind in _JS_TYPES:
+            line += source.count("\n", counted, position)
+            counted = position
+            scripts.append((line, source[position:end]))
+        position = end
     return scripts
 
 
-def _is_minified(line: str) -> bool:
-    if len(line) < _MINIFIED_LENGTH:
+def _read_attributes(source: str, position: int) -> tuple[dict[str, str], int]:
+    """Attributes of the tag whose name ends at ``position``, and where it ends."""
+    attrs: dict[str, str] = {}
+    while not (end := _TAG_END.match(source, position)):
+        attr = _ATTRIBUTE.match(source, position)
+        if attr is None:  # a stray "="
+            position += 1
+            continue
+        value = attr["dq"] or attr["sq"] or attr["bare"] or ""
+        attrs.setdefault(attr["name"].lower(), value)
+        position = attr.end()
+    return attrs, end.end()
+
+
+def has_page_scripts(path: Path) -> bool:
+    """True for a page with inline JavaScript that is not an exported map."""
+    try:
+        source = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
         return False
-    return len(_MINIFIED_SYNTAX.findall(line)) * _MINIFIED_DENSITY >= len(line)
+    return bool(_inline_scripts(source)) and not is_codebase_map_export(path)
+
+
+def _library_ranges(lines: list[str]) -> list[tuple[int, int]]:
+    """0-based ``[start, end)`` ranges of lines that hold a minified library."""
+    ranges: list[tuple[int, int]] = []
+    start = 0
+    for is_long, group in groupby(lines, key=lambda line: len(line) >= _LONG_LINE):
+        block = list(group)
+        end = start + len(block)
+        if is_long:
+            size = sum(map(len, block))
+            syntax = sum(len(_MINIFIED_SYNTAX.findall(line)) for line in block)
+            if size >= _LIBRARY_SIZE and syntax * _LIBRARY_DENSITY >= size:
+                ranges.append((start, end))
+        start = end
+    return ranges
+
+
+def _checksum(text: str) -> str:
+    return f"_{zlib.crc32(text.encode('utf-8', 'replace')):x}"
 
 
 def _prepare(text: str) -> str:
     """Script text for the JS parser, with the same number of lines."""
     text = _NOT_LINE_BREAKS.sub(" ", text)
-    text = _DATA_RUN.sub(lambda run: f"_{zlib.crc32(run[0].encode()):x}", text)
-    text = _URL.sub(r"\1:  ", text)
+    text = _DATA_RUN.sub(lambda run: _checksum(run[0]), text)
+    if text.count("//") > _MAX_ADDRESSES:
+        text = "\n".join(map(_blank_addresses, text.split("\n")))
     return _MEMBER_CALL.sub(_mark_member, text)
+
+
+def _blank_addresses(line: str) -> str:
+    if line.count("//") <= _MAX_ADDRESSES or line.lstrip().startswith("//"):
+        return line
+    return _ADDRESS_SLASHES.sub("  ", line)
 
 
 def _mark_member(match: re.Match[str]) -> str:
