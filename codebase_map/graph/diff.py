@@ -10,6 +10,7 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import unicodedata
 from dataclasses import dataclass, field
@@ -23,8 +24,6 @@ from codebase_map.graph.models import Graph, Node
 # What export_html writes: the page title, then the graph data
 _MAP_TITLE = "<title>Codebase Map — "
 _MAP_DATA = '\nconst DATA = {"project": '
-# Where a graph file is written, two folders below the project
-_GRAPH_DIRS = (("docs", "function-map"), (".codebase-map-cache", "snapshots"))
 
 
 @dataclass
@@ -134,8 +133,8 @@ class DiffAnalyzer:
     ) -> None:
         """Git runs in ``project_root``.
 
-        Pass ``graph_path``, the file the graph was read from, when the graph
-        may belong to another folder of the repository (see ``_graph_root``).
+        ``graph_path`` is the file the graph was read from. It helps to find
+        the files of a graph that does not say where they are.
         """
         self.graph = graph
         self.project_root = project_root or Path.cwd()
@@ -222,9 +221,13 @@ class DiffAnalyzer:
         )
 
     def _repository_top(self) -> Path:
-        """The folder git's file names start from."""
-        top = self._git("rev-parse", "--show-toplevel").stdout.rstrip("\n")
-        return Path(top).resolve()
+        """The folder git's file names start from.
+
+        Asked for as a relative path ("../../"): some builds of git for
+        Windows write absolute ones in a form Python does not read.
+        """
+        up = self._git("rev-parse", "--show-cdup").stdout.rstrip("\n")
+        return (self.project_root.resolve() / up).resolve()
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     def _graph_files(self) -> set[str]:
@@ -257,69 +260,63 @@ class DiffAnalyzer:
     def _map_files_to_nodes(self, changed_files: list[str]) -> list[Node]:
         """Map changed file paths to graph nodes in those files.
 
-        Python keeps the tolerant comparison of ``_paths_match``. The names of
-        other files repeat from folder to folder (index.html, index.ts,
-        page.tsx), where that would report files nobody touched, so they are
-        compared by their real location on disk.
+        Files are compared by their location on disk. Names alone repeat from
+        folder to folder (index.html, page.tsx, core/utils.py) and end alike
+        (my_utils.py, utils.py).
         """
         if not changed_files:
             return []
-        python_files = [_normalize(f) for f in changed_files if f.endswith(".py")]
         top = self._repository_top()
+        names = [_normalize(f) for f in changed_files]
         changed = {_normalize(str(top / f)) for f in changed_files}
-        root = self._graph_root(top)
+        roots = self._graph_roots(top)
 
         def is_changed(path: str) -> bool:
-            if path.endswith(".py"):
-                return any(self._paths_match(path, f) for f in python_files)
+            if not roots:
+                # Nothing to go by: whole folder and file names from the end
+                return any(
+                    f"/{name}".endswith(f"/{path}") or f"/{path}".endswith(f"/{name}")
+                    for name in names
+                )
             # resolve: a source folder may be "../shared" or a symbolic link.
             # The plain path too: git lists a link that points elsewhere now.
-            file = root / path
-            return any(_normalize(str(p)) in changed for p in (file, file.resolve()))
+            files = [root / path for root in roots]
+            files += [file.resolve() for file in files]
+            return any(_normalize(str(file)) in changed for file in files)
 
         paths = {node.file_path for node in self.graph.nodes.values()}
         matched = {path for path in paths if path and is_changed(_normalize(path))}
         changed_nodes = [n for n in self.graph.nodes.values() if n.file_path in matched]
         return sorted(changed_nodes, key=lambda n: (n.file_path, n.line_start))
 
-    def _graph_root(self, top: Path) -> Path:
-        """The folder the graph's file names start from.
+    def _graph_roots(self, top: Path) -> list[Path]:
+        """The folder the graph's file names start from, where that is known.
 
-        Usually the project root. ``diff`` may also run in another folder of
-        the repository (``-f web/docs/function-map/graph.json``); the project
-        is then a folder above the graph file: the one that has its files.
-        When several have them all, as with an index.html in each, the place
-        ``generate`` writes the graph to decides.
+        ``generate`` records it. Without a record that fits (a graph made
+        before that, or for a folder that holds several repositories) every
+        folder that has a file of the graph is returned: a function reported
+        once too often is better than a changed one left out. Empty when there
+        is none.
         """
+        files = self._graph_files()
+        inside = os.path.join(top, "")
+
+        def found(root: Path) -> int:
+            """How many files of the graph the repository has below root."""
+            paths = (os.path.normpath(os.path.join(root, f)) for f in files)
+            return sum(p.startswith(inside) and os.path.exists(p) for p in paths)
+
         roots = [self.project_root.resolve()]
         if self.graph_path is not None:
-            graph_file = self.graph_path.resolve()
-            if graph_file.parts[-3:-1] in _GRAPH_DIRS:
-                roots.insert(0, graph_file.parents[2])
-            roots.extend(graph_file.parents)
-            roots = [r for r in roots if r == top or top in r.parents]
-        files = self._graph_files()
-        return max(roots, key=lambda root: sum((root / f).exists() for f in files))
-
-    def _paths_match(self, node_path: str, diff_path: str) -> bool:
-        """Check if a node's file_path matches a git diff path.
-
-        Handles cases where paths might have different prefixes.
-        """
-        # Exact match
-        if node_path == diff_path:
-            return True
-        # One ends with the other
-        if node_path.endswith(diff_path) or diff_path.endswith(node_path):
-            return True
-        # Strip common prefixes and compare filenames
-        node_parts = Path(node_path).parts
-        diff_parts = Path(diff_path).parts
-        # Compare from the end (at least filename + parent dir)
-        min_parts = min(len(node_parts), len(diff_parts), 2)
-        if min_parts > 0:
-            return node_parts[-min_parts:] == diff_parts[-min_parts:]
-        return False
+            roots.extend(self.graph_path.resolve().parents)
+        recorded = self.graph.metadata.get("project_dir")
+        if isinstance(recorded, str):
+            project = top / recorded
+            # Fewer than half: the record is about a repository around this one
+            if found(project) * 2 >= len(files):
+                return [project]
+            roots.append(project)
+        return [root for root in dict.fromkeys(roots) if found(root)]
 
     def _compute_impact(self, changed_nodes: list[Node], depth: int) -> list[Node]:
         """Compute impact zone: all nodes affected by changes.

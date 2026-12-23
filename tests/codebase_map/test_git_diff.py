@@ -108,7 +108,7 @@ def _impacted(result: DiffResult) -> list[str]:
 
 
 class TestPython:
-    """A project with only Python gives the same result as before."""
+    """A project with only Python."""
 
     @pytest.fixture()
     def project(self, repo: Repo) -> Repo:
@@ -137,11 +137,35 @@ class TestPython:
 
         assert project.diff(graph).changed_files == ["service.py"]
 
-    def test_graph_made_with_another_path_prefix(self, project: Repo) -> None:
-        """The tolerant comparison of Python paths still applies."""
+    def test_file_names_that_end_alike(self, repo: Repo) -> None:
+        for name in ("utils", "my_utils"):
+            repo.write(f"{name}.py", f"def {name}_total(n):\n    return n * 2\n")
+        repo.commit()
+        graph = repo.graph("python")
+
+        repo.edit("my_utils.py")
+        assert _names(repo.diff(graph)) == ["my_utils_total"]
+
+        repo.git("checkout", "my_utils.py")
+        repo.edit("utils.py")
+        assert _names(repo.diff(graph)) == ["utils_total"]
+
+    def test_folders_with_the_same_name(self, repo: Repo) -> None:
+        for app in ("orders", "billing"):
+            code = f"def {app}_total(n):\n    return n * 2\n"
+            repo.write(f"{app}/core/utils.py", code)
+        repo.write("core/utils.py", "def core_total(n):\n    return n * 2\n")
+        repo.commit()
+        graph = repo.graph("python")
+        repo.edit("orders/core/utils.py")
+
+        assert _names(repo.diff(graph)) == ["orders_total"]
+
+    def test_graph_with_a_path_prefix_that_is_nowhere(self, project: Repo) -> None:
         graph = project.graph("python")
         for node in graph.nodes.values():
             node.file_path = f"checkout-copy/{node.file_path}"
+        del graph.metadata["files"]
         project.edit("service.py")
 
         assert _names(project.diff(graph)) == ["price"]
@@ -324,6 +348,123 @@ class TestRunFromAnotherFolder:
         assert [self.changed(capsys, str(g)) for g in graphs] == [[], []]
         repo.edit("web/index.ts")
         assert [self.changed(capsys, str(g)) for g in graphs] == [["webTotal"]] * 2
+
+    @pytest.mark.parametrize("suffix", ["py", "ts"])
+    def test_file_deleted_from_a_folder_like_the_one_above(
+        self,
+        repo: Repo,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        suffix: str,
+    ) -> None:
+        """The folder above then has more of the graph's files than web/."""
+        code = {"py": "def NAME(n):\n    return n * 2\n", "ts": TS_CART}[suffix]
+        for folder in ("", "web/"):
+            for name in ("main", "utils", "extra"):
+                function = f"{folder.strip('/')}_{name}"
+                text = code.replace("NAME", function).replace("total", function)
+                repo.write(f"{folder}{name}.{suffix}", text)
+        repo.write(".gitignore", "docs/\n.codebase-map-cache*\n")
+        repo.commit()
+        monkeypatch.chdir(repo.root / "web")
+        assert main(["generate"]) == 0
+        (repo.root / "web" / f"extra.{suffix}").unlink()
+        repo.edit(f"web/main.{suffix}")
+
+        assert self.changed(capsys, "docs/function-map/graph.json") == ["web_main"]
+
+    def test_config_above_several_repositories(
+        self,
+        tmp_path: Path,
+        repo: Repo,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """The graph names files from a folder that is not in the repository."""
+        other = Repo(tmp_path / "admin")
+        for project, name in ((repo, "shop"), (other, "admin")):
+            code = f"def {name}_total(n):\n    return n * 2\n"
+            project.write("core/utils.py", code)
+            project.commit()
+        monkeypatch.chdir(tmp_path)
+        assert main(["generate"]) == 0
+        repo.edit("core/utils.py")
+        monkeypatch.chdir(repo.root)
+
+        graph = tmp_path / "docs" / "function-map" / "graph.json"
+        assert self.changed(capsys, str(graph)) == ["shop_total"]
+
+        # In a worktree the folder has another name than in the graph. The
+        # same path in the other repository cannot be told apart then.
+        repo.git("worktree", "add", "-q", "../shop-fix")
+        fix = tmp_path / "shop-fix"
+        monkeypatch.chdir(fix)
+        (fix / "core" / "utils.py").write_text("x = 1\n", encoding="utf-8")
+        assert "shop_total" in self.changed(capsys, str(graph))
+
+    def test_repository_inside_the_one_of_the_graph(self, repo: Repo) -> None:
+        """Both have a setup.py, so the recorded folder seems to fit a little."""
+        inner = Repo(repo.root / "shop")
+        for rel in ("setup.py", "core/utils.py", "core/api.py"):
+            name = Path(rel).stem
+            inner.write(rel, f"def {name}(n):\n    return n * 2\n")
+        inner.commit()
+        repo.write("setup.py", "def outer():\n    return 2\n")
+        repo.commit()
+        graph = repo.graph("python")
+        inner.edit("core/utils.py")
+
+        place = repo.root / "docs" / "function-map" / "graph.json"
+        analyzer = DiffAnalyzer(graph, project_root=inner.root, graph_path=place)
+        assert _names(analyzer.analyze("HEAD")) == ["utils"]
+
+    def test_graph_file_moved_out_of_the_repository(
+        self,
+        tmp_path: Path,
+        repo: Repo,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Two folders alike; the graph itself says which one it is of."""
+        for app in ("admin", "web"):
+            for name in ("models", "orders"):
+                code = f"def {app}_{name}(n):\n    return n * 2\n"
+                repo.write(f"{app}/{name}.py", code)
+        repo.commit()
+        saved = tmp_path / "graph.json"
+        data = repo.graph("python", folder="web").to_dict()
+        saved.write_text(json.dumps(data), encoding="utf-8")
+        monkeypatch.chdir(repo.root)
+        repo.edit("admin/models.py")
+        repo.edit("web/orders.py")
+        assert self.changed(capsys, str(saved)) == ["web_orders"]
+
+        # A graph made before that was recorded: nothing is left out
+        del data["metadata"]["project_dir"]
+        saved.write_text(json.dumps(data), encoding="utf-8")
+        assert "web_orders" in self.changed(capsys, str(saved))
+
+    def test_graph_of_another_worktree(
+        self,
+        tmp_path: Path,
+        repo: Repo,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """A worktree inside the main checkout, with the graph of the latter."""
+        repo.write("core/utils.py", PY_SERVICE)
+        settings = "sources:\n  - path: core\n    language: python\n"
+        repo.write("codebase-map.yaml", settings)
+        repo.write(".gitignore", "docs/\n.codebase-map-cache*\ntrees/\n")
+        repo.commit()
+        monkeypatch.chdir(repo.root)
+        assert main(["generate"]) == 0
+        repo.git("worktree", "add", "-q", "trees/fix")
+        monkeypatch.chdir(repo.root / "trees" / "fix")
+        repo.edit("trees/fix/core/utils.py")
+
+        graph = str(repo.root / "docs" / "function-map" / "graph.json")
+        assert self.changed(capsys, graph) == ["price"]
 
 
 class TestSourceOutsideTheProjectFolder:

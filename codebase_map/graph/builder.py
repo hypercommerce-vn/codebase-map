@@ -118,6 +118,8 @@ class GraphBuilder:
             "label": label,
             "generator_version": __version__,
             "source_paths": [s.path for s in self.config.sources],
+            # Where the file names of this graph start, for `diff <ref>`
+            "project_dir": _project_dir(self.config.project_root),
             "stats": {
                 "total_functions": graph_stats["total_nodes"],
                 "total_files": self._cache_stats.total_files,
@@ -719,6 +721,34 @@ def _collect_git_info(project_root: Path) -> dict[str, str]:
     except (FileNotFoundError, subprocess.TimeoutExpired):
         logger.debug("git not available, metadata will have empty git fields")
     return info
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+_GIT_LOCATION = ("GIT_DIR", "GIT_WORK_TREE")
+
+
+def _project_dir(project_root: Path) -> str | None:
+    """The project's folder in its git repository: "web", or "" for the top.
+
+    None when the project is not in a repository.
+    """
+    # Git sets these for a hook; the current folder then counts as the top
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION}
+    try:
+        prefix = subprocess.run(
+            ["git", "rev-parse", "--show-prefix"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=str(project_root),
+            env=env,
+            timeout=5,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    if prefix.returncode != 0:
+        return None
+    return prefix.stdout.rstrip("\n").rstrip("/")
 
 
 def _auto_label(git_info: dict[str, str]) -> str:
