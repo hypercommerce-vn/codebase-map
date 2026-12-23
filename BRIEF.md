@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.5 | Cập nhật: 23/12/2026 (CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.6 | Cập nhật: 24/12/2026 (PR #179 lệnh `diff` báo cả tệp TypeScript và HTML, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -51,6 +51,17 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
   - ✅ **PR #173** (review gate 99,0% SHIPIT+NOTE, merged 23/12/2026, `1220e86`): bản đồ trống (NaN) khi tải lúc khung có kích thước 0; không canh khung khi chuyển tab lúc đang tải; minimap trống nếu rời Graph khoảng giây 3,5; Fit lệch sau khi đổi cỡ cửa sổ.
   - Chưa xử lý: màu xanh lá mang hai nghĩa (service ở hero, method ở demo).
 - Phát hiện: `_FLOW_PATTERN` trong `python_parser.py` khớp mọi comment có chữ `flow:` → demo hiện flow giả "name1, name2". ✅ Đã sửa ở PR #148 (merge 15/11); nhánh website đã merge main, demo hết flow giả.
+
+---
+
+## 🔀 CBM-DIFF — Lệnh `diff <ref>` cho mọi ngôn ngữ (⏳ PR #179, chờ CEO duyệt)
+
+- `codebase-map diff <ref>` và `generate --diff <ref>` trước đây chỉ xét tệp `.py`: sửa tệp `.ts` thì báo "No changed Python files found". Nay xét mọi tệp thuộc ngôn ngữ có trong đồ thị, kể cả tệp thêm sau khi sinh đồ thị. Tab PR Diff và workflow bình luận PR dùng chung kết quả này nên không phải sửa.
+- Dự án chỉ có Python: kết quả như cũ (so bản cũ và mới trên 63 mốc git của repo này, trùng khớp). Tài liệu `.html`, `.md` của dự án Python không bị tính.
+- Tệp trùng tên ở nhiều thư mục (`index.html`, `index.ts`) được so theo vị trí thật trên đĩa, kể cả khi chạy lệnh từ thư mục khác. Tên tệp tiếng Việt có dấu được nhận. Bản đồ HTML do công cụ xuất ra không bị liệt kê.
+- Phần `.html` chỉ chạy khi PR #176 đã merge: 5 test HTML tự bỏ qua cho đến lúc đó, đã chạy qua trên bản ghép thử với #176. Hai PR cùng sửa BRIEF và board, PR merge sau phải gộp tay và dùng chung một hàm nhận bản đồ (`is_codebase_map_export` của #176).
+- Giữ như cũ: tệp đã xoá không được liệt kê; tệp Python vẫn so tên theo cách lỏng (sửa `my_utils.py` có thể báo nhầm hàm của `utils.py`).
+- Mã: `codebase_map/graph/diff.py`, `codebase_map/cli.py`; test: `tests/codebase_map/test_git_diff.py`. Rà soát độc lập 2 vòng (1 lỗi chặn, đã sửa). Chưa chạy `/review-gate` 3 tầng.
 
 ---
 
