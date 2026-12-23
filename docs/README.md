@@ -11,6 +11,7 @@ docs/
 ├── README.md                      ← File này
 ├── active/                        ← Đang dev / cần cho phát triển hiện tại
 │   ├── ONBOARDING.md              ← Hướng dẫn người mới vào dự án
+│   ├── cbm-top-stacks/            ← Kế hoạch CBM-STACK: 10 combo vibecoding + số liệu đo 12/2026 (CEO duyệt 23/12/2026)
 │   ├── map-demo-fixes/            ← Đề xuất bố cục canvas + domain theo package (PR #155, chờ CEO)
 │   └── cbm-claude-integration/    ← Initiative 2026-04-16 (7 docs, pending CEO D1-D7)
 │       ├── Strategy_Memo_CBM_Claude_Integration.md

@@ -1,0 +1,51 @@
+{
+ "functions": [
+  "manage.py:main",
+  "customers/models.py:Customer",
+  "customers/services.py:list_customers",
+  "customers/services.py:create_customer",
+  "customers/views.py:customer_list",
+  "customers/views.py:customer_create",
+  "customers/views.py:login_view"
+ ],
+ "calls": [
+  "customers/services.py:list_customers>customers/models.py:Customer",
+  "customers/services.py:create_customer>customers/models.py:Customer",
+  "customers/views.py:customer_list>customers/services.py:list_customers",
+  "customers/views.py:customer_create>customers/services.py:create_customer",
+  "customers/urls.py:<module>>customers/views.py:customer_list",
+  "customers/urls.py:<module>>customers/views.py:customer_create",
+  "customers/urls.py:<module>>customers/views.py:login_view",
+  "manage.py:<module>>manage.py:main"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/customers/"
+  ],
+  [
+   "POST",
+   "/customers/new/"
+  ],
+  [
+   "POST",
+   "/login/"
+  ]
+ ],
+ "screens": [
+  "customers/views.py:customer_list",
+  "customers/views.py:login_view"
+ ],
+ "links": [],
+ "tables": [
+  [
+   "customers/services.py:list_customers",
+   "customers"
+  ],
+  [
+   "customers/services.py:create_customer",
+   "customers"
+  ]
+ ],
+ "core": "customers/services.py:list_customers"
+}

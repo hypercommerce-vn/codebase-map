@@ -1,0 +1,12 @@
+project: react-fastapi
+sources:
+  - path: 'backend'
+    language: python
+    exclude: [node_modules]
+    base_module: app
+  - path: 'frontend'
+    language: typescript
+    exclude: [node_modules]
+output:
+  dir: cbm-out
+  formats: [json]

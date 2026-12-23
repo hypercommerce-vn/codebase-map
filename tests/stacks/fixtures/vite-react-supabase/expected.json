@@ -1,0 +1,50 @@
+{
+ "functions": [
+  "src/hooks/useCustomers.ts:fetchCustomers",
+  "src/hooks/useCustomers.ts:useCustomers",
+  "src/hooks/useCustomers.ts:useCreateCustomer",
+  "src/pages/Customers.tsx:Customers",
+  "src/pages/Customers.tsx:onSubmit",
+  "src/pages/Login.tsx:Login",
+  "src/pages/Login.tsx:handleLogin",
+  "src/App.tsx:App",
+  "supabase/functions/create-customer/index.ts:validate"
+ ],
+ "calls": [
+  "src/hooks/useCustomers.ts:useCustomers>src/hooks/useCustomers.ts:fetchCustomers",
+  "src/pages/Customers.tsx:Customers>src/hooks/useCustomers.ts:useCustomers",
+  "src/pages/Customers.tsx:Customers>src/hooks/useCustomers.ts:useCreateCustomer",
+  "src/pages/Customers.tsx:Customers>src/pages/Customers.tsx:onSubmit",
+  "src/pages/Login.tsx:Login>src/pages/Login.tsx:handleLogin",
+  "src/App.tsx:App>src/pages/Customers.tsx:Customers",
+  "src/App.tsx:App>src/pages/Login.tsx:Login",
+  "supabase/functions/create-customer/index.ts:<module>>supabase/functions/create-customer/index.ts:validate"
+ ],
+ "endpoints": [
+  [
+   "POST",
+   "/functions/v1/create-customer"
+  ]
+ ],
+ "screens": [
+  "src/pages/Customers.tsx:Customers",
+  "src/pages/Login.tsx:Login"
+ ],
+ "links": [
+  [
+   "src/hooks/useCustomers.ts:useCreateCustomer",
+   "supabase/functions/create-customer/index.ts"
+  ]
+ ],
+ "tables": [
+  [
+   "src/hooks/useCustomers.ts:fetchCustomers",
+   "customers"
+  ],
+  [
+   "supabase/functions/create-customer/index.ts",
+   "customers"
+  ]
+ ],
+ "core": "src/hooks/useCustomers.ts:fetchCustomers"
+}

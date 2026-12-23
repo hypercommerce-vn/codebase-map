@@ -1,0 +1,31 @@
+{
+ "functions": [
+  "helpers.py:get_conn",
+  "helpers.py:list_customers",
+  "helpers.py:add_customer",
+  "helpers.py:check_login"
+ ],
+ "calls": [
+  "helpers.py:list_customers>helpers.py:get_conn",
+  "helpers.py:add_customer>helpers.py:get_conn",
+  "app.py:<module>>helpers.py:list_customers",
+  "app.py:<module>>helpers.py:add_customer",
+  "app.py:<module>>helpers.py:check_login"
+ ],
+ "endpoints": [],
+ "screens": [
+  "app.py:<module>"
+ ],
+ "links": [],
+ "tables": [
+  [
+   "helpers.py:list_customers",
+   "customers"
+  ],
+  [
+   "helpers.py:add_customer",
+   "customers"
+  ]
+ ],
+ "core": "helpers.py:list_customers"
+}

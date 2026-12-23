@@ -1,0 +1,28 @@
+{
+ "functions": [
+  "CRM/CRMApp.swift:CRMApp",
+  "CRM/Customer.swift:Customer",
+  "CRM/CustomerService.swift:CustomerService",
+  "CRM/CustomerService.swift:listCustomers",
+  "CRM/CustomersView.swift:CustomersView",
+  "CRM/CustomersView.swift:load",
+  "CRM/LoginView.swift:LoginView",
+  "CRM/LoginView.swift:signIn"
+ ],
+ "calls": [
+  "CRM/CustomersView.swift:load>CRM/CustomerService.swift:listCustomers",
+  "CRM/LoginView.swift:LoginView>CRM/CustomersView.swift:CustomersView",
+  "CRM/LoginView.swift:LoginView>CRM/LoginView.swift:signIn",
+  "CRM/CRMApp.swift:CRMApp>CRM/LoginView.swift:LoginView",
+  "CRM/CustomersView.swift:CustomersView>CRM/CustomersView.swift:load",
+  "CRM/CustomersView.swift:CustomersView>CRM/CustomerService.swift:CustomerService"
+ ],
+ "endpoints": [],
+ "screens": [
+  "CRM/CustomersView.swift:CustomersView",
+  "CRM/LoginView.swift:LoginView"
+ ],
+ "links": [],
+ "tables": [],
+ "core": "CRM/CustomerService.swift:listCustomers"
+}

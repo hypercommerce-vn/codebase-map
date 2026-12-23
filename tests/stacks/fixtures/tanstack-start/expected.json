@@ -1,0 +1,44 @@
+{
+ "functions": [
+  "src/server/customers.ts:findCustomers",
+  "src/server/customers.ts:getCustomers",
+  "src/server/customers.ts:createCustomer",
+  "src/server/auth.ts:loginFn",
+  "src/routes/customers.tsx:CustomersPage",
+  "src/routes/customers.tsx:handleAdd",
+  "src/routes/login.tsx:LoginPage",
+  "src/routes/api/customers.ts:GET"
+ ],
+ "calls": [
+  "src/server/customers.ts:getCustomers>src/server/customers.ts:findCustomers",
+  "src/routes/customers.tsx:<module>>src/server/customers.ts:getCustomers",
+  "src/routes/customers.tsx:CustomersPage>src/routes/customers.tsx:handleAdd",
+  "src/routes/customers.tsx:handleAdd>src/server/customers.ts:createCustomer",
+  "src/routes/login.tsx:LoginPage>src/server/auth.ts:loginFn",
+  "src/routes/api/customers.ts:GET>src/server/customers.ts:findCustomers",
+  "src/routes/customers.tsx:<module>>src/routes/customers.tsx:CustomersPage",
+  "src/routes/login.tsx:<module>>src/routes/login.tsx:LoginPage"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/api/customers"
+  ]
+ ],
+ "screens": [
+  "src/routes/customers.tsx:CustomersPage",
+  "src/routes/login.tsx:LoginPage"
+ ],
+ "links": [],
+ "tables": [
+  [
+   "src/server/customers.ts:findCustomers",
+   "customers"
+  ],
+  [
+   "src/server/customers.ts:createCustomer",
+   "customers"
+  ]
+ ],
+ "core": "src/server/customers.ts:findCustomers"
+}
