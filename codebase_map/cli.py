@@ -636,11 +636,13 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         if not (project_root / ".git").exists():
             project_root = Path.cwd()
 
-    analyzer = DiffAnalyzer(engine.graph, project_root=project_root)
+    analyzer = DiffAnalyzer(
+        engine.graph, project_root=project_root, graph_path=graph_path
+    )
     result = analyzer.analyze(ref=args.ref, depth=args.depth)
 
     if not result.changed_files:
-        print(f"[OK] No changed Python files found for: {args.ref}")
+        print(f"[OK] No changed source files found for: {args.ref}")
         return 0
 
     if args.json_output:

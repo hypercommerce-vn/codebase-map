@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from codebase_map.graph.models import Edge, EdgeType, Graph, LayerType, Node, NodeType
 
@@ -208,6 +211,27 @@ class TestGitInfoHelpers:
         info = _collect_git_info(tmp_path)
         assert "commit_sha" in info
         assert "branch" in info
+
+    def test_project_dir_is_relative_to_the_repository(self, tmp_path: Path) -> None:
+        from codebase_map.graph.builder import _project_dir
+
+        web = tmp_path / "bán hàng" / "web"
+        web.mkdir(parents=True)
+        assert _project_dir(web) is None
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        assert _project_dir(tmp_path) == ""
+        assert _project_dir(web) == "bán hàng/web"
+
+    def test_project_dir_in_a_git_hook(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Git sets GIT_DIR for hooks, and then takes any folder for the top."""
+        from codebase_map.graph.builder import _project_dir
+
+        (tmp_path / "web").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
+        assert _project_dir(tmp_path / "web") == "web"
 
     def test_collect_git_info_on_real_repo(self) -> None:
         """_collect_git_info returns real values on a git repo."""
