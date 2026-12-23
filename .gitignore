@@ -14,6 +14,8 @@ test-output/
 *.json
 !codebase-map.example.yaml
 !.claude/settings.json
+# CBM-STACK measurement data (aggregated, no repo names)
+!docs/active/cbm-top-stacks/do-luong/*.json
 # Plugin bundle JSON files (manifest + MCP config) must be committed
 !plugins/**/*.json
 # MCP server integration docs

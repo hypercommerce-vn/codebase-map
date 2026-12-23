@@ -1,0 +1,2595 @@
+{
+ "MAIN": {
+  "nextjs-supabase": {
+   "generate_rc": 0,
+   "nodes": 10,
+   "edges": 36,
+   "func_total": 10,
+   "func_found": 10,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 9,
+   "call_ok": 0,
+   "call_dangling": 6,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "app/login/page.tsx:LoginPage>app/login/actions.ts:login",
+    "app/customers/page.tsx:CustomersPage>components/customer-form.tsx:CustomerForm",
+    "components/customer-form.tsx:CustomerForm>components/customer-form.tsx:handleSubmit"
+   ],
+   "call_dangling_list": [
+    "lib/customers.ts:getCustomers>lib/supabase/server.ts:createClient",
+    "lib/customers.ts:insertCustomer>lib/supabase/server.ts:createClient",
+    "app/api/customers/route.ts:GET>lib/customers.ts:getCustomers",
+    "app/api/customers/route.ts:POST>lib/customers.ts:insertCustomer",
+    "app/login/actions.ts:login>lib/supabase/server.ts:createClient",
+    "app/customers/page.tsx:CustomersPage>lib/customers.ts:getCustomers"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 25,
+   "edges_symbol_total": 25,
+   "ep_total": 2,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "app/login/actions.ts:login",
+     "status": "false_safe",
+     "expected": [
+      "app/login/page.tsx:LoginPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "components/customer-form.tsx:CustomerForm",
+     "status": "false_safe",
+     "expected": [
+      "app/customers/page.tsx:CustomersPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "components/customer-form.tsx:handleSubmit",
+     "status": "false_safe",
+     "expected": [
+      "app/customers/page.tsx:CustomersPage",
+      "components/customer-form.tsx:CustomerForm"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/customers.ts:getCustomers",
+     "status": "false_safe",
+     "expected": [
+      "app/api/customers/route.ts:GET",
+      "app/customers/page.tsx:CustomersPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/customers.ts:insertCustomer",
+     "status": "false_safe",
+     "expected": [
+      "app/api/customers/route.ts:POST"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/supabase/server.ts:createClient",
+     "status": "false_safe",
+     "expected": [
+      "app/api/customers/route.ts:GET",
+      "app/api/customers/route.ts:POST",
+      "app/customers/page.tsx:CustomersPage",
+      "app/login/actions.ts:login",
+      "app/login/page.tsx:LoginPage",
+      "lib/customers.ts:getCustomers",
+      "lib/customers.ts:insertCustomer"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: getCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "vite-react-supabase": {
+   "generate_rc": 0,
+   "nodes": 9,
+   "edges": 28,
+   "func_total": 9,
+   "func_found": 9,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 7,
+   "call_ok": 0,
+   "call_dangling": 2,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "src/hooks/useCustomers.ts:useCustomers>src/hooks/useCustomers.ts:fetchCustomers",
+    "src/pages/Customers.tsx:Customers>src/pages/Customers.tsx:onSubmit",
+    "src/pages/Login.tsx:Login>src/pages/Login.tsx:handleLogin",
+    "src/App.tsx:App>src/pages/Customers.tsx:Customers",
+    "src/App.tsx:App>src/pages/Login.tsx:Login"
+   ],
+   "call_dangling_list": [
+    "src/pages/Customers.tsx:Customers>src/hooks/useCustomers.ts:useCustomers",
+    "src/pages/Customers.tsx:Customers>src/hooks/useCustomers.ts:useCreateCustomer"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 16,
+   "edges_symbol_total": 16,
+   "ep_total": 1,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "src/hooks/useCustomers.ts:fetchCustomers",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App",
+      "src/hooks/useCustomers.ts:useCustomers",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/hooks/useCustomers.ts:useCreateCustomer",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/hooks/useCustomers.ts:useCustomers",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/pages/Customers.tsx:Customers",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/pages/Customers.tsx:onSubmit",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/pages/Login.tsx:Login",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/pages/Login.tsx:handleLogin",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Login.tsx:Login"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: fetchCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "expo-supabase": {
+   "generate_rc": 0,
+   "nodes": 9,
+   "edges": 26,
+   "func_total": 9,
+   "func_found": 9,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 0,
+   "call_dangling": 2,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "app/(tabs)/index.tsx:HomeScreen>components/CustomerRow.tsx:CustomerRow",
+    "app/(tabs)/new.tsx:NewCustomerScreen>app/(tabs)/new.tsx:save",
+    "app/login.tsx:LoginScreen>app/login.tsx:signIn"
+   ],
+   "call_dangling_list": [
+    "app/(tabs)/index.tsx:HomeScreen>lib/customers.ts:listCustomers",
+    "app/(tabs)/new.tsx:save>lib/customers.ts:addCustomer"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 11,
+   "edges_symbol_total": 11,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "app/(tabs)/new.tsx:save",
+     "status": "false_safe",
+     "expected": [
+      "app/(tabs)/new.tsx:NewCustomerScreen"
+     ],
+     "got": []
+    },
+    {
+     "fn": "app/login.tsx:signIn",
+     "status": "false_safe",
+     "expected": [
+      "app/login.tsx:LoginScreen"
+     ],
+     "got": []
+    },
+    {
+     "fn": "components/CustomerRow.tsx:CustomerRow",
+     "status": "false_safe",
+     "expected": [
+      "app/(tabs)/index.tsx:HomeScreen"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/customers.ts:addCustomer",
+     "status": "false_safe",
+     "expected": [
+      "app/(tabs)/new.tsx:NewCustomerScreen",
+      "app/(tabs)/new.tsx:save"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/customers.ts:listCustomers",
+     "status": "false_safe",
+     "expected": [
+      "app/(tabs)/index.tsx:HomeScreen"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "react-fastapi": {
+   "generate_rc": 0,
+   "nodes": 15,
+   "edges": 54,
+   "func_total": 15,
+   "func_found": 15,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 12,
+   "call_ok": 4,
+   "call_dangling": 3,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "frontend/src/CustomersPage.tsx:CustomersPage>frontend/src/CustomersPage.tsx:handleAdd",
+    "frontend/src/LoginPage.tsx:LoginPage>frontend/src/LoginPage.tsx:onSubmit",
+    "backend/app/services.py:list_customers>backend/app/models.py:Customer",
+    "backend/app/routers/customers.py:read_customers>backend/app/database.py:get_db",
+    "backend/app/routers/customers.py:add_customer>backend/app/database.py:get_db"
+   ],
+   "call_dangling_list": [
+    "frontend/src/CustomersPage.tsx:CustomersPage>frontend/src/api.ts:getCustomers",
+    "frontend/src/CustomersPage.tsx:handleAdd>frontend/src/api.ts:createCustomer",
+    "frontend/src/LoginPage.tsx:onSubmit>frontend/src/api.ts:login"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 28,
+   "edges_symbol_total": 32,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [
+    "POST /add_customer <- backend/app/routers/customers.py:add_customer",
+    "POST /login <- backend/app/routers/auth.py:login",
+    "GET /read_customers <- backend/app/routers/customers.py:read_customers"
+   ],
+   "route_nodes": [
+    "backend/app/routers/auth.py:login",
+    "backend/app/routers/customers.py:read_customers",
+    "backend/app/routers/customers.py:add_customer"
+   ],
+   "link_total": 3,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 1,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 3,
+   "impact": [
+    {
+     "fn": "backend/app/database.py:get_db",
+     "status": "false_safe",
+     "expected": [
+      "backend/app/routers/customers.py:add_customer",
+      "backend/app/routers/customers.py:read_customers"
+     ],
+     "got": [
+      "backend/app/main.py:@module",
+      "backend/app/routers/customers.py:@module"
+     ]
+    },
+    {
+     "fn": "backend/app/models.py:Customer",
+     "status": "partial",
+     "expected": [
+      "backend/app/routers/customers.py:add_customer",
+      "backend/app/routers/customers.py:read_customers",
+      "backend/app/services.py:create_customer",
+      "backend/app/services.py:list_customers"
+     ],
+     "got": [
+      "backend/app/main.py:@module",
+      "backend/app/routers/customers.py:@module",
+      "backend/app/routers/customers.py:add_customer",
+      "backend/app/services.py:@module",
+      "backend/app/services.py:create_customer"
+     ]
+    },
+    {
+     "fn": "backend/app/routers/auth.py:verify_password",
+     "status": "full",
+     "expected": [
+      "backend/app/routers/auth.py:login"
+     ],
+     "got": [
+      "backend/app/routers/auth.py:login"
+     ]
+    },
+    {
+     "fn": "backend/app/services.py:create_customer",
+     "status": "full",
+     "expected": [
+      "backend/app/routers/customers.py:add_customer"
+     ],
+     "got": [
+      "backend/app/routers/customers.py:add_customer"
+     ]
+    },
+    {
+     "fn": "backend/app/services.py:list_customers",
+     "status": "full",
+     "expected": [
+      "backend/app/routers/customers.py:read_customers"
+     ],
+     "got": [
+      "backend/app/routers/customers.py:read_customers"
+     ]
+    },
+    {
+     "fn": "frontend/src/CustomersPage.tsx:handleAdd",
+     "status": "false_safe",
+     "expected": [
+      "frontend/src/CustomersPage.tsx:CustomersPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "frontend/src/LoginPage.tsx:onSubmit",
+     "status": "false_safe",
+     "expected": [
+      "frontend/src/LoginPage.tsx:LoginPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "frontend/src/api.ts:createCustomer",
+     "status": "false_safe",
+     "expected": [
+      "frontend/src/CustomersPage.tsx:CustomersPage",
+      "frontend/src/CustomersPage.tsx:handleAdd"
+     ],
+     "got": []
+    },
+    {
+     "fn": "frontend/src/api.ts:getCustomers",
+     "status": "false_safe",
+     "expected": [
+      "frontend/src/CustomersPage.tsx:CustomersPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "frontend/src/api.ts:login",
+     "status": "false_safe",
+     "expected": [
+      "frontend/src/LoginPage.tsx:LoginPage",
+      "frontend/src/LoginPage.tsx:onSubmit"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'list_customers' (1 affected) ===\n  !! app.routers.customers.read_customers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "express-react": {
+   "generate_rc": 0,
+   "nodes": 8,
+   "edges": 19,
+   "func_total": 8,
+   "func_found": 8,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 0,
+   "call_dangling": 2,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "client/src/App.jsx:App>client/src/App.jsx:load",
+    "client/src/App.jsx:App>client/src/CustomerForm.jsx:CustomerForm",
+    "client/src/CustomerForm.jsx:CustomerForm>client/src/CustomerForm.jsx:submit"
+   ],
+   "call_dangling_list": [
+    "server/controllers/customerController.js:getCustomers>server/services/customerService.js:listCustomers",
+    "server/controllers/customerController.js:postCustomer>server/services/customerService.js:createCustomer"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 17,
+   "edges_symbol_total": 17,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 2,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "client/src/App.jsx:load",
+     "status": "false_safe",
+     "expected": [
+      "client/src/App.jsx:App"
+     ],
+     "got": []
+    },
+    {
+     "fn": "client/src/CustomerForm.jsx:CustomerForm",
+     "status": "false_safe",
+     "expected": [
+      "client/src/App.jsx:App"
+     ],
+     "got": []
+    },
+    {
+     "fn": "client/src/CustomerForm.jsx:submit",
+     "status": "false_safe",
+     "expected": [
+      "client/src/App.jsx:App",
+      "client/src/CustomerForm.jsx:CustomerForm"
+     ],
+     "got": []
+    },
+    {
+     "fn": "server/services/customerService.js:createCustomer",
+     "status": "false_safe",
+     "expected": [
+      "server/controllers/customerController.js:postCustomer"
+     ],
+     "got": []
+    },
+    {
+     "fn": "server/services/customerService.js:listCustomers",
+     "status": "false_safe",
+     "expected": [
+      "server/controllers/customerController.js:getCustomers"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "streamlit": {
+   "generate_rc": 0,
+   "nodes": 4,
+   "edges": 12,
+   "func_total": 4,
+   "func_found": 4,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 2,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "app.py:@module>helpers.py:list_customers",
+    "app.py:@module>helpers.py:add_customer",
+    "app.py:@module>helpers.py:check_login"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 5,
+   "edges_symbol_total": 7,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "helpers.py:add_customer",
+     "status": "full",
+     "expected": [
+      "app.py:@module"
+     ],
+     "got": [
+      "app.py:@module"
+     ]
+    },
+    {
+     "fn": "helpers.py:check_login",
+     "status": "full",
+     "expected": [
+      "app.py:@module"
+     ],
+     "got": [
+      "app.py:@module"
+     ]
+    },
+    {
+     "fn": "helpers.py:get_conn",
+     "status": "full",
+     "expected": [
+      "app.py:@module",
+      "helpers.py:add_customer",
+      "helpers.py:list_customers"
+     ],
+     "got": [
+      "app.py:@module",
+      "helpers.py:add_customer",
+      "helpers.py:list_customers"
+     ]
+    },
+    {
+     "fn": "helpers.py:list_customers",
+     "status": "full",
+     "expected": [
+      "app.py:@module"
+     ],
+     "got": [
+      "app.py:@module"
+     ]
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'list_customers' (1 affected) ===\n  !! app",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "nuxt": {
+   "generate_rc": 0,
+   "nodes": 4,
+   "edges": 7,
+   "func_total": 9,
+   "func_found": 4,
+   "func_missing": [
+    "pages/customers.vue:createCustomer",
+    "pages/customers.vue:customers",
+    "pages/login.vue:onSubmit",
+    "pages/login.vue:login",
+    "components/CustomerList.vue:CustomerList"
+   ],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "pages/customers.vue:customers>components/CustomerList.vue:CustomerList",
+    "pages/login.vue:onSubmit>composables/useAuth.ts:login",
+    "pages/login.vue:login>composables/useAuth.ts:useAuth",
+    "server/api/customers.get.ts:@module>server/utils/customers.ts:findCustomers",
+    "server/api/customers.post.ts:@module>server/utils/customers.ts:insertCustomer"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 7,
+   "edges_symbol_total": 7,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "components/CustomerList.vue:CustomerList",
+     "status": "false_safe_no_node",
+     "expected": [
+      "pages/customers.vue:customers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "composables/useAuth.ts:login",
+     "status": "false_safe",
+     "expected": [
+      "pages/login.vue:onSubmit"
+     ],
+     "got": []
+    },
+    {
+     "fn": "composables/useAuth.ts:useAuth",
+     "status": "false_safe",
+     "expected": [
+      "pages/login.vue:login"
+     ],
+     "got": []
+    },
+    {
+     "fn": "server/utils/customers.ts:findCustomers",
+     "status": "false_safe",
+     "expected": [
+      "server/api/customers.get.ts:@module"
+     ],
+     "got": []
+    },
+    {
+     "fn": "server/utils/customers.ts:insertCustomer",
+     "status": "false_safe",
+     "expected": [
+      "server/api/customers.post.ts:@module"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: findCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "sveltekit": {
+   "generate_rc": 0,
+   "nodes": 5,
+   "edges": 15,
+   "func_total": 8,
+   "func_found": 5,
+   "func_missing": [
+    "src/routes/customers/+page.server.ts:create",
+    "src/routes/customers/+page.svelte:refresh",
+    "src/routes/login/+page.server.ts:default"
+   ],
+   "fp_nodes": [],
+   "call_total": 4,
+   "call_ok": 0,
+   "call_dangling": 3,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "src/routes/customers/+page.server.ts:create>src/lib/server/customers.ts:createCustomer"
+   ],
+   "call_dangling_list": [
+    "src/routes/customers/+page.server.ts:load>src/lib/server/customers.ts:listCustomers",
+    "src/routes/api/customers/+server.ts:GET>src/lib/server/customers.ts:listCustomers",
+    "src/routes/api/customers/+server.ts:POST>src/lib/server/customers.ts:createCustomer"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 7,
+   "edges_symbol_total": 7,
+   "ep_total": 2,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "src/lib/server/customers.ts:createCustomer",
+     "status": "false_safe",
+     "expected": [
+      "src/routes/api/customers/+server.ts:POST",
+      "src/routes/customers/+page.server.ts:create"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/lib/server/customers.ts:listCustomers",
+     "status": "false_safe",
+     "expected": [
+      "src/routes/api/customers/+server.ts:GET",
+      "src/routes/customers/+page.server.ts:load"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "flutter-firebase": {
+   "generate_rc": 0,
+   "nodes": 0,
+   "edges": 0,
+   "func_total": 8,
+   "func_found": 0,
+   "func_missing": [
+    "lib/main.dart:main",
+    "lib/main.dart:CrmApp",
+    "lib/services/customer_service.dart:CustomerService",
+    "lib/services/customer_service.dart:listCustomers",
+    "lib/services/customer_service.dart:createCustomer",
+    "lib/screens/customers_screen.dart:CustomersScreen",
+    "lib/screens/login_screen.dart:LoginScreen",
+    "lib/screens/login_screen.dart:signIn"
+   ],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:listCustomers",
+    "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:createCustomer",
+    "lib/screens/login_screen.dart:LoginScreen>lib/screens/login_screen.dart:signIn",
+    "lib/screens/login_screen.dart:signIn>lib/screens/customers_screen.dart:CustomersScreen",
+    "lib/main.dart:main>lib/main.dart:CrmApp"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 0,
+   "edges_symbol_total": 0,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "lib/main.dart:CrmApp",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/main.dart:main"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/screens/customers_screen.dart:CustomersScreen",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/screens/login_screen.dart:signIn",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/login_screen.dart:LoginScreen"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/services/customer_service.dart:createCustomer",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/services/customer_service.dart:listCustomers",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "swiftui": {
+   "generate_rc": 0,
+   "nodes": 0,
+   "edges": 0,
+   "func_total": 8,
+   "func_found": 0,
+   "func_missing": [
+    "CRM/CRMApp.swift:CRMApp",
+    "CRM/Customer.swift:Customer",
+    "CRM/CustomerService.swift:CustomerService",
+    "CRM/CustomerService.swift:listCustomers",
+    "CRM/CustomersView.swift:CustomersView",
+    "CRM/CustomersView.swift:load",
+    "CRM/LoginView.swift:LoginView",
+    "CRM/LoginView.swift:signIn"
+   ],
+   "fp_nodes": [],
+   "call_total": 4,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "CRM/CustomersView.swift:load>CRM/CustomerService.swift:listCustomers",
+    "CRM/LoginView.swift:LoginView>CRM/CustomersView.swift:CustomersView",
+    "CRM/LoginView.swift:LoginView>CRM/LoginView.swift:signIn",
+    "CRM/CRMApp.swift:CRMApp>CRM/LoginView.swift:LoginView"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 0,
+   "edges_symbol_total": 0,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 0,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "CRM/CustomerService.swift:listCustomers",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CustomersView.swift:load"
+     ],
+     "got": []
+    },
+    {
+     "fn": "CRM/CustomersView.swift:CustomersView",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CRMApp.swift:CRMApp",
+      "CRM/LoginView.swift:LoginView"
+     ],
+     "got": []
+    },
+    {
+     "fn": "CRM/LoginView.swift:LoginView",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CRMApp.swift:CRMApp"
+     ],
+     "got": []
+    },
+    {
+     "fn": "CRM/LoginView.swift:signIn",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CRMApp.swift:CRMApp",
+      "CRM/LoginView.swift:LoginView"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "laravel": {
+   "generate_rc": 0,
+   "nodes": 0,
+   "edges": 0,
+   "func_total": 6,
+   "func_found": 0,
+   "func_missing": [
+    "app/Http/Controllers/CustomerController.php:CustomerController",
+    "app/Http/Controllers/CustomerController.php:index",
+    "app/Http/Controllers/CustomerController.php:store",
+    "app/Http/Controllers/AuthController.php:AuthController",
+    "app/Http/Controllers/AuthController.php:login",
+    "app/Models/Customer.php:Customer"
+   ],
+   "fp_nodes": [],
+   "call_total": 2,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "app/Http/Controllers/CustomerController.php:index>app/Models/Customer.php:Customer",
+    "app/Http/Controllers/CustomerController.php:store>app/Models/Customer.php:Customer"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 0,
+   "edges_symbol_total": 0,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "app/Models/Customer.php:Customer",
+     "status": "false_safe_no_node",
+     "expected": [
+      "app/Http/Controllers/CustomerController.php:index",
+      "app/Http/Controllers/CustomerController.php:store"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: Customer",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "html-js": {
+   "generate_rc": 0,
+   "nodes": 6,
+   "edges": 11,
+   "func_total": 8,
+   "func_found": 6,
+   "func_missing": [
+    "index.html:refresh",
+    "login.html:doLogin"
+   ],
+   "fp_nodes": [],
+   "call_total": 7,
+   "call_ok": 0,
+   "call_dangling": 1,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "index.html:refresh>js/api.js:fetchCustomers",
+    "index.html:refresh>js/main.js:renderCustomers",
+    "index.html:@module>js/api.js:createCustomer",
+    "index.html:@module>index.html:refresh",
+    "login.html:doLogin>js/api.js:login",
+    "js/main.js:renderCustomers>js/main.js:customerRow"
+   ],
+   "call_dangling_list": [
+    "js/main.js:customerRow>js/main.js:escapeHtml"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 11,
+   "edges_symbol_total": 11,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 0,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "index.html:refresh",
+     "status": "false_safe_no_node",
+     "expected": [
+      "index.html:@module"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/api.js:createCustomer",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/api.js:fetchCustomers",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module",
+      "index.html:refresh"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/api.js:login",
+     "status": "false_safe",
+     "expected": [
+      "login.html:doLogin"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/main.js:customerRow",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module",
+      "index.html:refresh",
+      "js/main.js:renderCustomers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/main.js:escapeHtml",
+     "status": "false_safe",
+     "expected": [
+      "index.html:refresh",
+      "js/main.js:customerRow",
+      "js/main.js:renderCustomers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/main.js:renderCustomers",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module",
+      "index.html:refresh"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: fetchCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "django": {
+   "generate_rc": 0,
+   "nodes": 7,
+   "edges": 29,
+   "func_total": 7,
+   "func_found": 7,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 4,
+   "call_ok": 0,
+   "call_dangling": 2,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "customers/services.py:list_customers>customers/models.py:Customer",
+    "customers/services.py:create_customer>customers/models.py:Customer"
+   ],
+   "call_dangling_list": [
+    "customers/views.py:customer_list>customers/services.py:list_customers",
+    "customers/views.py:customer_create>customers/services.py:create_customer"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 12,
+   "edges_symbol_total": 12,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "customers/models.py:Customer",
+     "status": "false_safe",
+     "expected": [
+      "customers/services.py:create_customer",
+      "customers/services.py:list_customers",
+      "customers/views.py:customer_create",
+      "customers/views.py:customer_list"
+     ],
+     "got": [
+      "customers/services.py:@module"
+     ]
+    },
+    {
+     "fn": "customers/services.py:create_customer",
+     "status": "false_safe",
+     "expected": [
+      "customers/views.py:customer_create"
+     ],
+     "got": []
+    },
+    {
+     "fn": "customers/services.py:list_customers",
+     "status": "false_safe",
+     "expected": [
+      "customers/views.py:customer_list"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: list_customers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  },
+  "tanstack-start": {
+   "generate_rc": 0,
+   "nodes": 4,
+   "edges": 18,
+   "func_total": 8,
+   "func_found": 4,
+   "func_missing": [
+    "src/server/customers.ts:getCustomers",
+    "src/server/customers.ts:createCustomer",
+    "src/server/auth.ts:loginFn",
+    "src/routes/api/customers.ts:GET"
+   ],
+   "fp_nodes": [],
+   "call_total": 6,
+   "call_ok": 0,
+   "call_dangling": 2,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "src/server/customers.ts:getCustomers>src/server/customers.ts:findCustomers",
+    "src/routes/customers.tsx:@module>src/server/customers.ts:getCustomers",
+    "src/routes/customers.tsx:CustomersPage>src/routes/customers.tsx:handleAdd",
+    "src/routes/api/customers.ts:GET>src/server/customers.ts:findCustomers"
+   ],
+   "call_dangling_list": [
+    "src/routes/customers.tsx:handleAdd>src/server/customers.ts:createCustomer",
+    "src/routes/login.tsx:LoginPage>src/server/auth.ts:loginFn"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 7,
+   "edges_symbol_total": 7,
+   "ep_total": 1,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "src/routes/customers.tsx:handleAdd",
+     "status": "false_safe",
+     "expected": [
+      "src/routes/customers.tsx:CustomersPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/server/auth.ts:loginFn",
+     "status": "false_safe_no_node",
+     "expected": [
+      "src/routes/login.tsx:LoginPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/server/customers.ts:createCustomer",
+     "status": "false_safe_no_node",
+     "expected": [
+      "src/routes/customers.tsx:CustomersPage",
+      "src/routes/customers.tsx:handleAdd"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/server/customers.ts:findCustomers",
+     "status": "false_safe",
+     "expected": [
+      "src/routes/api/customers.ts:GET",
+      "src/routes/customers.tsx:@module",
+      "src/server/customers.ts:getCustomers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/server/customers.ts:getCustomers",
+     "status": "false_safe_no_node",
+     "expected": [
+      "src/routes/customers.tsx:@module"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: findCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] Config not found: codebase-map.yaml\nCreate a codebase-map.yaml or use --config to specify path.",
+    "nodes": null
+   }
+  }
+ },
+ "VIBE": {
+  "nextjs-supabase": {
+   "generate_rc": 0,
+   "nodes": 10,
+   "edges": 39,
+   "func_total": 10,
+   "func_found": 10,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 9,
+   "call_ok": 8,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "app/login/page.tsx:LoginPage>app/login/actions.ts:login"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 20,
+   "edges_symbol_total": 28,
+   "ep_total": 2,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 1,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "app/login/actions.ts:login",
+     "status": "false_safe",
+     "expected": [
+      "app/login/page.tsx:LoginPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "components/customer-form.tsx:CustomerForm",
+     "status": "full",
+     "expected": [
+      "app/customers/page.tsx:CustomersPage"
+     ],
+     "got": [
+      "app/customers/page.tsx:CustomersPage"
+     ]
+    },
+    {
+     "fn": "components/customer-form.tsx:handleSubmit",
+     "status": "full",
+     "expected": [
+      "app/customers/page.tsx:CustomersPage",
+      "components/customer-form.tsx:CustomerForm"
+     ],
+     "got": [
+      "app/customers/page.tsx:CustomersPage",
+      "components/customer-form.tsx:CustomerForm"
+     ]
+    },
+    {
+     "fn": "lib/customers.ts:getCustomers",
+     "status": "full",
+     "expected": [
+      "app/api/customers/route.ts:GET",
+      "app/customers/page.tsx:CustomersPage"
+     ],
+     "got": [
+      "app/api/customers/route.ts:GET",
+      "app/customers/page.tsx:CustomersPage"
+     ]
+    },
+    {
+     "fn": "lib/customers.ts:insertCustomer",
+     "status": "full",
+     "expected": [
+      "app/api/customers/route.ts:POST"
+     ],
+     "got": [
+      "app/api/customers/route.ts:POST"
+     ]
+    },
+    {
+     "fn": "lib/supabase/server.ts:createClient",
+     "status": "partial",
+     "expected": [
+      "app/api/customers/route.ts:GET",
+      "app/api/customers/route.ts:POST",
+      "app/customers/page.tsx:CustomersPage",
+      "app/login/actions.ts:login",
+      "app/login/page.tsx:LoginPage",
+      "lib/customers.ts:getCustomers",
+      "lib/customers.ts:insertCustomer"
+     ],
+     "got": [
+      "app/api/customers/route.ts:GET",
+      "app/api/customers/route.ts:POST",
+      "app/customers/page.tsx:CustomersPage",
+      "app/login/actions.ts:login",
+      "lib/customers.ts:getCustomers",
+      "lib/customers.ts:insertCustomer"
+     ]
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'getCustomers' (2 affected) ===\n  !! app.api.customers.route.GET\n  !! app.customers.page.CustomersPage",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (10 nodes, 39 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] nextjs-supabase — 10 nodes, 39 edges\n  Layers: {'router': 4, 'service': 4, 'util': 2}\n  Domains: {'core': 10}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 4ms\n  Cache: 0/7 files cached (0% hit rate), 7 re-parsed",
+    "nodes": 10
+   }
+  },
+  "vite-react-supabase": {
+   "generate_rc": 0,
+   "nodes": 9,
+   "edges": 37,
+   "func_total": 9,
+   "func_found": 9,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 7,
+   "call_ok": 6,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "src/hooks/useCustomers.ts:useCustomers>src/hooks/useCustomers.ts:fetchCustomers"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 19,
+   "edges_symbol_total": 25,
+   "ep_total": 1,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 2,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "src/hooks/useCustomers.ts:fetchCustomers",
+     "status": "false_safe",
+     "expected": [
+      "src/App.tsx:App",
+      "src/hooks/useCustomers.ts:useCustomers",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/hooks/useCustomers.ts:useCreateCustomer",
+     "status": "full",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ]
+    },
+    {
+     "fn": "src/hooks/useCustomers.ts:useCustomers",
+     "status": "full",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ]
+    },
+    {
+     "fn": "src/pages/Customers.tsx:Customers",
+     "status": "full",
+     "expected": [
+      "src/App.tsx:App"
+     ],
+     "got": [
+      "src/App.tsx:App"
+     ]
+    },
+    {
+     "fn": "src/pages/Customers.tsx:onSubmit",
+     "status": "full",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ],
+     "got": [
+      "src/App.tsx:App",
+      "src/pages/Customers.tsx:Customers"
+     ]
+    },
+    {
+     "fn": "src/pages/Login.tsx:Login",
+     "status": "full",
+     "expected": [
+      "src/App.tsx:App"
+     ],
+     "got": [
+      "src/App.tsx:App"
+     ]
+    },
+    {
+     "fn": "src/pages/Login.tsx:handleLogin",
+     "status": "full",
+     "expected": [
+      "src/App.tsx:App",
+      "src/pages/Login.tsx:Login"
+     ],
+     "got": [
+      "src/App.tsx:App",
+      "src/pages/Login.tsx:Login"
+     ]
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: fetchCustomers",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (9 nodes, 37 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] vite-react-supabase — 9 nodes, 37 edges\n  Layers: {'util': 1, 'service': 4, 'router': 4}\n  Domains: {'core': 9}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 4ms\n  Cache: 0/6 files cached (0% hit rate), 6 re-parsed",
+    "nodes": 9
+   }
+  },
+  "expo-supabase": {
+   "generate_rc": 0,
+   "nodes": 9,
+   "edges": 39,
+   "func_total": 9,
+   "func_found": 9,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 5,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 19,
+   "edges_symbol_total": 24,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 2,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "app/(tabs)/new.tsx:save",
+     "status": "full",
+     "expected": [
+      "app/(tabs)/new.tsx:NewCustomerScreen"
+     ],
+     "got": [
+      "app/(tabs)/new.tsx:NewCustomerScreen"
+     ]
+    },
+    {
+     "fn": "app/login.tsx:signIn",
+     "status": "full",
+     "expected": [
+      "app/login.tsx:LoginScreen"
+     ],
+     "got": [
+      "app/login.tsx:LoginScreen"
+     ]
+    },
+    {
+     "fn": "components/CustomerRow.tsx:CustomerRow",
+     "status": "full",
+     "expected": [
+      "app/(tabs)/index.tsx:HomeScreen"
+     ],
+     "got": [
+      "app/(tabs)/index.tsx:HomeScreen"
+     ]
+    },
+    {
+     "fn": "lib/customers.ts:addCustomer",
+     "status": "full",
+     "expected": [
+      "app/(tabs)/new.tsx:NewCustomerScreen",
+      "app/(tabs)/new.tsx:save"
+     ],
+     "got": [
+      "app/(tabs)/new.tsx:NewCustomerScreen",
+      "app/(tabs)/new.tsx:save"
+     ]
+    },
+    {
+     "fn": "lib/customers.ts:listCustomers",
+     "status": "full",
+     "expected": [
+      "app/(tabs)/index.tsx:HomeScreen"
+     ],
+     "got": [
+      "app/(tabs)/index.tsx:HomeScreen"
+     ]
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'listCustomers' (1 affected) ===\n  !! app.(tabs).index.HomeScreen",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (9 nodes, 39 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] expo-supabase — 9 nodes, 39 edges\n  Layers: {'util': 7, 'service': 2}\n  Domains: {'core': 9}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 3ms\n  Cache: 0/7 files cached (0% hit rate), 7 re-parsed",
+    "nodes": 9
+   }
+  },
+  "react-fastapi": {
+   "generate_rc": 0,
+   "nodes": 15,
+   "edges": 57,
+   "func_total": 15,
+   "func_found": 15,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 12,
+   "call_ok": 9,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "backend/app/services.py:list_customers>backend/app/models.py:Customer",
+    "backend/app/routers/customers.py:read_customers>backend/app/database.py:get_db",
+    "backend/app/routers/customers.py:add_customer>backend/app/database.py:get_db"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 26,
+   "edges_symbol_total": 35,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [
+    "POST /add_customer <- backend/app/routers/customers.py:add_customer",
+    "POST /login <- backend/app/routers/auth.py:login",
+    "GET /read_customers <- backend/app/routers/customers.py:read_customers"
+   ],
+   "route_nodes": [
+    "backend/app/routers/auth.py:login",
+    "backend/app/routers/customers.py:read_customers",
+    "backend/app/routers/customers.py:add_customer"
+   ],
+   "link_total": 3,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 1,
+   "call_ok_via_nested": 2,
+   "ep_method_recognized": 3,
+   "impact": [
+    {
+     "fn": "backend/app/database.py:get_db",
+     "status": "false_safe",
+     "expected": [
+      "backend/app/routers/customers.py:add_customer",
+      "backend/app/routers/customers.py:read_customers"
+     ],
+     "got": [
+      "backend/app/main.py:@module",
+      "backend/app/routers/customers.py:@module"
+     ]
+    },
+    {
+     "fn": "backend/app/models.py:Customer",
+     "status": "partial",
+     "expected": [
+      "backend/app/routers/customers.py:add_customer",
+      "backend/app/routers/customers.py:read_customers",
+      "backend/app/services.py:create_customer",
+      "backend/app/services.py:list_customers"
+     ],
+     "got": [
+      "backend/app/main.py:@module",
+      "backend/app/routers/customers.py:@module",
+      "backend/app/routers/customers.py:add_customer",
+      "backend/app/services.py:@module",
+      "backend/app/services.py:create_customer"
+     ]
+    },
+    {
+     "fn": "backend/app/routers/auth.py:verify_password",
+     "status": "full",
+     "expected": [
+      "backend/app/routers/auth.py:login"
+     ],
+     "got": [
+      "backend/app/routers/auth.py:login"
+     ]
+    },
+    {
+     "fn": "backend/app/services.py:create_customer",
+     "status": "full",
+     "expected": [
+      "backend/app/routers/customers.py:add_customer"
+     ],
+     "got": [
+      "backend/app/routers/customers.py:add_customer"
+     ]
+    },
+    {
+     "fn": "backend/app/services.py:list_customers",
+     "status": "full",
+     "expected": [
+      "backend/app/routers/customers.py:read_customers"
+     ],
+     "got": [
+      "backend/app/routers/customers.py:read_customers"
+     ]
+    },
+    {
+     "fn": "frontend/src/CustomersPage.tsx:handleAdd",
+     "status": "full",
+     "expected": [
+      "frontend/src/CustomersPage.tsx:CustomersPage"
+     ],
+     "got": [
+      "frontend/src/CustomersPage.tsx:CustomersPage"
+     ]
+    },
+    {
+     "fn": "frontend/src/LoginPage.tsx:onSubmit",
+     "status": "full",
+     "expected": [
+      "frontend/src/LoginPage.tsx:LoginPage"
+     ],
+     "got": [
+      "frontend/src/LoginPage.tsx:LoginPage"
+     ]
+    },
+    {
+     "fn": "frontend/src/api.ts:createCustomer",
+     "status": "full",
+     "expected": [
+      "frontend/src/CustomersPage.tsx:CustomersPage",
+      "frontend/src/CustomersPage.tsx:handleAdd"
+     ],
+     "got": [
+      "frontend/src/CustomersPage.tsx:CustomersPage",
+      "frontend/src/CustomersPage.tsx:handleAdd"
+     ]
+    },
+    {
+     "fn": "frontend/src/api.ts:getCustomers",
+     "status": "full",
+     "expected": [
+      "frontend/src/CustomersPage.tsx:CustomersPage"
+     ],
+     "got": [
+      "frontend/src/CustomersPage.tsx:CustomersPage"
+     ]
+    },
+    {
+     "fn": "frontend/src/api.ts:login",
+     "status": "full",
+     "expected": [
+      "frontend/src/LoginPage.tsx:LoginPage",
+      "frontend/src/LoginPage.tsx:onSubmit"
+     ],
+     "got": [
+      "frontend/src/LoginPage.tsx:LoginPage",
+      "frontend/src/LoginPage.tsx:onSubmit"
+     ]
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'list_customers' (1 affected) ===\n  !! app.routers.customers.read_customers",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: python, typescript.\n[OK] JSON exported: docs/function-map/graph.json (15 nodes, 57 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] react-fastapi — 15 nodes, 57 edges\n  Layers: {'util': 1, 'model': 1, 'router': 8, 'service': 5}\n  Domains: {'other': 8, 'core': 7}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 5ms\n  Cache: 0/11 files cached (0% hit rate), 11 re-parsed",
+    "nodes": 15
+   }
+  },
+  "express-react": {
+   "generate_rc": 0,
+   "nodes": 8,
+   "edges": 29,
+   "func_total": 8,
+   "func_found": 8,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 5,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 15,
+   "edges_symbol_total": 20,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 2,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 2,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "client/src/App.jsx:load",
+     "status": "full",
+     "expected": [
+      "client/src/App.jsx:App"
+     ],
+     "got": [
+      "client/src/App.jsx:App"
+     ]
+    },
+    {
+     "fn": "client/src/CustomerForm.jsx:CustomerForm",
+     "status": "full",
+     "expected": [
+      "client/src/App.jsx:App"
+     ],
+     "got": [
+      "client/src/App.jsx:App"
+     ]
+    },
+    {
+     "fn": "client/src/CustomerForm.jsx:submit",
+     "status": "full",
+     "expected": [
+      "client/src/App.jsx:App",
+      "client/src/CustomerForm.jsx:CustomerForm"
+     ],
+     "got": [
+      "client/src/App.jsx:App",
+      "client/src/CustomerForm.jsx:CustomerForm"
+     ]
+    },
+    {
+     "fn": "server/services/customerService.js:createCustomer",
+     "status": "full",
+     "expected": [
+      "server/controllers/customerController.js:postCustomer"
+     ],
+     "got": [
+      "server/controllers/customerController.js:postCustomer"
+     ]
+    },
+    {
+     "fn": "server/services/customerService.js:listCustomers",
+     "status": "full",
+     "expected": [
+      "server/controllers/customerController.js:getCustomers"
+     ],
+     "got": [
+      "server/controllers/customerController.js:getCustomers"
+     ]
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'listCustomers' (1 affected) ===\n  !! server.controllers.customerController.getCustomers",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (8 nodes, 29 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] express-react — 8 nodes, 29 edges\n  Layers: {'util': 4, 'router': 2, 'service': 2}\n  Domains: {'core': 8}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 3ms\n  Cache: 0/7 files cached (0% hit rate), 7 re-parsed",
+    "nodes": 8
+   }
+  },
+  "streamlit": {
+   "generate_rc": 0,
+   "nodes": 4,
+   "edges": 12,
+   "func_total": 4,
+   "func_found": 4,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 2,
+   "call_dangling": 0,
+   "call_file_level_only": 3,
+   "call_missing": [],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 5,
+   "edges_symbol_total": 7,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 2,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "helpers.py:add_customer",
+     "status": "full",
+     "expected": [
+      "app.py:@module"
+     ],
+     "got": [
+      "app.py:@module"
+     ]
+    },
+    {
+     "fn": "helpers.py:check_login",
+     "status": "full",
+     "expected": [
+      "app.py:@module"
+     ],
+     "got": [
+      "app.py:@module"
+     ]
+    },
+    {
+     "fn": "helpers.py:get_conn",
+     "status": "full",
+     "expected": [
+      "app.py:@module",
+      "helpers.py:add_customer",
+      "helpers.py:list_customers"
+     ],
+     "got": [
+      "app.py:@module",
+      "helpers.py:add_customer",
+      "helpers.py:list_customers"
+     ]
+    },
+    {
+     "fn": "helpers.py:list_customers",
+     "status": "full",
+     "expected": [
+      "app.py:@module"
+     ],
+     "got": [
+      "app.py:@module"
+     ]
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'list_customers' (1 affected) ===\n  !! app",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: python.\n[OK] JSON exported: docs/function-map/graph.json (4 nodes, 12 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] streamlit — 4 nodes, 12 edges\n  Layers: {'util': 4}\n  Domains: {'other': 4}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 2ms\n  Cache: 0/2 files cached (0% hit rate), 2 re-parsed",
+    "nodes": 4
+   }
+  },
+  "nuxt": {
+   "generate_rc": 0,
+   "nodes": 4,
+   "edges": 8,
+   "func_total": 9,
+   "func_found": 4,
+   "func_missing": [
+    "pages/customers.vue:createCustomer",
+    "pages/customers.vue:customers",
+    "pages/login.vue:onSubmit",
+    "pages/login.vue:login",
+    "components/CustomerList.vue:CustomerList"
+   ],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "pages/customers.vue:customers>components/CustomerList.vue:CustomerList",
+    "pages/login.vue:onSubmit>composables/useAuth.ts:login",
+    "pages/login.vue:login>composables/useAuth.ts:useAuth",
+    "server/api/customers.get.ts:@module>server/utils/customers.ts:findCustomers",
+    "server/api/customers.post.ts:@module>server/utils/customers.ts:insertCustomer"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 7,
+   "edges_symbol_total": 8,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "components/CustomerList.vue:CustomerList",
+     "status": "false_safe_no_node",
+     "expected": [
+      "pages/customers.vue:customers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "composables/useAuth.ts:login",
+     "status": "false_safe",
+     "expected": [
+      "pages/login.vue:onSubmit"
+     ],
+     "got": [
+      "composables/useAuth.ts:useAuth"
+     ]
+    },
+    {
+     "fn": "composables/useAuth.ts:useAuth",
+     "status": "false_safe",
+     "expected": [
+      "pages/login.vue:login"
+     ],
+     "got": []
+    },
+    {
+     "fn": "server/utils/customers.ts:findCustomers",
+     "status": "false_safe",
+     "expected": [
+      "server/api/customers.get.ts:@module"
+     ],
+     "got": []
+    },
+    {
+     "fn": "server/utils/customers.ts:insertCustomer",
+     "status": "false_safe",
+     "expected": [
+      "server/api/customers.post.ts:@module"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: findCustomers",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (4 nodes, 8 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] nuxt — 4 nodes, 8 edges\n  Layers: {'service': 2, 'util': 2}\n  Domains: {'core': 4}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 2ms\n  Cache: 0/5 files cached (0% hit rate), 5 re-parsed",
+    "nodes": 4
+   }
+  },
+  "sveltekit": {
+   "generate_rc": 0,
+   "nodes": 5,
+   "edges": 15,
+   "func_total": 8,
+   "func_found": 5,
+   "func_missing": [
+    "src/routes/customers/+page.server.ts:create",
+    "src/routes/customers/+page.svelte:refresh",
+    "src/routes/login/+page.server.ts:default"
+   ],
+   "fp_nodes": [],
+   "call_total": 4,
+   "call_ok": 0,
+   "call_dangling": 3,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "src/routes/customers/+page.server.ts:create>src/lib/server/customers.ts:createCustomer"
+   ],
+   "call_dangling_list": [
+    "src/routes/customers/+page.server.ts:load>src/lib/server/customers.ts:listCustomers",
+    "src/routes/api/customers/+server.ts:GET>src/lib/server/customers.ts:listCustomers",
+    "src/routes/api/customers/+server.ts:POST>src/lib/server/customers.ts:createCustomer"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 7,
+   "edges_symbol_total": 7,
+   "ep_total": 2,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 1,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "src/lib/server/customers.ts:createCustomer",
+     "status": "false_safe",
+     "expected": [
+      "src/routes/api/customers/+server.ts:POST",
+      "src/routes/customers/+page.server.ts:create"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/lib/server/customers.ts:listCustomers",
+     "status": "false_safe",
+     "expected": [
+      "src/routes/api/customers/+server.ts:GET",
+      "src/routes/customers/+page.server.ts:load"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (5 nodes, 15 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] sveltekit — 5 nodes, 15 edges\n  Layers: {'service': 2, 'router': 3}\n  Domains: {'core': 5}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 2ms\n  Cache: 0/5 files cached (0% hit rate), 5 re-parsed",
+    "nodes": 5
+   }
+  },
+  "flutter-firebase": {
+   "generate_rc": 0,
+   "nodes": 0,
+   "edges": 0,
+   "func_total": 8,
+   "func_found": 0,
+   "func_missing": [
+    "lib/main.dart:main",
+    "lib/main.dart:CrmApp",
+    "lib/services/customer_service.dart:CustomerService",
+    "lib/services/customer_service.dart:listCustomers",
+    "lib/services/customer_service.dart:createCustomer",
+    "lib/screens/customers_screen.dart:CustomersScreen",
+    "lib/screens/login_screen.dart:LoginScreen",
+    "lib/screens/login_screen.dart:signIn"
+   ],
+   "fp_nodes": [],
+   "call_total": 5,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:listCustomers",
+    "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:createCustomer",
+    "lib/screens/login_screen.dart:LoginScreen>lib/screens/login_screen.dart:signIn",
+    "lib/screens/login_screen.dart:signIn>lib/screens/customers_screen.dart:CustomersScreen",
+    "lib/main.dart:main>lib/main.dart:CrmApp"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 0,
+   "edges_symbol_total": 0,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "lib/main.dart:CrmApp",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/main.dart:main"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/screens/customers_screen.dart:CustomersScreen",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/screens/login_screen.dart:signIn",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/login_screen.dart:LoginScreen"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/services/customer_service.dart:createCustomer",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn"
+     ],
+     "got": []
+    },
+    {
+     "fn": "lib/services/customer_service.dart:listCustomers",
+     "status": "false_safe_no_node",
+     "expected": [
+      "lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] No config file and no Python or TypeScript/JavaScript\n        source files found in flutter-firebase.",
+    "nodes": null
+   }
+  },
+  "swiftui": {
+   "generate_rc": 0,
+   "nodes": 0,
+   "edges": 0,
+   "func_total": 8,
+   "func_found": 0,
+   "func_missing": [
+    "CRM/CRMApp.swift:CRMApp",
+    "CRM/Customer.swift:Customer",
+    "CRM/CustomerService.swift:CustomerService",
+    "CRM/CustomerService.swift:listCustomers",
+    "CRM/CustomersView.swift:CustomersView",
+    "CRM/CustomersView.swift:load",
+    "CRM/LoginView.swift:LoginView",
+    "CRM/LoginView.swift:signIn"
+   ],
+   "fp_nodes": [],
+   "call_total": 4,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "CRM/CustomersView.swift:load>CRM/CustomerService.swift:listCustomers",
+    "CRM/LoginView.swift:LoginView>CRM/CustomersView.swift:CustomersView",
+    "CRM/LoginView.swift:LoginView>CRM/LoginView.swift:signIn",
+    "CRM/CRMApp.swift:CRMApp>CRM/LoginView.swift:LoginView"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 0,
+   "edges_symbol_total": 0,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 0,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "CRM/CustomerService.swift:listCustomers",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CustomersView.swift:load"
+     ],
+     "got": []
+    },
+    {
+     "fn": "CRM/CustomersView.swift:CustomersView",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CRMApp.swift:CRMApp",
+      "CRM/LoginView.swift:LoginView"
+     ],
+     "got": []
+    },
+    {
+     "fn": "CRM/LoginView.swift:LoginView",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CRMApp.swift:CRMApp"
+     ],
+     "got": []
+    },
+    {
+     "fn": "CRM/LoginView.swift:signIn",
+     "status": "false_safe_no_node",
+     "expected": [
+      "CRM/CRMApp.swift:CRMApp",
+      "CRM/LoginView.swift:LoginView"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: listCustomers",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] No config file and no Python or TypeScript/JavaScript\n        source files found in swiftui.",
+    "nodes": null
+   }
+  },
+  "laravel": {
+   "generate_rc": 0,
+   "nodes": 0,
+   "edges": 0,
+   "func_total": 6,
+   "func_found": 0,
+   "func_missing": [
+    "app/Http/Controllers/CustomerController.php:CustomerController",
+    "app/Http/Controllers/CustomerController.php:index",
+    "app/Http/Controllers/CustomerController.php:store",
+    "app/Http/Controllers/AuthController.php:AuthController",
+    "app/Http/Controllers/AuthController.php:login",
+    "app/Models/Customer.php:Customer"
+   ],
+   "fp_nodes": [],
+   "call_total": 2,
+   "call_ok": 0,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "app/Http/Controllers/CustomerController.php:index>app/Models/Customer.php:Customer",
+    "app/Http/Controllers/CustomerController.php:store>app/Models/Customer.php:Customer"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 0,
+   "edges_symbol_total": 0,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "app/Models/Customer.php:Customer",
+     "status": "false_safe_no_node",
+     "expected": [
+      "app/Http/Controllers/CustomerController.php:index",
+      "app/Http/Controllers/CustomerController.php:store"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: Customer",
+   "zeroconf": {
+    "rc": 1,
+    "output": "[ERROR] No config file and no Python or TypeScript/JavaScript\n        source files found in laravel.",
+    "nodes": null
+   }
+  },
+  "html-js": {
+   "generate_rc": 0,
+   "nodes": 6,
+   "edges": 11,
+   "func_total": 8,
+   "func_found": 6,
+   "func_missing": [
+    "index.html:refresh",
+    "login.html:doLogin"
+   ],
+   "fp_nodes": [],
+   "call_total": 7,
+   "call_ok": 1,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "index.html:refresh>js/api.js:fetchCustomers",
+    "index.html:refresh>js/main.js:renderCustomers",
+    "index.html:@module>js/api.js:createCustomer",
+    "index.html:@module>index.html:refresh",
+    "login.html:doLogin>js/api.js:login",
+    "js/main.js:renderCustomers>js/main.js:customerRow"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 10,
+   "edges_symbol_total": 11,
+   "ep_total": 0,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 0,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "index.html:refresh",
+     "status": "false_safe_no_node",
+     "expected": [
+      "index.html:@module"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/api.js:createCustomer",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/api.js:fetchCustomers",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module",
+      "index.html:refresh"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/api.js:login",
+     "status": "false_safe",
+     "expected": [
+      "login.html:doLogin"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/main.js:customerRow",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module",
+      "index.html:refresh",
+      "js/main.js:renderCustomers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "js/main.js:escapeHtml",
+     "status": "partial",
+     "expected": [
+      "index.html:refresh",
+      "js/main.js:customerRow",
+      "js/main.js:renderCustomers"
+     ],
+     "got": [
+      "js/main.js:customerRow"
+     ]
+    },
+    {
+     "fn": "js/main.js:renderCustomers",
+     "status": "false_safe",
+     "expected": [
+      "index.html:@module",
+      "index.html:refresh"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: fetchCustomers",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (6 nodes, 11 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] html-js — 6 nodes, 11 edges\n  Layers: {'service': 6}\n  Domains: {'core': 6}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 1ms\n  Cache: 0/2 files cached (0% hit rate), 2 re-parsed",
+    "nodes": 6
+   }
+  },
+  "django": {
+   "generate_rc": 0,
+   "nodes": 7,
+   "edges": 33,
+   "func_total": 7,
+   "func_found": 7,
+   "func_missing": [],
+   "fp_nodes": [],
+   "call_total": 4,
+   "call_ok": 2,
+   "call_dangling": 0,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "customers/services.py:list_customers>customers/models.py:Customer",
+    "customers/services.py:create_customer>customers/models.py:Customer"
+   ],
+   "call_dangling_list": [],
+   "fp_edges": [],
+   "edges_to_non_node": 14,
+   "edges_symbol_total": 16,
+   "ep_total": 3,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 0,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "customers/models.py:Customer",
+     "status": "false_safe",
+     "expected": [
+      "customers/services.py:create_customer",
+      "customers/services.py:list_customers",
+      "customers/views.py:customer_create",
+      "customers/views.py:customer_list"
+     ],
+     "got": [
+      "customers/services.py:@module"
+     ]
+    },
+    {
+     "fn": "customers/services.py:create_customer",
+     "status": "full",
+     "expected": [
+      "customers/views.py:customer_create"
+     ],
+     "got": [
+      "customers/urls.py:@module",
+      "customers/views.py:@module",
+      "customers/views.py:customer_create"
+     ]
+    },
+    {
+     "fn": "customers/services.py:list_customers",
+     "status": "full",
+     "expected": [
+      "customers/views.py:customer_list"
+     ],
+     "got": [
+      "customers/urls.py:@module",
+      "customers/views.py:@module",
+      "customers/views.py:customer_list"
+     ]
+    }
+   ],
+   "core_impact_cli": "=== Impact Zone for 'list_customers' (3 affected) ===\n  !! customers.urls\n  !! customers.views\n  !! customers.views.customer_list",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: python.\n[OK] JSON exported: docs/function-map/graph.json (7 nodes, 33 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] django — 7 nodes, 33 edges\n  Layers: {'model': 1, 'service': 2, 'util': 4}\n  Domains: {'other': 7}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 3ms\n  Cache: 0/8 files cached (0% hit rate), 8 re-parsed",
+    "nodes": 7
+   }
+  },
+  "tanstack-start": {
+   "generate_rc": 0,
+   "nodes": 4,
+   "edges": 19,
+   "func_total": 8,
+   "func_found": 4,
+   "func_missing": [
+    "src/server/customers.ts:getCustomers",
+    "src/server/customers.ts:createCustomer",
+    "src/server/auth.ts:loginFn",
+    "src/routes/api/customers.ts:GET"
+   ],
+   "fp_nodes": [],
+   "call_total": 6,
+   "call_ok": 1,
+   "call_dangling": 2,
+   "call_file_level_only": 0,
+   "call_missing": [
+    "src/server/customers.ts:getCustomers>src/server/customers.ts:findCustomers",
+    "src/routes/customers.tsx:@module>src/server/customers.ts:getCustomers",
+    "src/routes/api/customers.ts:GET>src/server/customers.ts:findCustomers"
+   ],
+   "call_dangling_list": [
+    "src/routes/customers.tsx:handleAdd>src/server/customers.ts:createCustomer",
+    "src/routes/login.tsx:LoginPage>src/server/auth.ts:loginFn"
+   ],
+   "fp_edges": [],
+   "edges_to_non_node": 7,
+   "edges_symbol_total": 8,
+   "ep_total": 1,
+   "ep_exact": 0,
+   "ep_catalog": [],
+   "route_nodes": [],
+   "link_total": 0,
+   "link_ok": 0,
+   "table_total": 1,
+   "table_ok": 0,
+   "call_ok_via_nested": 1,
+   "ep_method_recognized": 0,
+   "impact": [
+    {
+     "fn": "src/routes/customers.tsx:handleAdd",
+     "status": "full",
+     "expected": [
+      "src/routes/customers.tsx:CustomersPage"
+     ],
+     "got": [
+      "src/routes/customers.tsx:CustomersPage"
+     ]
+    },
+    {
+     "fn": "src/server/auth.ts:loginFn",
+     "status": "false_safe_no_node",
+     "expected": [
+      "src/routes/login.tsx:LoginPage"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/server/customers.ts:createCustomer",
+     "status": "false_safe_no_node",
+     "expected": [
+      "src/routes/customers.tsx:CustomersPage",
+      "src/routes/customers.tsx:handleAdd"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/server/customers.ts:findCustomers",
+     "status": "false_safe",
+     "expected": [
+      "src/routes/api/customers.ts:GET",
+      "src/routes/customers.tsx:@module",
+      "src/server/customers.ts:getCustomers"
+     ],
+     "got": []
+    },
+    {
+     "fn": "src/server/customers.ts:getCustomers",
+     "status": "false_safe_no_node",
+     "expected": [
+      "src/routes/customers.tsx:@module"
+     ],
+     "got": []
+    }
+   ],
+   "core_impact_cli": "[OK] No impact found for: findCustomers",
+   "zeroconf": {
+    "rc": 0,
+    "output": "[AUTO] No config file found. Auto-detected sources: typescript.\n[OK] JSON exported: docs/function-map/graph.json (4 nodes, 19 edges)\n[OK] Snapshot saved: graph_unknown_unknown_20261223_1442_.json\n[OK] HTML exported: docs/function-map/index.html (D3: bundled)\n\n[DONE] tanstack-start — 4 nodes, 19 edges\n  Layers: {'router': 3, 'service': 1}\n  Domains: {'core': 4}\n  Snapshot: label=unknown_unknown_20261223_1442 branch= sha=\n  Build time: 3ms\n  Cache: 0/6 files cached (0% hit rate), 6 re-parsed",
+    "nodes": 4
+   }
+  }
+ }
+}
