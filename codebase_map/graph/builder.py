@@ -286,6 +286,12 @@ class GraphBuilder:
     def _resolve_typescript_calls(self) -> None:
         # `bookings` in `bookings.create()`, on calls through an imported name.
         # Taken out of every edge, resolved or not: it is not part of the graph.
+        # The same goes for the functions that an object lists by name.
+        listings = [e for e in self.graph.edges if "listed_in" in e.metadata]
+        if listings:
+            self.graph.edges = [
+                e for e in self.graph.edges if "listed_in" not in e.metadata
+            ]
         receivers = [edge.metadata.pop("receiver", "") for edge in self.graph.edges]
         resolver = self._ts_resolver()
         if not resolver:
@@ -295,9 +301,9 @@ class GraphBuilder:
         # only through their class, so they are left out
         declared: dict[tuple[str, str], str] = {}
         default_export: dict[str, str] = {}  # file -> node id
-        # the same for objects with methods, which have an id but no node
+        # the same for objects with methods, which have an id but no node; the
+        # name is "default" for the file's default export
         objects: dict[tuple[str, str], str] = {}
-        default_object: dict[str, str] = {}
         for node in self.graph.nodes.values():
             if node.metadata.get("language") != "typescript":
                 continue
@@ -307,11 +313,20 @@ class GraphBuilder:
                 if "object" in node.metadata and "nested_in" not in node.metadata:
                     objects[(path, node.metadata["object"])] = node.parent_class
                     if node.metadata.get("export_default"):
-                        default_object[path] = node.parent_class
+                        objects[(path, "default")] = node.parent_class
                 continue
             declared.setdefault((path, node.name), node.id)
             if node.metadata.get("export_default"):
                 default_export[path] = node.id
+
+        # {(file, object): {method: function}} of `const api = { create, ... }`
+        listed: dict[tuple[str, str], dict[str, str]] = {}
+        for edge in listings:
+            about = edge.metadata
+            names = [about["listed_in"]] + ["default"] * ("export_default" in about)
+            for name in names:
+                functions = listed.setdefault((about["file"], name), {})
+                functions[about["listed_as"]] = edge.target
 
         # What each file imports by name, and what it passes on (re-exports)
         imports: dict[str, dict[str, tuple[str, str]]] = {}
@@ -365,14 +380,14 @@ class GraphBuilder:
             """``method`` of the object that a file exports as ``name``, or ""."""
             if name == "*":  # `import * as api`: api.load is what the file exports
                 return find_export(path, method) or ""
-            owner = (
-                default_object.get(path)
-                if name == "default"
-                else objects.get((path, name))
-            )
-            if owner:
-                found = f"{owner}.{method}"
-                return found if found in self.graph.nodes else ""
+            if (path, name) in objects or (path, name) in listed:
+                found = f"{objects.get((path, name))}.{method}"
+                if found in self.graph.nodes:
+                    return found
+                function = listed.get((path, name), {}).get(method, "")
+                if function in self.graph.nodes:
+                    return function
+                return resolve_name(path, function) or ""
             if depth < _MAX_REEXPORT_DEPTH:
                 for file, original in origins(path, name):
                     found = find_method(file, original, method, depth + 1)

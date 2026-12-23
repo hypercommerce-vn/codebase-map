@@ -183,13 +183,14 @@ Limits. The parsers read source text; they do not run it or type-check it:
   endpoint through `fetch("/api/…")`, or two features sharing a database
   table. List the endpoint's file under the feature that uses it.
 - In TypeScript and JavaScript, `api.save()` is resolved when `api` is an
-  object with its methods written in it (`const api = { save() {} }`) or a
-  whole module (`import * as api`), in the same file or imported from another.
-  Calls through any other object (`repo.save()` with `repo = new Repo()`,
-  `this.http.get()`) are not resolved to a function. A function passed by name
-  without being called is not an edge unless it is declared inside the function
-  that passes it. The file that is imported is still tracked, so a change to
-  its top-level code counts.
+  object with its methods written in it (`const api = { save() {} }`), an
+  object that lists functions by name (`const api = { save, load: loadAll }`)
+  or a whole module (`import * as api`), in the same file or imported from
+  another. Calls through any other object (`repo.save()` with
+  `repo = new Repo()`, `this.http.get()`) are not resolved to a function. A
+  function passed by name without being called is not an edge unless it is
+  declared inside the function that passes it. The file that is imported is
+  still tracked, so a change to its top-level code counts.
 - Files that are not source code (styles, JSON data, images) are not tracked.
 - When in doubt the tool asks for a recheck: a change to the top-level code
   of a file touches every feature that depends on any part of that file, and

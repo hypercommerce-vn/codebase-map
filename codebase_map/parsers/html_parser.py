@@ -180,12 +180,14 @@ class HtmlParser(TypeScriptParser):
         Other targets (``fetch``, ``getElementById``) keep their bare name, as
         in ``.js`` files. A method call that shares its name with a page
         function gets no edge: ``form.reset()`` is far more common than
-        ``utils.reset()`` with ``utils = { reset }``. Methods written in an
-        object of the page (``App.reset()``) are linked first.
+        ``utils.reset()`` with an unknown ``utils``. Methods of an object of
+        the page (``App.reset()``) are linked first.
         """
         own = {node.name: node.id for node in nodes if not node.parent_class}
         linked: list[Edge] = []
         for edge in super()._link_calls(nodes, edges):
+            if "listed_in" in edge.metadata:
+                continue  # no other file can import an object of a page
             if edge.edge_type is not EdgeType.IMPORTS:
                 name = edge.target.removesuffix(_FOREIGN_SUFFIX)
                 if name == edge.target:

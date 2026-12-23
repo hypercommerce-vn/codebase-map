@@ -21,7 +21,8 @@ are tolerated by skip-not-crash.
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
+from collections import Counter
 from pathlib import Path
 from typing import Iterator, NamedTuple
 
@@ -224,6 +225,11 @@ _SHORT_METHOD = re.compile(
     r"(?:async\b\s*)?\*?\s*(?:(?:get|set)\s+)?"
     rf"(?P<name>{_NAME})\s*(?:<[^()]*>\s*)?\("
 )
+# `create` and `cancel: cancelBooking`, also with `as Type` after it
+_LISTED_NAME = re.compile(
+    rf"(?:(?P<member>{_NAME})\s*:\s*)?(?P<name>{_NAME})(?![\w$])"
+    r"\s*(?=[,}]|(?:as|satisfies)\b)"
+)
 # `function () { ... }()` and `function f() {}.name` are not functions;
 # `function () { ... }.bind(this)` is one
 _INVOKED = re.compile(r"\s*(?:\(|\.(?!\s*bind\b))")
@@ -377,6 +383,16 @@ class _FunctionValue(NamedTuple):
     end: int
 
 
+class _ListedName(NamedTuple):
+    """`create` or `cancel: cancelBooking` in `const api = { ... }`."""
+
+    owner: str  # "api"
+    member: str  # "cancel"
+    name: str  # "cancelBooking", which may or may not be a function
+    start: int  # of the object
+    shared: bool  # the file declares another variable called "api"
+
+
 class _Segment(NamedTuple):
     """A line of the file, or a part of one that holds a function value."""
 
@@ -388,16 +404,24 @@ class _Segment(NamedTuple):
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
-def _function_values(code: str) -> list[_FunctionValue]:
+def _function_values(code: str) -> tuple[list[_FunctionValue], list[_ListedName]]:
     """Every function assigned to a variable or `window`, and object methods.
 
-    `const f = () => ...` is not listed: the line rules of the parser find it.
+    `const f = () => ...` is left out: the line rules of the parser find it.
+    The second list has the names that objects refer to instead of a method.
     """
     values: list[_FunctionValue] = []
-    for match in _ASSIGNMENT.finditer(code):
+    listed: list[_ListedName] = []
+    assignments = list(_ASSIGNMENT.finditer(code))
+    declared = Counter(match["name"] for match in assignments)
+    for match in assignments:
         name = match["name"]
         if code.startswith("{", match.end()):
-            values.extend(_object_methods(code, name, match.end()))
+            for member in _object_members(code, name, match.end()):
+                if isinstance(member, _FunctionValue):
+                    values.append(member)
+                else:
+                    listed.append(member._replace(shared=declared[name] > 1))
             continue
         on_window = match["window"] is not None
         if not on_window and not _FUNCTION_VALUE.match(code, match.end()):
@@ -406,10 +430,12 @@ def _function_values(code: str) -> list[_FunctionValue]:
         if span:
             start = match.start("target")
             values.append(_FunctionValue(name, "", on_window, start, *span))
-    return sorted(values, key=lambda value: value.start)
+    return sorted(values, key=lambda value: value.start), listed
 
 
-def _object_methods(code: str, owner: str, opening: int) -> Iterator[_FunctionValue]:
+def _object_members(
+    code: str, owner: str, opening: int
+) -> Iterator[_FunctionValue | _ListedName]:
     """The functions that are direct properties of the object at ``opening``.
 
     Functions inside a property's own object or in the arguments of a call
@@ -430,6 +456,9 @@ def _object_methods(code: str, owner: str, opening: int) -> Iterator[_FunctionVa
         if found and span:
             yield _FunctionValue(found["name"], owner, False, start, *span)
             position = span[1]
+        elif named := _LISTED_NAME.match(code, start):
+            member = named["member"] or named["name"]
+            yield _ListedName(owner, member, named["name"], opening, False)
         position = _closing(code, position, ",")
 
 
@@ -707,7 +736,7 @@ class TypeScriptParser(BaseParser):
         code_lines = [code for code, _ in cleaned]
         importer = file_path.as_posix()
         edges: list[Edge] = self._import_edges(lines, code_lines, rel_module, importer)
-        values = _function_values("\n".join(code_lines))
+        values, listed_names = _function_values("\n".join(code_lines))
         segments = _segments(cleaned, values)
         segment_offsets = [segment.offset for segment in segments]
 
@@ -1024,6 +1053,28 @@ class TypeScriptParser(BaseParser):
         for node in nodes:
             node.metadata["body_hash"] = hashes[node.id]
 
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # Not dependencies: `_link_calls` and the builder need these to know
+        # what `api.cancel()` runs, and the builder takes them out of the graph.
+        inside: dict[int, bool] = {}  # start of an object -> is it in a function
+        for owner, member, name, start, shared in listed_names:
+            if start not in inside:
+                segment = segments[bisect_right(segment_offsets, start) - 1]
+                inside[start] = any(
+                    node.line_start <= segment.line_number <= node.line_end
+                    and node.node_type is not NodeType.CLASS
+                    and node.metadata.get("object") != owner
+                    for node in nodes
+                )
+            about = {"file": importer, "listed_in": owner, "listed_as": member}
+            if inside[start]:
+                about["listed_locally"] = True
+            if shared:
+                about["listed_shared"] = True
+            if owner in default_names:
+                about["export_default"] = True
+            edges.append(Edge(rel_module, name, EdgeType.IMPORTS, about))
+
         return nodes, edges
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -1033,7 +1084,11 @@ class TypeScriptParser(BaseParser):
         Only objects of the same file are known here. Any other method call
         keeps the bare name of the method; when it is made on an imported name,
         ``receiver`` stays on the edge for the builder, which knows all files.
+
+        `App.save()` with `const App = { save: saveAll }` becomes a call of
+        ``saveAll``, as if it were written that way.
         """
+        edges, listed = self._listed_functions(nodes, edges)
         by_id = {node.id: node for node in nodes}
         owners = {
             node.metadata["object"]: node.parent_class
@@ -1045,30 +1100,77 @@ class TypeScriptParser(BaseParser):
             seen: set[str] = set()
             while node and node.id not in seen:
                 if "object" in node.metadata:
-                    return node.parent_class
+                    return node.metadata["object"]
                 seen.add(node.id)
                 node = by_id.get(node.metadata.get("nested_in", ""))
             return ""
 
-        imported: set[str] = set()
-        for edge in edges:
-            if edge.edge_type is EdgeType.IMPORTS and "reexport" not in edge.metadata:
-                imported.update(edge.metadata.get("names", ()))
-
+        imported = self._imported_names(edges)
         for edge in edges:
             receiver = edge.metadata.pop("receiver", "")
             if not receiver:
                 continue
+            name = edge.target.removesuffix(self.member_suffix)
+            owner = receiver
             if receiver == "this":
                 owner = object_around(by_id.get(edge.source))
-            else:
-                owner = owners.get(receiver, "")
-            method = f"{owner}.{edge.target.removesuffix(self.member_suffix)}"
-            if owner and method in by_id:
+            method = f"{owners.get(owner)}.{name}"
+            if owner in owners and method in by_id:
                 edge.target = method
+            elif (owner, name) in listed:
+                edge.target = listed[owner, name]
             elif receiver in imported:
                 edge.metadata["receiver"] = receiver
         return edges
+
+    @staticmethod
+    def _imported_names(edges: list[Edge]) -> set[str]:
+        imported: set[str] = set()
+        for edge in edges:
+            if edge.edge_type is EdgeType.IMPORTS and "reexport" not in edge.metadata:
+                imported.update(edge.metadata.get("names", ()))
+        return imported
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _listed_functions(
+        self, nodes: list[Node], edges: list[Edge]
+    ) -> tuple[list[Edge], dict[tuple[str, str], str]]:
+        """What the file's objects refer to: {(object, member): function}.
+
+        The function is a node id, or the local name of an import. ``edges``
+        comes back without the names that cannot be a function, and without
+        those of an object inside a function, which other files cannot reach.
+
+        When a name stands for two objects, as in the cases of a test file, it
+        is not known which one a call means, and the call is not linked.
+        """
+        functions = {
+            node.name: node.id
+            for node in nodes
+            if not node.parent_class and "nested_in" not in node.metadata
+        }
+        imported = self._imported_names(edges)
+        found: dict[tuple[str, str], list[Edge]] = {}
+        kept: list[Edge] = []
+        for edge in edges:
+            about = edge.metadata
+            if "listed_in" not in about:
+                kept.append(edge)
+            elif "listed_locally" not in about:
+                key = (about["listed_in"], about["listed_as"])
+                found.setdefault(key, []).append(edge)
+
+        listed: dict[tuple[str, str], str] = {}
+        for key, listings in found.items():
+            edge = listings[0]
+            if any(other.target != edge.target for other in listings):
+                continue
+            if edge.target in functions or edge.target in imported:
+                edge.target = functions.get(edge.target, edge.target)
+                kept.append(edge)
+                if not any("listed_shared" in other.metadata for other in listings):
+                    listed[key] = edge.target
+        return kept, listed
 
     # ─────────────────────────────────────────────────────────────────
     # Scope tracking (VIBE-102)

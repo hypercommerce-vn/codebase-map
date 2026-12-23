@@ -37,7 +37,8 @@ from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 # 1.3 — fingerprints keep line breaks; calls outside functions are recorded.
 # 1.4 — functions written as a value and object methods are nodes.
 # 1.5 — a method call on an imported name says which name (``receiver``).
-CACHE_VERSION = "1.5"
+# 1.6 — the functions that an object lists by name are recorded.
+CACHE_VERSION = "1.6"
 CACHE_FILENAME = ".codebase-map-cache.json"
 
 
