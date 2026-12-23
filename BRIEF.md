@@ -29,7 +29,7 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Top 10: Vite React · Next.js · TanStack Start · HTML/JS thuần · Python script · Node/TS · Desktop (Electron/Tauri) · Expo · React + FastAPI · Python web.
 - Số đo xuất phát trên 14 app mẫu (`main` → PR #151): báo an toàn sai 61/69 → 31/69; nối đúng lời gọi 6/80 → 39/80; đúng địa chỉ API 0/21 ở cả hai.
 - Kế hoạch 31 SP, 14 PR, ba đợt: không báo an toàn sai → nối web TypeScript + Supabase → Python web + desktop. Đợt 2 cần design duyệt trước.
-- CEO đã duyệt: 10 combo và thứ tự ba đợt · thay CBM-LANG-P1, bỏ Java · dừng sau đợt 2 chờ 5 người dùng thử. Còn chờ CEO xác nhận nhập PR #151 vào `main`.
+- CEO đã duyệt: 10 combo và thứ tự ba đợt · thay CBM-LANG-P1, bỏ Java · dừng sau đợt 2 chờ 5 người dùng thử. PR #151 (CBM-VIBE tầng 1, gồm #145–#150 trừ #148) đã nhập `main` ngày 23/12 (`a065193`). Phần board/BRIEF của tầng 1 còn ở PR #166, đang xung đột.
 
 ---
 

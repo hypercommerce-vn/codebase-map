@@ -171,7 +171,7 @@ Java, Go, Rust, .NET, Laravel, Flutter, Swift, Kotlin, Vue, Svelte. Đo lại m�
 
 ## 8. Quyết định của CEO
 
-CEO duyệt cả kế hoạch ngày 23/12/2026, theo các khuyến nghị dưới đây. Riêng thao tác nhập PR #151 vào `main` vẫn chờ CEO xác nhận.
+CEO duyệt cả kế hoạch ngày 23/12/2026, theo các khuyến nghị dưới đây. PR #151 đã được nhập vào `main` cùng ngày (`a065193`), nên cột "PR #151" trong mục 3 nay là số của `main`.
 
 | Mã | Câu hỏi | Khuyến nghị đã duyệt |
 |---|---|---|
