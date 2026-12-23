@@ -1,0 +1,8 @@
+project: nuxt
+sources:
+  - path: '.'
+    language: typescript
+    exclude: [node_modules]
+output:
+  dir: cbm-out
+  formats: [json]

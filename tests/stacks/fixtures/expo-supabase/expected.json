@@ -1,0 +1,38 @@
+{
+ "functions": [
+  "lib/customers.ts:listCustomers",
+  "lib/customers.ts:addCustomer",
+  "app/_layout.tsx:RootLayout",
+  "app/(tabs)/index.tsx:HomeScreen",
+  "app/(tabs)/new.tsx:NewCustomerScreen",
+  "app/(tabs)/new.tsx:save",
+  "app/login.tsx:LoginScreen",
+  "app/login.tsx:signIn",
+  "components/CustomerRow.tsx:CustomerRow"
+ ],
+ "calls": [
+  "app/(tabs)/index.tsx:HomeScreen>lib/customers.ts:listCustomers",
+  "app/(tabs)/index.tsx:HomeScreen>components/CustomerRow.tsx:CustomerRow",
+  "app/(tabs)/new.tsx:NewCustomerScreen>app/(tabs)/new.tsx:save",
+  "app/(tabs)/new.tsx:save>lib/customers.ts:addCustomer",
+  "app/login.tsx:LoginScreen>app/login.tsx:signIn"
+ ],
+ "endpoints": [],
+ "screens": [
+  "app/(tabs)/index.tsx:HomeScreen",
+  "app/(tabs)/new.tsx:NewCustomerScreen",
+  "app/login.tsx:LoginScreen"
+ ],
+ "links": [],
+ "tables": [
+  [
+   "lib/customers.ts:listCustomers",
+   "customers"
+  ],
+  [
+   "lib/customers.ts:addCustomer",
+   "customers"
+  ]
+ ],
+ "core": "lib/customers.ts:listCustomers"
+}

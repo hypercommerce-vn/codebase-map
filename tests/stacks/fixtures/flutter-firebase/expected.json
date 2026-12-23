@@ -1,0 +1,38 @@
+{
+ "functions": [
+  "lib/main.dart:main",
+  "lib/main.dart:CrmApp",
+  "lib/services/customer_service.dart:CustomerService",
+  "lib/services/customer_service.dart:listCustomers",
+  "lib/services/customer_service.dart:createCustomer",
+  "lib/screens/customers_screen.dart:CustomersScreen",
+  "lib/screens/login_screen.dart:LoginScreen",
+  "lib/screens/login_screen.dart:signIn"
+ ],
+ "calls": [
+  "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:listCustomers",
+  "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:createCustomer",
+  "lib/screens/login_screen.dart:LoginScreen>lib/screens/login_screen.dart:signIn",
+  "lib/screens/login_screen.dart:signIn>lib/screens/customers_screen.dart:CustomersScreen",
+  "lib/main.dart:main>lib/main.dart:CrmApp",
+  "lib/main.dart:CrmApp>lib/screens/login_screen.dart:LoginScreen",
+  "lib/screens/customers_screen.dart:CustomersScreen>lib/services/customer_service.dart:CustomerService"
+ ],
+ "endpoints": [],
+ "screens": [
+  "lib/screens/customers_screen.dart:CustomersScreen",
+  "lib/screens/login_screen.dart:LoginScreen"
+ ],
+ "links": [],
+ "tables": [
+  [
+   "lib/services/customer_service.dart:listCustomers",
+   "customers"
+  ],
+  [
+   "lib/services/customer_service.dart:createCustomer",
+   "customers"
+  ]
+ ],
+ "core": "lib/services/customer_service.dart:listCustomers"
+}

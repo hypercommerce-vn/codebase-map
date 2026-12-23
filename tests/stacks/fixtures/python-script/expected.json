@@ -1,0 +1,47 @@
+{
+ "functions": [
+  "main.py:build_parser",
+  "main.py:main",
+  "crm/commands.py:cmd_list",
+  "crm/commands.py:cmd_add",
+  "crm/commands.py:cmd_summarize",
+  "crm/models.py:Customer",
+  "crm/store.py:connect",
+  "crm/store.py:row_to_customer",
+  "crm/store.py:fetch_customers",
+  "crm/store.py:insert_customer",
+  "crm/ai.py:format_line",
+  "crm/ai.py:summarize_customers"
+ ],
+ "calls": [
+  "main.py:<module>>main.py:main",
+  "main.py:main>main.py:build_parser",
+  "main.py:build_parser>crm/commands.py:cmd_list",
+  "main.py:build_parser>crm/commands.py:cmd_add",
+  "main.py:build_parser>crm/commands.py:cmd_summarize",
+  "crm/commands.py:cmd_list>crm/store.py:fetch_customers",
+  "crm/commands.py:cmd_add>crm/store.py:insert_customer",
+  "crm/commands.py:cmd_summarize>crm/store.py:fetch_customers",
+  "crm/commands.py:cmd_summarize>crm/ai.py:summarize_customers",
+  "crm/store.py:fetch_customers>crm/store.py:connect",
+  "crm/store.py:fetch_customers>crm/store.py:row_to_customer",
+  "crm/store.py:insert_customer>crm/store.py:connect",
+  "crm/store.py:insert_customer>crm/models.py:Customer",
+  "crm/store.py:row_to_customer>crm/models.py:Customer",
+  "crm/ai.py:summarize_customers>crm/ai.py:format_line"
+ ],
+ "endpoints": [],
+ "screens": [],
+ "links": [],
+ "tables": [
+  [
+   "crm/store.py:fetch_customers",
+   "customers"
+  ],
+  [
+   "crm/store.py:insert_customer",
+   "customers"
+  ]
+ ],
+ "core": "crm/store.py:fetch_customers"
+}
