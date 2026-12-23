@@ -176,6 +176,7 @@ export const render = () => {
             "<script-list></script-list>",
             "<title-bar><textarea></textarea>",
             "<svg><title/><path d=''/></svg>",
+            "<svg><defs><style type='text/css'/></defs></svg>",
             '<a title="use <!-- here">x</a>',
             "<p data-x=don't = / title='>'>it's</p>",
             "<script type='text/babel' data-note=\"a > b\">let a;</script>",
@@ -193,6 +194,7 @@ export const render = () => {
             "/" * 60 + " don`t " + "/" * 60,
             "let n = 1; " + "/" * 60 + " don`t",
             "// " + "https://example.com/ " * 30 + " don`t",
+            "let u = [" + "'https://example.com', " * 30 + "]; // don`t",
         ],
     )
     def test_long_comment_stays_a_comment(self, project: Path, comment: str) -> None:
@@ -273,6 +275,27 @@ document.addEventListener("DOMContentLoaded", init);
         after = _page(project, script.format(9) + script.format(2))
         assert _changed(before, after) == {"index.html.init"}
 
+    def test_comment_that_ends_with_a_full_stop(self, project: Path) -> None:
+        """The full stop is not a `.` in front of the name on the next line."""
+
+        def build(stop: str) -> Graph:
+            return _page(
+                project,
+                f"<script>\nclass App {{\n  // Adds a row{stop}\n  addRow() {{\n"
+                f"    // Save the data{stop}\n    save();\n  }}\n}}\n"
+                f"function save() {{\n}}\n// Start{stop}\nsave();\n</script>\n",
+            )
+
+        graph = build(".")
+        assert set(graph.nodes) == {
+            "index.html.App",
+            "index.html.App.addRow",
+            "index.html.save",
+        }
+        assert ("index.html.App.addRow", "index.html.save") in _calls(graph)
+        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.save"]
+        assert _calls(graph) == _calls(build(""))
+
     def test_method_with_the_name_of_a_page_function(self, project: Path) -> None:
         """form.reset() is the form's; reset(), window.reset() are the page's."""
         graph = _page(
@@ -337,7 +360,7 @@ class TestGeneratedCode:
         line = _lines(graph)["index.html.draw"]
         assert text.split("\n")[line - 1] == "function draw() {"
         assert (
-            "index.html: skipped minified library at line 2, 5"
+            "index.html: skipped minified functions on line 5"
             in capsys.readouterr().out
         )
 
@@ -363,6 +386,61 @@ class TestGeneratedCode:
             ("index.html.render", "index.html.esc"),
             ("index.html.render", "index.html.save"),
         }
+
+    def test_page_written_in_the_style_of_a_library(self, project: Path) -> None:
+        """5,000+ characters without spaces: functions, calls and edits all count."""
+        checks = "".join(
+            f"if(s[{i}]){{el.textContent=s.map(y=>y*{i}).join('');}}else{{return;}}"
+            for i in range(6)
+        )
+
+        def build(first: str) -> Graph:
+            cards = "\n".join(
+                f"function card{i}(d){{{first if i == 3 else ''}const s=d.map(x=>x.v);"
+                f"{checks}{checks}card{i + 1}(s);ve(s);}}"
+                for i in range(12)
+            )
+            return _page(
+                project,
+                f"<script>\nfunction open(rows){{{checks * 20}\n  save();\n}}\n"
+                f"{cards}\nfunction card12() {{\n}}\nfunction save() {{\n}}\n"
+                "function ve() {\n  save();\n}\n</script>\n",
+            )
+
+        graph, edited = build(""), build("alert(1);")
+        cards = {f"card{i}" for i in range(13)}
+        assert {node.name for node in graph.nodes.values()} == {
+            "open",
+            "save",
+            "ve",
+            *cards,
+        }
+        assert {("index.html.open", "index.html.save")} | {
+            (f"index.html.card{i}", f"index.html.card{i + 1}") for i in range(12)
+        } <= _calls(graph)
+        assert graph.nodes["index.html.open"].line_end == 4
+        assert _changed(graph, edited) == {"index.html.card3"}
+
+    def test_library_and_page_code_in_one_script(self, project: Path) -> None:
+        """The library's `ve()` is not the page's `ve()`."""
+        library = "!function(t){function ve(n){return n}t.x=ve(ve(1))}(this);" * 200
+        graph = _page(
+            project,
+            f"<script>\n{library}\nfunction ve() {{\n  draw();\n}}\n"
+            "function draw() {\n}\n</script>\n",
+        )
+        assert _lines(graph) == {"index.html.ve": 3, "index.html.draw": 6}
+        assert _calls(graph) == {("index.html.ve", "index.html.draw")}
+        assert not graph.metadata["files"]["index.html"].get("calls")
+
+    def test_long_sum_keeps_its_call(self, project: Path) -> None:
+        total = "+".join(["price"] * 30)
+        graph = _page(
+            project,
+            f"<script>\nfunction a(y) {{\n  return {total}+calc(y);\n}}\n"
+            "function calc() {\n}\n</script>\n",
+        )
+        assert _calls(graph) == {("index.html.a", "index.html.calc")}
 
     @pytest.mark.parametrize("columns", [1, 3, 8, 40])
     def test_long_compact_line_is_kept(self, project: Path, columns: int) -> None:
@@ -483,7 +561,11 @@ class TestWithoutConfig:
         (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
         ids, out = self._generate(capsys)
         assert ids == {"app.run"}
-        assert "`language: html` source" in out
+        # The advice works as printed, and keeps the functions of app.js
+        advice = out[out.index("project: ") :].split("\n\n")[0]
+        (project / "codebase-map.yaml").write_text(advice, encoding="utf-8")
+        ids, out = self._generate(capsys)
+        assert ids == {"app.run", "index.html.addRow", "index.html.sumRows"}
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP

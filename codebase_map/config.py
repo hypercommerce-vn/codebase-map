@@ -242,6 +242,22 @@ def has_unmapped_pages(config: Config) -> bool:
     )
 
 
+def pages_config_text(config: Config) -> str:
+    """YAML for the auto-detected sources plus the project's HTML pages.
+
+    Every source is listed because a config file replaces auto-detection.
+    """
+    pages = SourceConfig(".", language="html", exclude_dirs=[*DEFAULT_EXCLUDE_DIRS])
+    lines = [f"project: {json.dumps(config.project, ensure_ascii=False)}", "sources:"]
+    for source in [*config.sources, pages]:
+        lines.append(f"  - path: {json.dumps(source.path)}")
+        lines.append(f"    language: {source.language}")
+        if source.exclude:
+            lines.append(f"    exclude: {json.dumps(source.exclude)}")
+        lines.append(f"    exclude_dirs: {json.dumps(source.exclude_dirs)}")
+    return "\n".join(lines)
+
+
 def _project_files(root: Path) -> Iterator[Path]:
     """Files under ``root``, without dependency and build folders."""
     for dirpath, dirnames, filenames in os.walk(root):
