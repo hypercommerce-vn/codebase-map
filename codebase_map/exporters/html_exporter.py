@@ -1325,8 +1325,14 @@ legendEl.innerHTML = `
 
 // D3 Force Graph
 const svg = d3.select('#svg');
-const width = document.getElementById('graph-container').clientWidth;
-const height = document.getElementById('graph-container').clientHeight;
+// HC-AI | ticket: FDD-TOOL-CODEMAP
+// The page can load while the canvas has no size (a hidden pane or iframe).
+// Lay the graph out for a typical canvas then; onCanvasResize() takes the real
+// size once there is one, and follows window resizes and fullscreen.
+const graphEl = document.getElementById('graph-container');
+let width = graphEl.clientWidth || 1024;
+let height = graphEl.clientHeight || 768;
+let fitWhenShown = false;
 
 const g = svg.append('g');
 
@@ -1623,6 +1629,11 @@ let showEdges = true;
 let showClusters = true;
 
 function fitToScreen() {{
+  // Zooming a canvas of size 0 leaves a NaN transform that nothing can undo.
+  if (!graphEl.clientWidth || !graphEl.clientHeight) {{
+    fitWhenShown = true;
+    return;
+  }}
   const bounds = g.node().getBBox();
   if (bounds.width === 0 || bounds.height === 0) return;
   const fullWidth = bounds.width;
@@ -1793,6 +1804,21 @@ document.getElementById('minimap').addEventListener('click', (e) => {{
 
 // Update minimap after simulation settles
 simulation.on('end', updateMinimap);
+
+// HC-AI | ticket: FDD-TOOL-CODEMAP
+function onCanvasResize() {{
+  // Hidden (another view is open): keep the last real size.
+  if (!graphEl.clientWidth || !graphEl.clientHeight) return;
+  width = graphEl.clientWidth;
+  height = graphEl.clientHeight;
+  updateMinimapViewport();
+  if (fitWhenShown) {{
+    fitWhenShown = false;
+    fitToScreen();
+    setTimeout(updateMinimap, 800);
+  }}
+}}
+new ResizeObserver(onCanvasResize).observe(graphEl);
 
 // Fit to screen after simulation settles
 setTimeout(() => {{
