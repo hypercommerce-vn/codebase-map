@@ -1,0 +1,59 @@
+{
+ "functions": [
+  "server/services/customerService.js:listCustomers",
+  "server/services/customerService.js:createCustomer",
+  "server/controllers/customerController.js:getCustomers",
+  "server/controllers/customerController.js:postCustomer",
+  "client/src/App.jsx:App",
+  "client/src/App.jsx:load",
+  "client/src/CustomerForm.jsx:CustomerForm",
+  "client/src/CustomerForm.jsx:submit"
+ ],
+ "calls": [
+  "server/controllers/customerController.js:getCustomers>server/services/customerService.js:listCustomers",
+  "server/controllers/customerController.js:postCustomer>server/services/customerService.js:createCustomer",
+  "client/src/App.jsx:App>client/src/App.jsx:load",
+  "client/src/App.jsx:App>client/src/CustomerForm.jsx:CustomerForm",
+  "client/src/CustomerForm.jsx:CustomerForm>client/src/CustomerForm.jsx:submit",
+  "server/routes/customers.js:<module>>server/controllers/customerController.js:getCustomers",
+  "server/routes/customers.js:<module>>server/controllers/customerController.js:postCustomer"
+ ],
+ "endpoints": [
+  [
+   "GET",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/customers"
+  ],
+  [
+   "POST",
+   "/api/login"
+  ]
+ ],
+ "screens": [
+  "client/src/App.jsx:App"
+ ],
+ "links": [
+  [
+   "client/src/App.jsx:load",
+   "server/controllers/customerController.js:getCustomers"
+  ],
+  [
+   "client/src/CustomerForm.jsx:submit",
+   "server/controllers/customerController.js:postCustomer"
+  ]
+ ],
+ "tables": [
+  [
+   "server/services/customerService.js:listCustomers",
+   "customers"
+  ],
+  [
+   "server/services/customerService.js:createCustomer",
+   "customers"
+  ]
+ ],
+ "core": "server/services/customerService.js:listCustomers"
+}

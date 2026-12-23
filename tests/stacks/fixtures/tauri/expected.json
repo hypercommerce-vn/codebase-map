@@ -1,0 +1,55 @@
+{
+ "functions": [
+  "src/App.tsx:App",
+  "src/App.tsx:loadCustomers",
+  "src/CustomerForm.tsx:CustomerForm",
+  "src/CustomerForm.tsx:handleSubmit",
+  "src-tauri/src/lib.rs:get_customers",
+  "src-tauri/src/lib.rs:add_customer",
+  "src-tauri/src/lib.rs:run",
+  "src-tauri/src/main.rs:main",
+  "src-tauri/src/db.rs:open_db",
+  "src-tauri/src/db.rs:list_customers",
+  "src-tauri/src/db.rs:insert_customer",
+  "src-tauri/src/db.rs:Customer"
+ ],
+ "calls": [
+  "src/main.tsx:<module>>src/App.tsx:App",
+  "src/App.tsx:App>src/App.tsx:loadCustomers",
+  "src/App.tsx:App>src/CustomerForm.tsx:CustomerForm",
+  "src/CustomerForm.tsx:CustomerForm>src/CustomerForm.tsx:handleSubmit",
+  "src-tauri/src/main.rs:main>src-tauri/src/lib.rs:run",
+  "src-tauri/src/lib.rs:run>src-tauri/src/lib.rs:get_customers",
+  "src-tauri/src/lib.rs:run>src-tauri/src/lib.rs:add_customer",
+  "src-tauri/src/lib.rs:get_customers>src-tauri/src/db.rs:list_customers",
+  "src-tauri/src/lib.rs:add_customer>src-tauri/src/db.rs:insert_customer",
+  "src-tauri/src/db.rs:list_customers>src-tauri/src/db.rs:open_db",
+  "src-tauri/src/db.rs:insert_customer>src-tauri/src/db.rs:open_db",
+  "src-tauri/src/db.rs:list_customers>src-tauri/src/db.rs:Customer"
+ ],
+ "endpoints": [],
+ "screens": [
+  "src/App.tsx:App"
+ ],
+ "links": [
+  [
+   "src/App.tsx:loadCustomers",
+   "src-tauri/src/lib.rs:get_customers"
+  ],
+  [
+   "src/CustomerForm.tsx:handleSubmit",
+   "src-tauri/src/lib.rs:add_customer"
+  ]
+ ],
+ "tables": [
+  [
+   "src-tauri/src/db.rs:list_customers",
+   "customers"
+  ],
+  [
+   "src-tauri/src/db.rs:insert_customer",
+   "customers"
+  ]
+ ],
+ "core": "src-tauri/src/db.rs:list_customers"
+}

@@ -23,6 +23,8 @@ test-output/
 !claude-plugins-repo/**/*.json
 # Sample apps used by tests keep their package.json / tsconfig.json
 !tests/fixtures/**/*.json
+!tests/stacks/**/*.json
+tests/stacks/**/cbm-out/
 
 # IDE
 .vscode/
