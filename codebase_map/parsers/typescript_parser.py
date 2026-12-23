@@ -3,6 +3,8 @@
 
 Regex-based line parser for .ts/.tsx/.js/.jsx files. Extracts:
   - Function declarations (function foo, const foo = () => ...)
+  - Functions written as a value (const foo = function () {}, window.foo = ...)
+    and the methods of an object (const App = { init() {} } → App.init)
   - Class declarations and methods
   - Decorators (@Controller, @Get, @Post → ROUTE)
   - Imports (import ... from './module'), including multi-line ones
@@ -19,7 +21,9 @@ are tolerated by skip-not-crash.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from pathlib import Path
+from typing import Iterator, NamedTuple
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
@@ -100,7 +104,10 @@ _EXPORT_DEFAULT_NAME = re.compile(
 # Call expression — best effort: name( OR obj.name(
 # Type arguments and an optional-call dot may sit between the name and "(":
 # getJson<Booking[]>(url), track?.("made")
+# The receiver is "App" in App.save(), window.App.save() and ...App.rows().
 _CALL = re.compile(
+    r"(?:(?:(?<![\w$.])|(?<=\.\.\.))(?:(?:window|globalThis)\s*\??\.\s*)?"
+    r"(?P<receiver>[A-Za-z_$][\w$]*)\s*\??\.\s*)?"
     r"(?P<name>[A-Za-z_$][\w$]*)\s*"
     r"(?:<[^<>()=;]*(?:<[^<>()=;]*>[^<>()=;]*)*>\s*)?(?:\?\.)?\("
 )
@@ -187,6 +194,40 @@ _ROUTE_DECORATORS = {
     "Route",
     "RestController",
 }
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# Functions written as a value. These patterns run on the code-only view of the
+# whole file, so a value may start on the line after its name.
+#   const f = <value>  /  window.f = <value>  /  (window as any).f = <value>
+_NAME = r"[A-Za-z_$][\w$]*"
+_ASSIGNMENT = re.compile(
+    r"^[ \t]*(?P<target>(?:export\s+)?(?:const|let|var)\s+"
+    r"|(?P<window>(?:window|globalThis|\(\s*(?:window|globalThis)\s+as\s[^()=]+\))"
+    rf"\s*\.\s*))(?P<name>{_NAME})\s*(?::(?:=>|[^=\n])+)?=(?![=>])\s*",
+    re.MULTILINE,
+)
+# async function* name<T>(
+_FUNCTION_VALUE = re.compile(
+    rf"(?:async\s+)?function\b\s*\*?\s*(?:{_NAME})?\s*(?:<[^()]*>\s*)?\("
+)
+# async <T>(  /  async x =>
+_ARROW_VALUE = re.compile(
+    rf"(?:async\b\s*)?(?:(?:<[^()]*>\s*)?(?P<params>\()|{_NAME}\s*=>)"
+)
+# In an object: `name: <value>` and `async *name(`, `get name(`
+_PROPERTY = re.compile(rf"(?P<name>{_NAME})\s*:\s*")
+_SHORT_METHOD = re.compile(
+    r"(?:async\b\s*)?\*?\s*(?:(?:get|set)\s+)?"
+    rf"(?P<name>{_NAME})\s*(?:<[^()]*>\s*)?\("
+)
+# `function () { ... }()` and `function f() {}.name` are not functions;
+# `function () { ... }.bind(this)` is one
+_INVOKED = re.compile(r"\s*(?:\(|\.(?!\s*bind\b))")
+_SPACE = re.compile(r"\s*")
+_BRACKET = re.compile(r"[(){}\[\],;\n]")
+_OPENING_BRACKET = {")": "(", "]": "[", "}": "{"}
+# A "{" after one of these belongs to a return type, not to the function body
+_TYPE_BEFORE_BRACE = (":", "|", "&", "<", ",", "(", "[", "=>")
 
 # A multi-line signature that has not opened its body after this many lines is
 # treated as a declaration without a body.
@@ -321,24 +362,228 @@ class _CodeLines:
         return -1
 
 
+class _FunctionValue(NamedTuple):
+    """A function written as a value; positions are offsets in the file's code."""
+
+    name: str
+    owner: str  # "App" for a method of `const App = { ... }`, else ""
+    on_window: bool
+    start: int
+    body: int  # after the "(" of the parameters, or after the arrow of `x => ...`
+    end: int
+
+
+class _Segment(NamedTuple):
+    """A line of the file, or a part of one that holds a function value."""
+
+    line_number: int
+    code: str
+    calls: str
+    offset: int
+    value: _FunctionValue | None  # the function that starts here
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _function_values(code: str) -> list[_FunctionValue]:
+    """Every function assigned to a variable or `window`, and object methods.
+
+    `const f = () => ...` is not listed: the line rules of the parser find it.
+    """
+    values: list[_FunctionValue] = []
+    for match in _ASSIGNMENT.finditer(code):
+        name = match["name"]
+        if code.startswith("{", match.end()):
+            values.extend(_object_methods(code, name, match.end()))
+            continue
+        on_window = match["window"] is not None
+        if not on_window and not _FUNCTION_VALUE.match(code, match.end()):
+            continue
+        span = _function_span(code, match.end(), in_object=False)
+        if span:
+            start = match.start("target")
+            values.append(_FunctionValue(name, "", on_window, start, *span))
+    return sorted(values, key=lambda value: value.start)
+
+
+def _object_methods(code: str, owner: str, opening: int) -> Iterator[_FunctionValue]:
+    """The functions that are direct properties of the object at ``opening``.
+
+    Functions inside a property's own object or in the arguments of a call
+    (`save: debounce(() => ...)`) are not methods of ``owner``.
+    """
+    position = opening
+    while position < len(code) and code[position] in "{,":
+        start = position = _skip_space(code, position + 1)
+        prop = _PROPERTY.match(code, start)
+        method = None if prop else _SHORT_METHOD.match(code, start)
+        span: tuple[int, int] | None = None
+        if prop:
+            span = _function_span(code, prop.end(), in_object=True)
+        elif method:
+            end = _block_end(code, method.end())
+            span = (method.end(), end) if end > 0 else None
+        found = prop or method
+        if found and span:
+            yield _FunctionValue(found["name"], owner, False, start, *span)
+            position = span[1]
+        position = _closing(code, position, ",")
+
+
+def _function_span(code: str, start: int, in_object: bool) -> tuple[int, int] | None:
+    """(body, end) of the function that is the whole value at ``start``."""
+    head = _FUNCTION_VALUE.match(code, start)
+    if head:
+        end = _block_end(code, head.end())
+        if end < 0 or _INVOKED.match(code, end):
+            return None
+        return head.end(), end
+    head = _ARROW_VALUE.match(code, start)
+    if not head:
+        return None
+    arrow = head.end()
+    if head["params"]:
+        tail = _ARROW_TAIL.match(code, _closing(code, head.end()) + 1)
+        if not tail:
+            return None
+        arrow = tail.end()
+    first = _skip_space(code, arrow)
+    if code.startswith("{", first):
+        end = _closing(code, first + 1) + 1
+    elif in_object:
+        end = _closing(code, first, ",")
+    else:
+        end = _statement_end(code, first)
+    while end > arrow and code[end - 1 : end].isspace():
+        end -= 1
+    return head.end(), min(end, len(code))
+
+
+def _block_end(code: str, params: int) -> int:
+    """Where the body ends of the function whose parameters start at ``params``.
+
+    -1 when no body follows the parameters, as in a call.
+    """
+    position = _skip_space(code, _closing(code, params) + 1)
+    if not code.startswith(("{", ":"), position):
+        return -1
+    while True:
+        brace = code.find("{", position)
+        if brace < 0:
+            return -1
+        end = min(_closing(code, brace + 1) + 1, len(code))
+        if not code[position:brace].rstrip().endswith(_TYPE_BEFORE_BRACE):
+            return end
+        position = end
+
+
+def _statement_end(code: str, start: int) -> int:
+    """Where the expression statement at ``start`` ends, with or without a ";"."""
+    end = _closing(code, start, ";\n")
+    while code.startswith("\n", end):
+        following = code.find("\n", end + 1)
+        next_line = code[end + 1 : following if following > 0 else None]
+        if TypeScriptParser._expression_ends(code[start:end], next_line.strip()):
+            break
+        end = _closing(code, end + 1, ";\n")
+    return end
+
+
+def _closing(code: str, start: int, stop_at: str = "") -> int:
+    """Index of the bracket that closes the one ``start`` is inside of.
+
+    A character of ``stop_at`` outside inner brackets ends the search too. The
+    result is ``len(code)`` when nothing does.
+    """
+    inner: list[str] = []
+    for match in _BRACKET.finditer(code, start):
+        char = match[0]
+        if char in "([{":
+            inner.append(char)
+        elif char in ")]}":
+            if char == "}":
+                # a lone "(" in JSX text ends with the block around it
+                while inner and inner[-1] != "{":
+                    inner.pop()
+            if not inner:
+                return match.start()
+            if inner[-1] == _OPENING_BRACKET[char]:
+                inner.pop()
+        elif not inner and char in stop_at:
+            return match.start()
+    return len(code)
+
+
+def _skip_space(code: str, start: int) -> int:
+    match = _SPACE.match(code, start)
+    return match.end() if match else start
+
+
+def _segments(
+    cleaned: list[tuple[str, str]], values: list[_FunctionValue]
+) -> list[_Segment]:
+    """The lines of a file, cut where a function value starts and ends.
+
+    The parser reads the file segment by segment, so several methods written
+    on one line are told apart like methods written on their own lines.
+    """
+    starts = {value.start: value for value in values}
+    cuts = sorted({at for v in values for at in (v.start, v.body, v.end)})
+    segments: list[_Segment] = []
+    offset = 0
+    for number, (code, calls) in enumerate(cleaned, start=1):
+        first = bisect_left(cuts, offset + 1)
+        last = bisect_left(cuts, offset + len(code))
+        columns = [0, *(cut - offset for cut in cuts[first:last]), len(code)]
+        for left, right in zip(columns, columns[1:]):
+            part = _Segment(
+                number,
+                code[left:right],
+                calls[left:right],
+                offset + left,
+                starts.get(offset + left),
+            )
+            if len(columns) == 2 or part.code.strip() or part.calls.strip():
+                segments.append(part)
+        offset += len(code) + 1
+    return segments
+
+
 class _OpenFunction:
     """A function whose end has not been seen yet."""
 
-    __slots__ = ("node", "depth_before", "opened", "expression", "balance", "parens")
+    __slots__ = (
+        "node",
+        "depth_before",
+        "opened",
+        "expression",
+        "balance",
+        "parens",
+        "last_segment",
+    )
 
     def __init__(
-        self, node: Node, depth_before: int, opened: bool, expression: bool
+        self,
+        node: Node,
+        depth_before: int,
+        opened: bool,
+        expression: bool,
+        last_segment: int | None = None,
     ) -> None:
         self.node = node
         self.depth_before = depth_before
         self.opened = opened  # the block body's "{" has been seen
         self.expression = expression  # arrow function with an expression body
+        # index of the segment it ends on, when that is known in advance
+        self.last_segment = last_segment
         self.balance = 0  # open "(" and "[" of an expression body
         self.parens = 0  # open "(" of a signature whose body has not opened
 
 
 class TypeScriptParser(BaseParser):
     """Regex-based TS/JS parser. Extends BaseParser interface."""
+
+    # What a subclass appends to the name of a method call before parsing
+    member_suffix = ""
 
     def supported_extensions(self) -> list[str]:
         return [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
@@ -414,7 +659,8 @@ class TypeScriptParser(BaseParser):
         # when the builder supplies one, so they are the same on every machine.
         id_path = rel_path if rel_path is not None else file_path
         try:
-            return self._parse_source(source, id_path, base_module)
+            nodes, edges = self._parse_source(source, id_path, base_module)
+            return nodes, self._link_calls(nodes, edges)
         except Exception as exc:  # noqa: BLE001 — graceful skip per AC
             print(f"[WARN] TS parser: failed on {file_path}: {exc}")
             return [], []
@@ -439,6 +685,9 @@ class TypeScriptParser(BaseParser):
         code_lines = [code for code, _ in cleaned]
         importer = file_path.as_posix()
         edges: list[Edge] = self._import_edges(lines, code_lines, rel_module, importer)
+        values = _function_values("\n".join(code_lines))
+        segments = _segments(cleaned, values)
+        segment_offsets = [segment.offset for segment in segments]
 
         # State
         class_stack: list[tuple[Node, int]] = []  # [(class node, brace depth before)]
@@ -480,6 +729,48 @@ class TypeScriptParser(BaseParser):
             pending_decorators.clear()
             return node
 
+        def link_to_outer_function(fnode: Node) -> None:
+            """A function declared inside another one is part of it: link them,
+            so a change in a nested handler reaches the component."""
+            if open_funcs and open_funcs[-1].node.id != fnode.id:
+                outer = open_funcs[-1].node
+                fnode.metadata["nested_in"] = outer.id
+                edges.append(
+                    Edge(
+                        source=outer.id,
+                        target=fnode.id,
+                        edge_type=EdgeType.CALLS,
+                        metadata={"via": "nested"},
+                    )
+                )
+
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        def declare_value(value: _FunctionValue, idx: int, depth_before: int) -> None:
+            """Add a function value; its end is already known."""
+            self._close_pending_siblings(open_funcs, depth_before, idx - 1)
+            if value.owner:
+                owner = f"{rel_module}.{value.owner}"
+                fnode = new_node(value.name, NodeType.METHOD, idx, parent=owner)
+                fnode.metadata["object"] = value.owner
+            else:
+                fnode = new_node(value.name, NodeType.FUNCTION, idx)
+            if (value.owner or value.on_window) and not open_funcs:
+                # Other files reach it through the object or `window`, which is
+                # no edge. Code that depends on this file's top-level code
+                # depends on it, as it did when it was part of that code.
+                edges.append(
+                    Edge(
+                        source=rel_module,
+                        target=fnode.id,
+                        edge_type=EdgeType.CALLS,
+                        metadata={"via": "value", "module_level": importer},
+                    )
+                )
+            link_to_outer_function(fnode)
+            last = bisect_left(segment_offsets, value.end) - 1
+            fnode.line_end = segments[last].line_number
+            open_funcs.append(_OpenFunction(fnode, depth_before, True, False, last))
+
         def declare_function(
             name: str,
             start: int,
@@ -499,19 +790,7 @@ class TypeScriptParser(BaseParser):
             """
             self._close_pending_siblings(open_funcs, depth_before, start - 1)
             fnode = new_node(name, self._classify_func(pending_decorators), start)
-            # A function declared inside another one is part of it: link them,
-            # so a change in a nested handler reaches the component.
-            if open_funcs and open_funcs[-1].node.id != fnode.id:
-                outer = open_funcs[-1].node
-                fnode.metadata["nested_in"] = outer.id
-                edges.append(
-                    Edge(
-                        source=outer.id,
-                        target=fnode.id,
-                        edge_type=EdgeType.CALLS,
-                        metadata={"via": "nested"},
-                    )
-                )
+            link_to_outer_function(fnode)
             self._harvest_calls(call_tail, fnode.id, edges)
             self._open_function(
                 open_funcs,
@@ -533,11 +812,20 @@ class TypeScriptParser(BaseParser):
             else:
                 self._harvest_calls(text, rel_module, edges, module_file=importer)
 
-        for idx in range(1, len(lines) + 1):
+        for position, (idx, line, call_text, _, value) in enumerate(segments):
             # ``line`` is code only; ``call_text`` also keeps template literals
-            line, call_text = cleaned[idx - 1]
             delta = line.count("{") - line.count("}")
-            next_text = code_lines[idx].strip() if idx < len(lines) else ""
+            following = segments[position + 1 : position + 2]
+            next_text = following[0].code.strip() if following else ""
+            self._close_ended_values(open_funcs, position)
+
+            # `const f = function (`, `window.f = (` or a method in an object.
+            # The segments that follow, up to its end, are its body.
+            if value:
+                pending_arrow = None
+                declare_value(value, idx, depth)
+                depth += delta
+                continue
 
             # Arguments of a multi-line decorator, e.g. `@Component({ ... })`
             if decorator_parens > 0:
@@ -707,6 +995,8 @@ class TypeScriptParser(BaseParser):
         # Anything still open runs to the end of the file; a signature whose
         # body never opened has no body.
         for open_func in open_funcs:
+            if open_func.last_segment is not None:
+                continue
             has_body = open_func.opened or open_func.expression
             open_func.node.line_end = len(lines) if has_body else 0
         for cls_node, _ in class_stack:
@@ -722,9 +1012,56 @@ class TypeScriptParser(BaseParser):
 
         return nodes, edges
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _link_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
+        """Point `App.save()` and `this.save()` at the methods of the object App.
+
+        Only objects of the same file are known here. Any other method call
+        keeps the bare name of the method.
+        """
+        by_id = {node.id: node for node in nodes}
+        owners = {
+            node.metadata["object"]: node.parent_class
+            for node in nodes
+            if "object" in node.metadata
+        }
+
+        def object_around(node: Node | None) -> str:
+            seen: set[str] = set()
+            while node and node.id not in seen:
+                if "object" in node.metadata:
+                    return node.parent_class
+                seen.add(node.id)
+                node = by_id.get(node.metadata.get("nested_in", ""))
+            return ""
+
+        for edge in edges:
+            receiver = edge.metadata.pop("receiver", "")
+            if not receiver or not owners:
+                continue
+            if receiver == "this":
+                owner = object_around(by_id.get(edge.source))
+            else:
+                owner = owners.get(receiver, "")
+            method = f"{owner}.{edge.target.removesuffix(self.member_suffix)}"
+            if owner and method in by_id:
+                edge.target = method
+        return edges
+
     # ─────────────────────────────────────────────────────────────────
     # Scope tracking (VIBE-102)
     # ─────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _close_ended_values(open_funcs: list[_OpenFunction], position: int) -> None:
+        """Pop the function values that ended before segment ``position``."""
+        for index, open_func in enumerate(open_funcs):
+            last = open_func.last_segment
+            if last is not None and last < position:
+                for inner in open_funcs[index + 1 :]:
+                    inner.node.line_end = inner.node.line_end or open_func.node.line_end
+                del open_funcs[index:]
+                return
+
     def _open_function(
         self,
         open_funcs: list[_OpenFunction],
@@ -770,6 +1107,8 @@ class TypeScriptParser(BaseParser):
         stripped = line.strip()
         while open_funcs:
             top = open_funcs[-1]
+            if top.last_segment is not None:
+                break  # _close_ended_values closes it
             if top.expression:
                 top.balance += self._bracket_balance(line)
                 if depth < top.depth_before:
@@ -873,12 +1212,15 @@ class TypeScriptParser(BaseParser):
 
         With ``module_file`` the call is made by the file's top-level code,
         which is no node: the edge is marked ``module_level`` and the builder
-        turns it into a dependency of the file.
+        turns it into a dependency of the file. ``receiver`` is what a method
+        is called on; ``_link_calls`` uses it and takes it out again.
         """
         found: list[tuple[str, dict]] = []
         for call in _CALL.finditer(text):
             if call.group("name") not in _CALL_BLOCKLIST:
-                found.append((call.group("name"), {}))
+                receiver = call.group("receiver")
+                metadata = {"receiver": receiver} if receiver else {}
+                found.append((call.group("name"), metadata))
         for tag in _JSX_TAG.finditer(text):
             found.append((tag.group("name"), {"via": "jsx"}))
         for name, metadata in found:

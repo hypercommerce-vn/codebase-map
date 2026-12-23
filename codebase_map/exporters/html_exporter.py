@@ -1137,6 +1137,15 @@ function buildDomainTree() {{
       tree[n.domain].standalone.push(n);
     }}
   }});
+  // HC-AI | ticket: FDD-TOOL-CODEMAP
+  // A method of a plain JS object (const App = {{ init() {{}} }}) has no class node
+  // to sit under, so it is listed with the standalone functions.
+  Object.values(tree).forEach(({{ classes, standalone }}) => {{
+    Object.keys(classes).filter(id => !classes[id].node).forEach(id => {{
+      standalone.push(...classes[id].methods);
+      delete classes[id];
+    }});
+  }});
   return tree;
 }}
 

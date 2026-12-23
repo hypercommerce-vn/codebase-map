@@ -99,6 +99,8 @@ def is_codebase_map_export(path: Path) -> bool:
 class HtmlParser(TypeScriptParser):
     """Runs the TS/JS parser on the scripts written inside an HTML page."""
 
+    member_suffix = _MEMBER_SUFFIX
+
     def supported_extensions(self) -> list[str]:
         return list(HTML_EXTENSIONS)
 
@@ -123,19 +125,20 @@ class HtmlParser(TypeScriptParser):
         if minified:
             where = ", ".join(map(str, minified[:5])) + (", ..." * (len(minified) > 5))
             print(f"[WARN] {file_path}: skipped minified code on line {where}")
-        return nodes, self._link_page_calls(nodes, edges)
+        return nodes, edges
 
-    def _link_page_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
+    def _link_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
         """Point calls at the page's own functions, across its scripts.
 
         Other targets (``fetch``, ``getElementById``) keep their bare name, as
         in ``.js`` files. A method call that shares its name with a page
         function gets no edge: ``form.reset()`` is far more common than
-        ``utils.reset()`` with ``utils = { reset }``.
+        ``utils.reset()`` with ``utils = { reset }``. Methods written in an
+        object of the page (``App.reset()``) are linked first.
         """
         own = {node.name: node.id for node in nodes if not node.parent_class}
         linked: list[Edge] = []
-        for edge in edges:
+        for edge in super()._link_calls(nodes, edges):
             if edge.edge_type is not EdgeType.IMPORTS:
                 name = edge.target.removesuffix(_MEMBER_SUFFIX)
                 if name == edge.target:

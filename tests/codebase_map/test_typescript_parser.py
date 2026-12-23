@@ -506,3 +506,297 @@ class TestSkipNotCrash:
     def test_unbalanced_braces_still_return_the_functions(self, tmp_path: Path) -> None:
         nodes, _ = _parse(tmp_path, "export function a() {\n  if (x) {\n}\n")
         assert _span(nodes["a"]) == (1, 3)
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _functions(
+    tmp_path: Path, source: str
+) -> tuple[dict[str, tuple[int, int]], set[tuple[str, str]]]:
+    """({id: (first line, last line)}, calls) of ``source`` as ``app.ts``."""
+    path = tmp_path / "app.ts"
+    path.write_text(source, encoding="utf-8")
+    nodes, edges = TypeScriptParser().parse_file(path, "", Path("app.ts"))
+    assert not any("receiver" in edge.metadata for edge in edges)
+    spans = {node.id: _span(node) for node in nodes}
+    assert len(spans) == len(nodes)
+    return spans, _calls(edges)
+
+
+class TestFunctionExpressions:
+    """const f = function () {} — also async, generator, named and typed."""
+
+    def test_names_lines_and_calls(self, tmp_path: Path) -> None:
+        spans, calls = _functions(
+            tmp_path,
+            """\
+const load = function () {
+  return fetchAll();
+};
+export const save = async function (item: Item): Promise<{ id: string }> {
+  const onDone = () => {
+    load();
+  };
+  await send(item, onDone);
+};
+let ids = function* gen<T>(
+  xs: T[],
+  size = pageSize(),
+) {
+  yield save(xs);
+}
+var short = function () { return load(); };
+const typed: (a: string) => void = function (a) {
+  short();
+}.bind(null);
+function after() {}
+""",
+        )
+        assert spans == {
+            "app.load": (1, 3),
+            "app.save": (4, 9),
+            "app.onDone": (5, 7),
+            "app.ids": (10, 15),
+            "app.short": (16, 16),
+            "app.typed": (17, 19),
+            "app.after": (20, 20),
+        }
+        assert calls == {
+            ("app.load", "fetchAll"),
+            ("app.onDone", "load"),
+            ("app.save", "send"),
+            ("app.ids", "pageSize"),
+            ("app.ids", "save"),
+            ("app.short", "load"),
+            ("app.typed", "short"),
+            ("app", "bind"),
+        }
+
+    def test_nested_one_is_linked_to_the_function_around_it(
+        self, tmp_path: Path
+    ) -> None:
+        nodes, edges = _parse(
+            tmp_path,
+            "function outer() {\n  const inner = function () {\n    a();\n  };\n"
+            "  b();\n}\n",
+        )
+        assert nodes["inner"].metadata["nested_in"] == "src.sample.outer"
+        assert _span(nodes["outer"]) == (1, 6)
+        assert _calls(edges, via="nested") == {("src.sample.outer", "src.sample.inner")}
+        assert _calls(edges) == {("src.sample.inner", "a"), ("src.sample.outer", "b")}
+
+
+class TestWindowFunctions:
+    """window.f = function () {} and window.f = () => {}"""
+
+    def test_names_lines_and_calls(self, tmp_path: Path) -> None:
+        spans, calls = _functions(
+            tmp_path,
+            """\
+window.load = function () {
+  return fetchAll();
+};
+window.save = async (item) => {
+  load();
+};
+(window as any).total = (xs, rate = vat()) =>
+  xs
+    .map((x) => price(x))
+    .reduce(add)
+globalThis.first = x => pick(x)
+window.onload = function start() { save(); };
+(function () {
+  window.inner = function () {
+    total();
+  };
+})();
+""",
+        )
+        assert spans == {
+            "app.load": (1, 3),
+            "app.save": (4, 6),
+            "app.total": (7, 10),
+            "app.first": (11, 11),
+            "app.onload": (12, 12),
+            "app.inner": (14, 16),
+        }
+        assert calls == {
+            ("app.load", "fetchAll"),
+            ("app.save", "load"),
+            ("app.total", "vat"),
+            ("app.total", "map"),
+            ("app.total", "price"),
+            ("app.total", "reduce"),
+            ("app.first", "pick"),
+            ("app.onload", "save"),
+            ("app.inner", "total"),
+        }
+
+
+class TestObjectMethods:
+    """const App = { init() {}, save: function () {}, load: () => {} }"""
+
+    APP = """\
+const App = {
+  items: [],
+  // the page's { state }
+  state: { page: 1, sort: Number(1) },
+  init() {
+    const onClick = () => {
+      this.save();
+    };
+    bind(onClick);
+    init();
+  },
+  save: async function (item: Item, { force = false } = {}) {
+    if (force) {
+      await send(item);
+    }
+    App.load();
+  },
+  load: () => {
+    render();
+  },
+  label: (n) =>
+    [n, "a, b }"]
+      .map((x) => `<b>${text(x)}</b>`)
+      .join(","),
+  get size(): number { return count(this.items); },
+  async *pages() { yield next(); }
+};
+function init() {
+  App.init();
+  App?.save(1);
+  other.load();
+}
+"""
+
+    def test_names_lines_and_calls(self, tmp_path: Path) -> None:
+        spans, calls = _functions(tmp_path, self.APP)
+        assert spans == {
+            "app.App.init": (5, 11),
+            "app.onClick": (6, 8),
+            "app.App.save": (12, 17),
+            "app.App.load": (18, 20),
+            "app.App.label": (21, 24),
+            "app.App.size": (25, 25),
+            "app.App.pages": (26, 26),
+            "app.init": (28, 32),
+        }
+        assert calls == {
+            ("app.onClick", "app.App.save"),
+            ("app.App.init", "bind"),
+            ("app.App.init", "init"),  # the top-level function, not App.init
+            ("app.App.save", "send"),
+            ("app.App.save", "app.App.load"),
+            ("app.App.load", "render"),
+            ("app.App.label", "map"),
+            ("app.App.label", "text"),
+            ("app.App.label", "join"),
+            ("app.App.size", "count"),
+            ("app.App.pages", "next"),
+            ("app.init", "app.App.init"),
+            ("app.init", "app.App.save"),
+            ("app.init", "load"),
+        }
+
+    def test_method_nodes(self, tmp_path: Path) -> None:
+        nodes, edges = _parse(tmp_path, self.APP.replace("function init", "function x"))
+        method = nodes["init"]
+        assert method.node_type is NodeType.METHOD
+        assert method.parent_class == "src.sample.App"
+        assert ("src.sample.App.init", "src.sample.onClick") in _calls(edges, "nested")
+
+    def test_all_on_one_line(self, tmp_path: Path) -> None:
+        spans, calls = _functions(
+            tmp_path,
+            "const App = { init() { a(); }, save: function () { b(); }, "
+            "load: () => c(1, 2), n: 1 };\n"
+            "window.Page = { show() { App.save(); }, hide() {} };\nd();\n",
+        )
+        assert spans == {
+            "app.App.init": (1, 1),
+            "app.App.save": (1, 1),
+            "app.App.load": (1, 1),
+            "app.Page.show": (2, 2),
+            "app.Page.hide": (2, 2),
+        }
+        assert calls == {
+            ("app.App.init", "a"),
+            ("app.App.save", "b"),
+            ("app.App.load", "c"),
+            ("app.Page.show", "app.App.save"),
+            ("app", "d"),
+        }
+
+    def test_object_inside_a_class_method(self, tmp_path: Path) -> None:
+        spans, calls = _functions(
+            tmp_path,
+            """\
+class Chart {
+  draw() {
+    const events = {
+      onClick(e) {
+        select(e);
+      },
+    };
+    listen(events);
+  }
+  clear() {
+    wipe();
+  }
+}
+""",
+        )
+        assert spans == {
+            "app.Chart": (1, 13),
+            "app.Chart.draw": (2, 9),
+            "app.events.onClick": (4, 6),
+            "app.Chart.clear": (10, 12),
+        }
+        assert calls == {
+            ("app.events.onClick", "select"),
+            ("app.Chart.draw", "listen"),
+            ("app.Chart.clear", "wipe"),
+        }
+
+    def test_unclosed_object_does_not_crash(self, tmp_path: Path) -> None:
+        spans, _ = _functions(tmp_path, "const App = {\n  init() {\n    a();\n")
+        assert spans == {"app.App.init": (2, 3)}
+
+
+class TestNotFunctions:
+    def test_callbacks_settings_and_calls_are_not_nodes(self, tmp_path: Path) -> None:
+        spans, calls = _functions(
+            tmp_path,
+            """\
+const total = function () { return a(); }();
+const other = function () {
+  return b();
+}.call(null);
+const named = function f() {}.name === "f";
+const debounced = debounce(function () { c(); }, 300);
+const list = [function () { d(); }, () => e()];
+window.title = "x";
+window.go = go;
+window.same == function () {};
+window.App = (() => { return { run() { f(); } }; })();
+window.later = debounce(() => g(), 300);
+document.addEventListener("click", function () { h(); });
+setTimeout(() => { i(); }, 10);
+const config = {
+  url: "https://example.com",
+  retries: Number(3),
+  headers: { get: 1, set(x) { j(x); } },
+  save: debounce(() => k(), 300),
+  now: function () { return l(); }(),
+  size: (1 + 2) * 3,
+  pick: isOk ? (x) => m(x) : null,
+  fallback,
+  ...defaults(),
+};
+request({ onSuccess() { n(); }, onError: () => o() });
+""",
+        )
+        assert spans == {}
+        # the file still depends on everything they call
+        assert {target for _, target in calls} >= set("abcdefghijklmno")

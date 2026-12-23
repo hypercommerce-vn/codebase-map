@@ -58,6 +58,10 @@ def _lines(graph: Graph) -> dict[str, int]:
     return {node.id: node.line_start for node in graph.nodes.values()}
 
 
+def _spans(graph: Graph) -> dict[str, tuple[int, int]]:
+    return {node.id: (node.line_start, node.line_end) for node in graph.nodes.values()}
+
+
 def _calls(graph: Graph) -> set[tuple[str, str]]:
     """Calls between two functions of the graph."""
     return {
@@ -387,3 +391,114 @@ class TestExistingProjects:
         (project / "index.html").write_text(TWO_FUNCTIONS, encoding="utf-8")
         assert build() == before
         assert detect_languages(project) == ["python", "typescript"]
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestFunctionsWrittenAsValues:
+    """The three ways AI-written single-page tools declare their functions."""
+
+    def test_function_expression(self, project: Path) -> None:
+        graph = _page(
+            project,
+            """<script>
+const addRow = function () {
+  save();
+};
+const save = async function () {
+  await store.put(rows());
+};
+var rows = function* () { yield 1; };
+</script>
+""",
+        )
+        assert _spans(graph) == {
+            "index.html.addRow": (2, 4),
+            "index.html.save": (5, 7),
+            "index.html.rows": (8, 8),
+        }
+        assert _calls(graph) == {
+            ("index.html.addRow", "index.html.save"),
+            ("index.html.save", "index.html.rows"),
+        }
+
+    def test_window_function(self, project: Path) -> None:
+        graph = _page(
+            project,
+            """<button onclick="addRow()">Thêm</button>
+<script>
+(function () {
+  window.addRow = function () {
+    window.save();
+  };
+  window.save = () => {
+    document.title = "x";
+  };
+})();
+</script>
+<script>addRow();</script>
+""",
+        )
+        assert _spans(graph) == {
+            "index.html.addRow": (4, 6),
+            "index.html.save": (7, 9),
+        }
+        assert _calls(graph) == {("index.html.addRow", "index.html.save")}
+        assert graph.metadata["files"]["index.html"]["calls"] == [
+            "index.html.addRow",
+            "index.html.save",
+        ]
+
+    def test_object_methods(self, project: Path) -> None:
+        """Called through the object, also from another script of the page."""
+        graph = _page(
+            project,
+            """<script>
+const App = {
+  rows: [],
+  init() {
+    this.load();
+    render();
+  },
+  save: function () {
+    localStorage.setItem("rows", JSON.stringify(App.rows));
+  },
+  load: () => {
+    App.save();
+  },
+};
+function render() {
+  save();
+}
+function save() {
+  form.load();
+}
+</script>
+<script>
+document.addEventListener("DOMContentLoaded", () => App.init());
+function start() {
+  window.App.save();
+}
+</script>
+""",
+        )
+        assert _spans(graph) == {
+            "index.html.App.init": (4, 7),
+            "index.html.App.save": (8, 10),
+            "index.html.App.load": (11, 13),
+            "index.html.render": (15, 17),
+            "index.html.save": (18, 20),
+            "index.html.start": (24, 26),
+        }
+        assert _calls(graph) == {
+            ("index.html.App.init", "index.html.App.load"),
+            ("index.html.App.init", "index.html.render"),
+            ("index.html.App.load", "index.html.App.save"),
+            ("index.html.render", "index.html.save"),
+            ("index.html.start", "index.html.App.save"),
+        }
+        # App can be reached in ways that are no edge: onclick="App.save()"
+        assert graph.metadata["files"]["index.html"]["calls"] == [
+            "index.html.App.init",
+            "index.html.App.load",
+            "index.html.App.save",
+        ]
