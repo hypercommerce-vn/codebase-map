@@ -1803,6 +1803,13 @@ a:hover { text-decoration: underline; }
         <td>Rà soát độc lập vòng 1: 5 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 616 test qua · không đổi mã sản phẩm</td>
         <td><span class="badge open">⏳ Chờ CEO merge</span></td>
       </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">#178</a></td>
+        <td>feat(parser): find function expressions, window functions and object methods</td>
+        <td><code>claude/recursing-bohr-cbea43</code></td>
+        <td>Merge sau #176 · 666 tests · chưa rà soát độc lập, chưa chạy <code>/review-gate</code> 3 tầng</td>
+        <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
+      </tr>
     </tbody>
   </table>
 
@@ -2107,6 +2114,10 @@ a:hover { text-decoration: underline; }
     <div class="tl-item">
       <div class="tl-date">23/12/2026 · CBM-STACK</div>
       <div class="tl-content"><strong>CEO yêu cầu mở rộng CBM ra 10 combo vibecoding dùng nhiều nhất 2026</strong>, nghiên cứu thị trường bằng số liệu tháng 12 và đề xuất kế hoạch. Đề xuất dựa trên 950 repo và 14 app mẫu. <strong>CEO duyệt kế hoạch cùng ngày</strong>: ba đợt, 31 SP, bỏ Java, dừng sau đợt 2 để chờ người dùng thử. CEO xác nhận nhập PR #151 (CBM-VIBE tầng 1) vào <code>main</code>: thử nhập trước cho 579 test qua, lint sạch, không xung đột. Chi tiết từng PR của tầng 1 nằm ở PR #166, chưa nhập.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">24/12/2026 · Parser</div>
+      <div class="tl-content"><strong>Codebase Map nhận thêm ba kiểu khai báo hàm JS/TS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">PR #178</a>, ⏳ chờ CEO duyệt, merge sau #176): <code>const f = function () {}</code>, <code>window.f = function () {}</code> và phương thức trong object, với id dạng <code>module.App.init</code>. Trên bộ mẫu TS trong <code>tests/</code>: 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Chưa làm: <code>App.save()</code> gọi từ tệp khác qua import chưa thành cạnh.</div>
     </div>
   </div>
 
