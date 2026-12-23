@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.6 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.6 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html, review gate 90% vòng 3 SHIPIT + NOTE, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -57,10 +57,10 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 ## 📄 CBM-HTML — Đọc hàm JavaScript trong tệp `.html` (⏳ PR #176, chờ CEO duyệt)
 
 - `generate` trên một công cụ chỉ có `index.html` trước đây ra 0 node. Nay mỗi thẻ `<script>` có JavaScript (kể cả `type="module"`) đi qua bộ phân tích JS sẵn có, giữ đúng số dòng của tệp HTML. Khai nguồn với `language: html`; nguồn `typescript`/`javascript` không đọc `.html`, nên dự án sẵn có giữ nguyên kết quả.
-- Bỏ qua: thẻ có `src`, thẻ JSON, script trong chú thích HTML, dòng đã nén (có in cảnh báo), và bản đồ do chính Codebase Map xuất ra.
-- Không có tệp cấu hình: thư mục chỉ có trang HTML được nhận tự động; thư mục có mã Python/TS thì phải khai thêm nguồn `html`.
-- Mã: `codebase_map/parsers/html_parser.py` (mới), vài dòng trong `graph/builder.py`, `config.py`, `cli.py`. `typescript_parser.py` không sửa. Nhánh đã gộp `main` sau khi PR #151 merge (`a065193`); 613 test qua, lint đạt bản CI ghim.
-- Rà soát độc lập 1 vòng: 2 lỗi chặn (dòng dài viết tay bị nhầm là mã nén; dữ liệu nhiều URL trên một dòng chạy hơn 30 giây), đã sửa và có test. Chưa chạy `/review-gate` 3 tầng.
+- Bỏ qua: thẻ có `src`, thẻ JSON, script trong chú thích HTML, hàm của thư viện nén dán vào trang (có in cảnh báo), và bản đồ do chính Codebase Map xuất ra. Code của trang nằm cạnh thư viện vẫn giữ đủ.
+- Không có tệp cấu hình: thư mục chỉ có trang HTML được nhận tự động; thư mục có mã Python/TS thì `generate` in sẵn nội dung `codebase-map.json` để thêm trang vào bản đồ.
+- Mã: `codebase_map/parsers/html_parser.py` (mới), vài dòng trong `graph/builder.py`, `config.py`, `cli.py`. `typescript_parser.py` không sửa. 677 test qua, lint đạt bản CI ghim.
+- `/review-gate` 3 vòng: 84% → 85% → **90%, SHIPIT + NOTE** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Round{1,2,3}_2026-12-24.md`). Hai lỗi chặn đã sửa, có test: dòng viết gọn bị nhầm là mã nén, và chú thích kết thúc bằng dấu chấm làm mất lời gọi ở dòng kế tiếp. Các mục "nên sửa" của vòng 3 đã sửa nhưng chưa được chấm lại.
 - Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Chưa nhận hàm viết kiểu `const f = function () {}`, `window.f = function () {}` và phương thức trong object. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh.
 
 ---
