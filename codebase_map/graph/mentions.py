@@ -264,6 +264,16 @@ _TEST_PATH = re.compile(
 )
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def is_beside(node: Node, line: int) -> bool:
+    """True when ``line`` has the function and, next to it, its name again.
+
+    In `const App = { a() {}, b() { run(App.a); } }` a place on this line is not
+    inside the function `a`, although the line is.
+    """
+    return "named_beside" in node.metadata and line in (node.line_start, node.line_end)
+
+
 def is_test(path: str) -> bool:
     return bool(_TEST_PATH.search(path))
 
@@ -349,7 +359,10 @@ _OWNER = re.compile(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\.$")
 _CALLED = re.compile(r"\s*(?:<[^<>()=;\n]*>\s*)?(?:\?\.)?\(")
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
-_DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
+_DECLARES = re.compile(
+    r"\b(?:def|class|function\s*\*?|const|let|var)\s+$"
+    r"|(?<![\w$.])(?:get|set)\s+$"  # `{ get total() {...}, set total(v) {...} }`
+)
 
 
 def find_mentions(
@@ -432,6 +445,7 @@ class _GraphIndex:
             node.name
             for node in graph.nodes.values()
             if any(item.endswith(".setter") for item in node.decorators)
+            or "setter" in node.metadata
         }
         plain = all(name.isascii() for name in self.names)
         self.words = _ASCII_WORDS if plain else _WORDS
@@ -441,6 +455,7 @@ class _GraphIndex:
         # node id -> names of calls on an object that no edge could be made for
         self.missed: dict[str, set[str]] = {}
         self.imported: dict[str, set[str]] = {}  # file -> names imported as edges
+        bare: dict[str, set[str]] = {}  # node id -> names called, not linked
         for edge in graph.edges:
             target = graph.nodes.get(edge.target)
             if edge.edge_type is EdgeType.IMPORTS:
@@ -451,8 +466,15 @@ class _GraphIndex:
                 owner, _, name = edge.target.rpartition(".")
                 if owner and name in self.names:
                     self.missed.setdefault(edge.source, set()).add(name)
+                elif name in self.names:
+                    bare.setdefault(edge.source, set()).add(name)
             elif edge.source != edge.target and edge.metadata.get("via") != "value":
                 self.used.setdefault(edge.source, set()).add(target.name)
+        # `App.save(); save()`: the edge to App.save says nothing about the other
+        for source, names in bare.items():
+            both = names & self.used.get(source, set())
+            if both:
+                self.missed.setdefault(source, set()).update(both)
         self.module_calls = {
             path: {graph.nodes[i].name for i in info.get("calls", ())}
             for path, info in (graph.metadata.get("files") or {}).items()
@@ -507,7 +529,9 @@ class _FileIndex:
             return True
         # Inside the function itself: recursion, unless another function has the
         # same name — `login() { return api.login() }` is about the other one.
-        if name not in index.shared and any(node.name == name for node in around):
+        if name not in index.shared and any(
+            node.name == name and not is_beside(node, line) for node in around
+        ):
             return True
         if around or name in self._module_missed:
             return False

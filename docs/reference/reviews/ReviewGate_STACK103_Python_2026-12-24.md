@@ -34,6 +34,8 @@ Không đổi HTML hay D3.js của sản phẩm. Câu cảnh báo in ra của `i
 3. Hàm con gọi thẳng `price(rows)` rồi được đưa đi: không có cảnh báo, giống `main`.
 4. Tệp không phải UTF-8 không được phân tích, giống `main`.
 
-**Chưa rà soát lại:** bản sửa cuối `60284b1` (một biểu thức tìm chữ và 5 ca test).
+**Sau khi gộp `main` có #178:** gỡ hai chỗ xung đột mã (số phiên bản bộ nhớ đệm, một điều kiện trong `graph/mentions.py`). 1564 test qua, các bộ mẫu và liên kết trên 12 gói giữ kết quả. Hàm và liên kết JS/TS giống hệt `main` trên 17 app mẫu, `website` và một dự án thật 3.356 hàm.
+
+**Chưa rà soát lại:** bản sửa `60284b1` (một biểu thức tìm chữ và 5 ca test) và phần gỡ xung đột.
 
 **Chưa thử:** Windows, dự án HC thật, mở bản xuất HTML trong trình duyệt.
