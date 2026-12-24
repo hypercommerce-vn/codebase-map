@@ -22,7 +22,7 @@ from codebase_map.config import Config, SourceConfig
 from codebase_map.features import FeatureStore, compute_impact, format_impact_text
 from codebase_map.graph.builder import GraphBuilder
 from codebase_map.graph.impact import ImpactReport, NodeImpact
-from codebase_map.graph.mentions import MAX_PLACES
+from codebase_map.graph.mentions import _RENAMED, MAX_PLACES
 from codebase_map.graph.models import Graph
 from codebase_map.graph.query import QueryEngine
 
@@ -392,6 +392,562 @@ class TestSeveralFunctionsWithOneName:
         states = {match.node.file_path: match for match in report.matches}
         assert states["api.ts"].status == "unknown"
         assert "form.tsx:4" in states["api.ts"].mentions["at"]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # The file calls its own `save`. That says nothing about the last line of `go`,
+    # which uses, or may use, the one of api
+    OTHER_USES = {
+        "handler in a string": (
+            'import { x } from "./api.js";',
+            """el.innerHTML = '<button onclick="api.save()">';""",
+        ),
+        "own name in a handler": (
+            'import { x } from "./api.js";',
+            """el.innerHTML = '<button onclick="save()">';""",
+        ),
+        "handler in a template": (
+            'import { x } from "./api.js";',
+            """el.innerHTML = `<button onclick="save()">${x}`;""",
+        ),
+        "string in the code of a template": (
+            'import { x } from "./api.js";',
+            """el.innerHTML = `${x ? '<b onclick="save()">' : 1}`;""",
+        ),
+        "template string": (
+            'import * as api from "./api.js";',
+            "el.innerHTML = `${api.save()}`;",
+        ),
+        "template that is none": (
+            'import { x } from "./api.js";',
+            "fill('${save()}');",
+        ),
+        "passed on in a template": (
+            'import { x } from "./api.js";',
+            "el.innerHTML = `${later(save)}`;",
+        ),
+        "template that writes a template": (
+            'import { x } from "./api.js";',
+            "code = `\\${save()}`;",
+        ),
+        "renamed import passed on": (
+            'import { save as put } from "./api.js";',
+            "later(put);",
+        ),
+        "renamed import passed on in a template": (
+            'import { save as put } from "./api.js";',
+            "el.innerHTML = `${later(put)}`;",
+        ),
+    }
+
+    @pytest.mark.parametrize("name", ["main.js", "main.ts"])
+    @pytest.mark.parametrize("case", OTHER_USES)
+    def test_a_call_of_the_own_one_does_not_explain_another_use(
+        self, tmp_path, name, case
+    ) -> None:
+        line, use = self.OTHER_USES[case]
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            name: f"{line}\nfunction save() {{}}\n"
+            f"function go() {{\n  save();\n  {use}\n}}\n",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == [f"{name}:5"]
+
+    def test_the_same_in_code_outside_functions(self, tmp_path) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            "function save() {}\nsave();\nlater(put);\nrun('api.save()');\n",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:4", "main.js:5"]
+
+    @pytest.mark.parametrize("statement", ["import", "export"])
+    def test_a_renamed_import_that_leads_nowhere(self, tmp_path, statement) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main.js": f'{statement} {{ save as put }} from "/x/api.js";\n'
+            "function save() {}\nsave();\n",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:1"]
+
+    @pytest.mark.parametrize(
+        "name, second",
+        [
+            ("main.js", 'import { GET as keep } from "@acme/b";'),
+            ("main.js", 'import {\n  GET as keep,\n} from "#lib/b.js";'),
+            ("main.js", 'const { GET: keep } = require("#b");'),
+            ("main.py", "from weird.b import GET as keep"),
+        ],
+    )
+    def test_one_of_two_renamed_imports_leads_nowhere(
+        self, tmp_path, name, second
+    ) -> None:
+        """That the first is known says nothing about the second."""
+        python = name == "main.py"
+        first = "from a import GET as put"
+        lib = "def GET():\n    pass\n\n\ndef x():\n    pass\n"
+        files = {"a.py": lib, "b.py": lib, "app.py": "from b import x\n"}
+        if not python:
+            first = 'import { GET as put } from "./a.js";'
+            lib = "export function GET() {}\nexport function x() {}\n"
+            files = {
+                "a.js": lib,
+                "b.js": lib,
+                "app.js": 'import { x } from "./b.js";\n',
+            }
+        files[name] = f"{first}\n{second}\nput(1)\nkeep(2)\n"
+        report = ask(tmp_path, files, "b.GET")
+        assert_not_reassuring(report)
+        assert places(report) == [f"{name}:{3 if 'GET as keep,' in second else 2}"]
+
+    def test_two_renamed_imports_that_are_both_known(self, tmp_path) -> None:
+        lib = "export function GET() {}\nexport function x() {}\n"
+        files = {
+            "a.js": lib,
+            "b.js": lib,
+            "main.js": 'import { GET as put } from "./a.js";\n'
+            'import { GET as send } from "./a.js";\n'
+            'import { x } from "./b.js";\nput(1);\nsend(2);\n',
+        }
+        assert ask(tmp_path, files, "b.GET").status == "none_found"
+
+    @pytest.mark.parametrize("last", ["b", "weird.c"])
+    def test_a_python_function_under_two_names(self, tmp_path, last) -> None:
+        lib = "def GET():\n    pass\n\n\ndef x():\n    pass\n"
+        text = "from a import GET\nfrom a import GET as fetch\n"
+        text += f"from {last} import x as run\n\nGET(1)\nfetch(2)\nrun()\n"
+        files = {"a.py": lib, "b.py": lib, "app.py": "from b import x\n"}
+        assert ask(tmp_path, {**files, "main.py": text}, "b.GET").status == "none_found"
+        text = text.replace("x as run", "GET as run")
+        report = ask(tmp_path, {**files, "main.py": text}, "b.GET")
+        assert report.status == ("affected" if last == "b" else "unknown")
+
+    def test_a_python_name_that_depends_on_the_system(self, tmp_path) -> None:
+        """The map knows only the last one."""
+        files = {
+            "mac.py": "class Mac:\n    pass\n\n\ndef x():\n    pass\n",
+            "unix.py": "class Unix:\n    pass\n",
+            "main.py": "import sys\nfrom mac import x\n\nif sys.platform:\n"
+            "    from mac import Mac as Result\nelse:\n"
+            "    from unix import Unix as Result\n\nResult()\nx()\n",
+        }
+        report = ask(tmp_path, files, "Mac")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.py:5"]
+
+    @pytest.mark.parametrize(
+        "name, status", [("__all__", "none_found"), ("JOBS", "unknown")]
+    )
+    def test_names_in_all_are_those_of_the_file(self, tmp_path, name, status) -> None:
+        lib = "def save():\n    pass\n\n\ndef x():\n    pass\n"
+        files = {
+            "api.py": lib,
+            "main.py": f'from api import x\n\n{name} = [\n    "x",\n    "save",\n]\n'
+            "\n\ndef save():\n    pass\n\n\nsave()\nx()\n",
+        }
+        assert ask(tmp_path, files, "api.save").status == status
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "function go(cb = put(1)) {\n  save();\n}\n",
+            "function go(cb = () => put(1)) {\n  save();\n}\n",
+            "function go(cb = put(1),\n  b) {\n  save();\n}\n",
+            "export function Go({ id = put(), name }) {\n  return save(id);\n}\n",
+            "function Go(a = <put />) {\n  save();\n}\n",
+            "class A {\n  run(cb = put(1)) {\n    save();\n  }\n}\n",
+            "class A {\n  constructor(b = put(1)) {\n    save();\n  }\n}\n",
+            "class A extends mix(put(Base)) {\n  x = save();\n}\n",
+            "class A extends put.Row {\n  x = save();\n}\n",
+            "class A { x = `${put(1)}`;\n  y = save();\n}\n",
+            "const Go = ({ a = <put /> }) => {\n  return save(a);\n};\n",
+            "const go = (cb = put(() => 1)) => {\n  save();\n};\n",
+            "const go = (\n  a,\n  cb = put(1)) => {\n  save();\n};\n",
+            "function go(url = `/x/${put(1)}`) {\n  return save(url);\n}\n",
+            "function go(a = '() {', cb = put(1)) {\n  save();\n}\n",
+            "/* const */ function go(cb = put(1)) {\n  save();\n}\n",
+            "function go(cb = { a: put }) {\n  save();\n}\n",
+            # other text that the parser does not search for calls
+            "import('./x.js').then(() => put(1)); save();\n",
+            "function Go() {\n  save();\n  return <p>it's {put(1)}, isn't it</p>;\n}\n",
+            "function go() {\n  save();\n  return put\n    (1);\n}\n",
+        ],
+    )
+    def test_a_call_in_a_signature(self, tmp_path, code) -> None:
+        """The parser reads no calls before the body, so no edge is about it."""
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main.jsx": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("put")].count("\n")
+        assert places(report) == [f"main.jsx:{line}"]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize("last", [".js", ".tsx"])
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const go = function (cb = put(1)) {\n  save();\n};\n",
+            "const go = async function* (\n  a,\n  cb = put(1)) {\n  save();\n};\n",
+            "window.go = function (cb = put(1)) {\n  save();\n};\n",
+            "window.go = (cb = put(1)) => {\n  save();\n};\n",
+            "const App = {\n  run(cb = put(1)) {\n    save();\n  },\n};\n",
+            "const App = {\n  run: function (cb = put(1)) { save(); },\n};\n",
+            "const App = { a() { save(); }, get b() { return put(1); } };\n",
+            "function go() {\n  const f = function (cb = put(1)) {};\n  save(f);\n}\n",
+            # an address in JSX text is no comment
+            "function Go() {\n  save();\n  return <p>http://a.vn {put(1)}</p>;\n}\n",
+        ],
+    )
+    def test_a_call_that_the_parser_reads(self, tmp_path, last, code) -> None:
+        """In a function written as a value it reads the parameters as well."""
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main" + last: 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        graph = build(write(tmp_path, files))
+        assert "api.save" in {edge.target for edge in graph.edges}
+        report = QueryEngine(graph).impact_report("api.save")
+        assert report.status == "affected"
+        assert codes(report) == set() and places(report) == []
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # after a signature with types; `put` is no part of one
+            "window.go = function (a: Row): Row { save(); return put; };\n",
+            "const App = { a() {}, get b(): Row { save(); return put; } };\n",
+            "const go = (a: Row) => save(); [put];\n",
+            # the graph keeps only the last of two functions with one name
+            "function all() {\n  function go(cb = put(1)) {}\n"
+            "  function go() {}\n  save(go);\n}\n",
+        ],
+    )
+    def test_a_use_beside_the_types_of_a_declaration(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main.ts": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("put")].count("\n")
+        assert places(report) == [f"main.ts:{line}"]
+
+    @pytest.mark.parametrize("value", ["GET(1)", "GET", "{ a: GET }"])
+    def test_a_default_value_under_its_own_name(self, tmp_path, value) -> None:
+        lib = "export function GET() {}\nexport function x() {}\n"
+        files = {
+            "a.js": lib,
+            "b.js": lib,
+            "main.ts": 'import { GET as put } from "./a.js";\n'
+            'import { GET } from "./b.js";\n'
+            f"function go(cb = {value}) {{\n  put();\n}}\n",
+        }
+        report = ask(tmp_path, files, "b.GET")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.ts:3"]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize("last", [".ts", ".jsx"])
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # classes and decorators that the parser does not link
+            "const make = () => class A extends put { a = save(); };\n",
+            "class A { static B = class C extends put {};\n  a = save();\n}\n",
+            "class A {\n  @put\n  a = save();\n}\n",
+            "class A {\n  @put()\n  a = save();\n}\n",
+            # values among the types
+            "function go(on, k = on ? 1 : put) {\n  save();\n}\n",
+            "function go(k = pick({ a: put })) {\n  save();\n}\n",
+            "class A extends mix({ a: put }) {\n  a = save();\n}\n",
+            "const go = () => { save(); later(put); };\n",
+            "const go = (\n" + "  a,\n" * 59 + "  b = put(1)) => {\n  save();\n};\n",
+        ],
+    )
+    def test_uses_on_the_line_of_a_declaration(self, tmp_path, last, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main" + last: 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert len(places(report)) == 1
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "export const go = (user: User) => {\n  return new User();\n};\n",
+            "async function go(id: string): Promise<User> {\n  return new User();\n}\n",
+            "const Go: FC<User> = () => {\n  return new User();\n};\n",
+            "class A implements User {\n  a = new User();\n}\n",
+            "class A {\n  @Input() user: User;\n  a = new User();\n}\n",
+            "const go = (\n  id: string,\n): Promise<User> => {\n"
+            "  return new User();\n};\n",
+            "const go = function (a: User) {\n  return new User();\n};\n",
+            "window.go = async (a = 1): Promise<User> => {\n  return new User();\n};\n",
+            "const App = {\n  get user(): User {\n    return new User();\n  },\n};\n",
+        ],
+    )
+    def test_a_type_in_a_declaration_counts_as_a_use(self, tmp_path, code) -> None:
+        """On purpose: what tells a type from a value hides a use when it is wrong."""
+        lib = "export class User {}\nexport function x() {}\n"
+        files = {
+            "entity.ts": lib,
+            "model.ts": lib,
+            "app.ts": 'import { x } from "./model";\nx();\n',
+            "main.ts": f'import {{ User }} from "./entity";\n{code}',
+        }
+        line = 2 + code[: code.index("User")].count("\n")
+        report = ask(tmp_path, files, "model.User")
+        assert_not_reassuring(report)
+        assert f"main.ts:{line}" in places(report)
+        report = ask(tmp_path, files, "entity.User")
+        assert report.status == "affected"
+        assert f"main.ts:{line}" in places(report)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const Go = ({\n  value,\n}: Props) =>"
+            " <List date={day(value)}><Icon />{format}</List>;\n",
+            "const Go = ({\n  value,\n}: Props) => <p>a: {format} {day(value)}</p>;\n",
+            "const go = (\n  n: number,\n): Fn => {"
+            " day(n); if (n<3) return format; };\n",
+            "const go = (\n  n: number,\n): Fn => n>3 ? format : day(n);\n",
+            "const go = (\n  n: number,\n  f = n>3 ? format : 0) => {\n  day(n);\n};\n",
+            "const go = (\n  n: number,\n) => ({ a: format, b: day(n) });\n",
+            "const go = (n: number) => (m: number) => n<m ? format : day(m);\n",
+            "const go = (n: number) => pick(n as Row, format, day(n));\n",
+            "const go = (n: number, cb = n>>1 ? format : 0) => day(n);\n",
+            "const f =\n  function (n: number) { day(n); if (n<3) return format; };\n",
+            "function go(n: number) { day(n); if (n<3) return format; }\n",
+            "function go(n: number, cb = n>0 ? format : 0) {\n  day(n);\n}\n",
+            "class A {\n  render() { day(1); return <ul><Row />{format}</ul>; }\n}\n",
+            # `format` right before "<" has no edge, nor has one that is compared
+            "const go = (n: number) => { day(n); if (n <format) return; };\n",
+            "function Go() {\n  day(1);\n  return <format<Row> a={1} />;\n}\n",
+        ],
+    )
+    def test_a_value_beside_types(self, tmp_path, code) -> None:
+        lib = "export function format() {}\n"
+        files = {
+            "dates.ts": lib,
+            "money.ts": lib,
+            "main.tsx": 'import { format as day } from "./dates";\n'
+            f'import {{ format }} from "./money";\n{code}',
+        }
+        report = ask(tmp_path, files, "money.format")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("format")].count("\n")
+        assert places(report) == [f"main.tsx:{line}"]
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "class A extends put {\n  a = save();\n}\n",
+            "class A {\n  @put\n  run() {\n    save();\n  }\n}\n",
+        ],
+    )
+    def test_an_edge_without_a_call(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.ts": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert report.status == "affected" and places(report) == []
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "function go() {\n  Put(1);\n  later(Put);\n}\n</script>\n",
+            "Put(1);\n\n</script>\n<Put />\n",
+        ],
+    )
+    def test_a_renamed_import_in_a_page(self, tmp_path, code) -> None:
+        """An edge of the page's script says nothing about its other uses."""
+        files = {
+            "api.js": "export function Save() {}\n",
+            "main.html": '<script type="module">\n'
+            f'import {{ Save as Put }} from "./api.js";\n{code}',
+        }
+        config = Config.auto_detect(write(tmp_path, files))
+        config.sources.append(SourceConfig(path=".", language="html"))
+        graph = GraphBuilder(config, use_cache=False).build()
+        report = QueryEngine(graph).impact_report("Save")
+        assert report.status == "affected"
+        assert places(report) == ["main.html:5" if "go" in code else "main.html:6"]
+
+    @pytest.mark.parametrize(
+        "use, is_linked", [("<Card a />", 1), ("<Card<Row> a />", 0)]
+    )
+    def test_a_component_with_type_arguments(self, tmp_path, use, is_linked) -> None:
+        """The parser links `<Card`, but not when a "<" follows the name."""
+        lib = "export function Card() {}\nexport function x() {}\n"
+        files = {
+            "b.tsx": lib,
+            "ui.tsx": lib,
+            "main.tsx": 'import { Card as Base } from "./b";\n'
+            'import { Card } from "./ui";\nfunction Go() {\n'
+            f"  return <Base>{use}</Base>;\n}}\n",
+        }
+        report = ask(tmp_path, files, "ui.Card")
+        assert report.status == ("affected" if is_linked else "unknown")
+        assert places(report) == ([] if is_linked else ["main.tsx:4"])
+
+    @pytest.mark.parametrize("renamed", [True, False])
+    def test_a_part_of_a_component(self, tmp_path, renamed) -> None:
+        """`<Card.Row />` has no edge; `<Base>`, a renamed `Card`, has one."""
+        lib = "export function Card() {}\nexport function x() {}\n"
+        code = 'import { Card } from "./b";\n'
+        outer = "Card"
+        if renamed:
+            code = 'import { Card as Base } from "./ui";\n' + code
+            outer = "Base"
+        code += "export function Go() {\n"
+        code += f"  return <{outer}><Card.Row /></{outer}>;\n}}\n"
+        files = {
+            "ui.ts": lib,
+            "b.ts": lib,
+            "app.ts": 'import { x } from "./b";\n'
+            'import { x as y } from "./ui";\nx(y());\n',
+            "main.tsx": code,
+        }
+        if renamed:
+            assert_not_reassuring(ask(tmp_path, files, "b.Card"))
+        else:
+            assert ask(tmp_path, files, "ui.Card").status == "none_found"
+
+    def test_many_comments_after_a_renamed_import(self) -> None:
+        """The time must not double with every comment."""
+        text = "save /* a */,\n} from './api.js';\n" + "/* ---- */\n" * 26
+        start = time.perf_counter()
+        assert _RENAMED.match(text) is None
+        assert time.perf_counter() - start < 1
+        assert _RENAMED.match("save /* a */ /*b*/ as put").group(2) == "put"
+
+    def test_a_comment_in_a_renamed_import(self, tmp_path) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": 'import { save /* old */ as put } from "./api.js";\n'
+            "function save() {}\nsave();\nlater(put);\n",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:1"]
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "function go(a: ComponentProps<typeof put>) { return put(a); }\n",
+            "function go(a: put, b = 1) { return put(a); }\n",
+            "function go(a) {\n  return put<Array<Row>>(a);\n}\n",
+            "const go = (\n  a,\n) => put(a);\n",
+            "class A {\n  @put()\n  run() {\n    save();\n  }\n}\n",
+            "class A {\n  @put\n  run() {\n    save();\n  }\n}\n",
+            "function go(\n  a = put(1),\n) {\n  return a;\n}\n",
+            "function go(a) { return put(a); }\n",
+            "const go = (a) => { if (a) { put(a); } };\n",
+            "class A {\n  run() { put(1); }\n}\n",
+            "class A extends put(Base) {\n  run() {}\n}\n",
+        ],
+    )
+    def test_a_call_after_the_signature_has_an_edge(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.ts": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert report.status == "affected"
+        assert codes(report) == set()
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            'send_task("api.save")',
+            "run('python -c \"api.save()\"')",
+            'render("{{ save(row) }}")',
+            'render("{save(row)}")',
+            'render(f"{{save(row)}} {row}")',
+            'print(f"{later(save)}")',
+        ],
+    )
+    def test_the_same_in_python(self, tmp_path, use) -> None:
+        files = {
+            "api.py": "def save():\n    pass\n\n\ndef x():\n    pass\n",
+            "main.py": "from api import x\n\n\ndef save():\n    pass\n\n\n"
+            f"def go(row):\n    save()\n    {use}\n",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.py:10"]
+
+    @pytest.mark.parametrize(
+        "name, use",
+        [
+            ("main.js", "el.innerHTML = `<b>${save(1)}</b>`;"),
+            ("main.js", "el.innerHTML = `${rows.map((r) => save(r))}`;"),
+            ("main.js", "el.innerHTML = `\n  <b>${save(1)}</b>`;"),
+            ("main.py", 'print(f"<b>{save()}</b>")'),
+            ("main.py", 'print(rf"""{x} {save()}""")'),
+        ],
+    )
+    def test_a_call_in_a_template_is_a_call(self, tmp_path, name, use) -> None:
+        """It has its own edge, to the function of the file."""
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": 'import { x } from "./api.js";\nfunction save() {}\n'
+            f"function go() {{\n  {use}\n}}\n",
+        }
+        if name.endswith(".py"):
+            files = {
+                "api.py": "def save():\n    pass\n\n\ndef x():\n    pass\n",
+                "main.py": "from api import x\n\n\ndef save():\n    pass\n\n\n"
+                f"def go():\n    {use}\n",
+            }
+        report = ask(tmp_path, files, "save")
+        found = {m.node.id: (m.status, m.mentions["total"]) for m in report.matches}
+        assert found == {"api.save": ("none_found", 0), "main.save": ("affected", 0)}
+
+    @pytest.mark.parametrize("use", ["load<Base>", "<Base.Cell />", "a <Base"])
+    def test_a_renamed_import_that_is_no_component(self, tmp_path, use) -> None:
+        files = {
+            "ui.tsx": "export class Row {}\nexport function x() {}\n",
+            "main.tsx": 'import { Row as Base } from "./ui";\n'
+            "class Row {}\nfunction go() {\n  new Row();\n"
+            f"  return {use};\n}}\n",
+        }
+        report = ask(tmp_path, files, "ui.Row")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.tsx:5"]
+
+    def test_a_renamed_component_is_explained(self, tmp_path) -> None:
+        files = {
+            "ui.jsx": "export function Button() {}\nexport function x() {}\n",
+            "main.jsx": 'import { Button as Base, x } from "./ui.jsx";\n'
+            "export function Button() {\n  return <Base />;\n}\n",
+        }
+        report = ask(tmp_path, files, "ui.Button")
+        assert report.matches[0].affected == ["main.Button"]
+        assert not report.matches[0].mentions["total"]
 
 
 class TestMentioned:
@@ -805,6 +1361,82 @@ class TestImportedUnderAnotherName:
         assert_not_reassuring(report)
         assert codes(report) == {"import_not_resolved"}
         assert f"src/{name}" in report.to_text()
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            "el.innerHTML = `${later(put)}`;",
+            "el.innerHTML = `<b>${put}</b>`;",
+            """el.innerHTML = '<b onclick="put()">';""",
+        ],
+    )
+    def test_in_a_string(self, tmp_path, use) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": f'import {{ save as put }} from "./api.js";\n{use}\n',
+        }
+        report = ask(tmp_path, files, "save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:2"]
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            """el.innerHTML = '<b onclick="store.put()">';""",
+            "store.put(2);",
+            "later(store.put);",
+            "load().then(({ put }) => { el.innerHTML = `${put(2)}`; });",
+        ],
+    )
+    def test_a_function_that_has_the_other_name(self, tmp_path, use) -> None:
+        files = {
+            "api.js": "export function save() {}\n",
+            "store.js": "export function put() {}\nexport function x() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            f'import * as store from "./store.js";\nput(1);\n{use}\n',
+        }
+        report = ask(tmp_path, files, "put")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:4"]
+
+    def test_a_list_that_has_the_other_name(self, tmp_path) -> None:
+        files = {
+            "api.js": "export const save = () => [];\n",
+            "store.js": "export function put() {}\nexport function x() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            'import { x } from "./store.js";\nrun(...put);\n',
+        }
+        assert ask(tmp_path, files, "put").status == "none_found"
+        assert ask(tmp_path, files, "save").status == "unknown"
+
+    @pytest.mark.parametrize("own", ["", "function save() {}\nsave();\n"])
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "export default put;",
+            "export default debounce(put, 1);",
+            "export { put as run };",
+            "module.exports = { onSave: put };",
+        ],
+    )
+    def test_exported_again(self, tmp_path, own, line) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": f'import {{ save as put }} from "./api.js";\n{own}{line}\n',
+            "app.js": 'import run from "./main.js";\nlater(run);\n',
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert f"main.js:{2 + own.count(chr(10))}" in places(report)
+
+    def test_a_template_with_many_calls(self, tmp_path) -> None:
+        """Each call looks for its own "{", which must not take ever longer."""
+        lib = "export function save() {}\nexport function x() {}\n"
+        text = "function save() {}\nel.innerHTML = `${x} { " + "save() " * 20_000
+        write(tmp_path, {"api.js": lib, "main.js": f"{text}`;\n"})
+        started = time.perf_counter()
+        build(tmp_path)
+        assert time.perf_counter() - started < 4
 
 
 class TestNamesInAList:

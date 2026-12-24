@@ -30,6 +30,7 @@ from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
 from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
+from codebase_map.parsers.script_text import ScriptText
 from codebase_map.parsers.typescript_parser import INNER, mark_inner_templates
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
@@ -340,7 +341,9 @@ _OTHER_TOKENS = re.compile(
 )
 
 # `a as b` in an import or export list, `a: b` in a require or an exports object
-_RENAMED = re.compile(r"([\w$]+)(?:\s+as\s+|\s*:\s*)([\w$]+)")
+_RENAMED = re.compile(
+    r"([\w$]+)(?:(?:\s|/\*(?:(?!\*/).)*\*/)+as\s+|\s*:\s*)([\w$]+)", re.DOTALL
+)
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # What an export statement gives a name by itself: `{ a, b: b }` and `= a`, but not
 # `{ all: [a] }`, `{ b: x.a }` or `{ b: a || c }`, where `a` is used
@@ -356,14 +359,27 @@ _TYPE_OF = re.compile(r"[:|&]\s*[\w.]*$")
 _KEY = re.compile(r"\??:")
 # The object a member is read from: `json` in `json.decoder.` before a name
 _OWNER = re.compile(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\.$")
-# What makes a name a call or an element; `<Name` is seen from what is before it
-_CALLED = re.compile(r"\s*(?:<[^<>()=;\n]*>\s*)?(?:\?\.)?\(")
+# What makes a name a call or an element; `<Name` is seen from what is before it.
+# The parser links no call whose "(" is on the next line.
+_CALLED = re.compile(
+    r"[^\S\n]*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>[^\S\n]*)?(?:\?\.)?\("
+)
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+_PART = re.compile(r"(?<![\w.)\]])<[A-Z][\w$]*\.")  # `<Card.Row />` has no edge
+# A component in JSX that the parser links; not `Map<Row>` or `<Row.Cell />`
+_ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z][\w$]*(?:[\s/>]|$))")
+_MAX_IN_BRACES = 200  # how far back the "{" of `${...}` is looked for
+_UNQUOTED = re.compile(r"[^{}\"'`]*")
+_F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
 _DECLARES = re.compile(
     r"\b(?:def|class|function\s*\*?|const|let|var)\s+$"
     r"|(?<![\w$.])(?:get|set)\s+$"  # `{ get total() {...}, set total(v) {...} }`
 )
+# `__all__ = ["save"]` names the functions of the file itself
+_ALL = re.compile(r"\n__all__\s*(?:\+?=|\.extend\()\s*[\[(][^\])]*$")
+_MAX_ALL = 4000
 
 
 def find_mentions(
@@ -455,14 +471,16 @@ class _GraphIndex:
         self.used: dict[str, set[str]] = {}  # node id -> names it has an edge to
         # node id -> names of calls on an object that no edge could be made for
         self.missed: dict[str, set[str]] = {}
-        self.imported: dict[str, set[str]] = {}  # file -> names imported as edges
+        # Python file -> (name, name it has in the file) of what it imports
+        self.imported: dict[str, set[tuple[str, str]]] = {}
         bare: dict[str, set[str]] = {}  # node id -> names called, not linked
         for edge in graph.edges:
             target = graph.nodes.get(edge.target)
             if edge.edge_type is EdgeType.IMPORTS:
                 path = edge.metadata.get("file", "")
                 if target:
-                    self.imported.setdefault(path, set()).add(target.name)
+                    pair = target.name, edge.metadata.get("as", target.name)
+                    self.imported.setdefault(path, set()).add(pair)
             elif target is None:
                 owner, _, name = edge.target.rpartition(".")
                 if owner and name in self.names:
@@ -570,8 +588,9 @@ def _names_in(
 
     ``weak`` marks a name inside a string. ``loose`` marks a place that an edge to
     a function of this name does not account for, because several have the name:
-    ``run(save)`` is no call, and ``api.save`` in a script is linked by its last
-    word only. The files that are used as a value are added to ``values``.
+    ``run(save)`` is no call, ``api.save`` in a script is linked by its last word
+    only, and text in a string is not linked at all. The files that are used as a
+    value are added to ``values``.
     """
     text = "\n" + source.text  # so that the first line also follows a line break
     aliases, modules = source.aliases, source.modules
@@ -608,6 +627,24 @@ def _names_in(
         for span in spans:
             if span.lastgroup == "import":
                 imports.update(_python_imports(span.group()))
+    # what the builder resolved, under whatever name
+    resolved = {imports[name][0] for _, name in in_file.imported if name in imports}
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    originals = set(aliases.values())  # `Card` of `import { Card as Base }`
+    read: Optional[ScriptText] = None  # what the parser makes of a script
+
+    def is_linked(line: int, start: int, called: bool) -> bool:
+        """True where the parser makes an edge; ``called``: a call or an element."""
+        nonlocal read
+        if python or not script:
+            return called
+        if read is None:
+            read = ScriptText(source.text)
+        column = start - lines[line - 1] - 1
+        if called and read.is_searched(line, column):
+            return True
+        return read.is_linked(line, column)
 
     for name, positions in places.items():
         for start in positions:
@@ -624,13 +661,27 @@ def _names_in(
                         values.add(modules[name])
             if name in more and name not in aliases and name not in index.names:
                 continue
+            # HC-AI | ticket: FDD-TOOL-CODEMAP
+            function = aliases.get(name, name)
+            shared = function in index.shared
             if span is not None:
-                if name not in index.names or span.lastgroup is None:
-                    continue
                 if span.lastgroup == "string":
                     if _is_code_in_string(span, name, start, python):
-                        loose = source.page and name in index.shared
-                        yield name, line, True, loose
+                        linked = _is_linked_call(span, start, end, python)
+                        items = {function, name} & index.names
+                        if linked and items & index.shared:
+                            linked = is_linked(line, start, True)
+                        if python and name in in_file.names:
+                            first = max(0, start - _MAX_ALL)
+                            linked = linked or _ALL.search(text, first, start)
+                        # `put` may be the import or a function named `put`
+                        for item in items:
+                            loose = source.page or not linked
+                            yield item, line, True, loose and item in index.shared
+                    continue
+                if span.lastgroup is None:
+                    continue
+                if name not in index.names and span.lastgroup != "export":
                     continue
                 if span.lastgroup == "export":
                     if span.start() not in exports:
@@ -647,11 +698,15 @@ def _names_in(
                 else:
                     # Under another name its uses cannot be recognised, unless the
                     # builder resolved them. A re-export is a use of its own.
-                    known = name in aliases.values() or name in in_file.imported
-                    if span.lastgroup == "reexport" or (
-                        not known and name in _renamed(span.group())
-                    ):
-                        yield name, line, False, False
+                    renamed = _RENAMED.match(text, start)
+                    local = renamed.group(2) if renamed else name
+                    known = local == name or aliases.get(local) == name
+                    known = known or (name, local) in in_file.imported
+                    if python and not known:  # `import GET`, then `GET as put`
+                        target = _python_imports(span.group()).get(local, ("",))[0]
+                        known = target in resolved
+                    if span.lastgroup == "reexport" or not known:
+                        yield name, line, False, name in index.shared
                     continue
             if python or script:
                 if (name, line) in definitions and text[start - 1] != ".":
@@ -663,9 +718,16 @@ def _names_in(
                 if text.endswith(('".', "'."), 0, start):
                     continue  # a method of a string literal
             if name in aliases:
-                loose = source.page and not _CALLED.match(text, end)
-                yield aliases[name], line, False, loose
-                continue
+                linked = _CALLED.match(text, end) or (
+                    not source.page and _ELEMENT.match(text, start - 1)
+                )
+                if shared:
+                    linked = is_linked(line, start, bool(linked))
+                yield function, line, False, (source.page or shared) and not linked
+                member = text[start - 1] == "." and text[start - 3 : start] != "..."
+                if name not in index.names or not member:
+                    continue
+                shared = name in index.shared  # `store.put` is not the import
             if python and text[start - 1] == ".":
                 owner = _OWNER.search(text, max(0, start - 80), start)
                 if owner and _is_package(owner.group(1), imports, source.external):
@@ -674,15 +736,23 @@ def _names_in(
                 if "*" not in imports:
                     continue
             loose = False
-            if name in index.shared:
+            if shared:
                 if script and text[start - 1] == ".":
                     loose = True
                 elif source.page and not script:
                     # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
                     # edges are those of the scripts and say nothing about it.
                     loose = True
-                elif not _CALLED.match(text, end) and text[start - 1] != "<":
-                    loose = not in_file.is_header(line)
+                else:
+                    called = bool(_CALLED.match(text, end))
+                    if script:
+                        if _ELEMENT.match(text, start - 1) or (
+                            name not in originals and _PART.match(text, start - 1)
+                        ):
+                            called = True
+                        loose = not is_linked(line, start, called)
+                    else:
+                        loose = not called and not in_file.is_header(line)
             yield name, line, False, loose
 
 
@@ -769,11 +839,6 @@ def _joins(char: str) -> bool:
     return char.isalnum() or char in ("_", "$")
 
 
-def _renamed(statement: str) -> set[str]:
-    """Names of this project that an import list gives another name."""
-    return {pair[0] for pair in _RENAMED.findall(statement) if pair[0] != pair[1]}
-
-
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 def _exported(statement: str) -> tuple[str, set[int]]:
     """The code of an export statement, and where it only gives a name its own.
@@ -849,6 +914,27 @@ def _is_code_in_string(span: re.Match, name: str, start: int, python: bool) -> b
     if not body.endswith((name, f"{name}()")) or re.search(r"\s", body):
         return False
     return not (python and _is_python_key(span))
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _is_linked_call(span: re.Match, start: int, end: int, python: bool) -> bool:
+    """True for ``save`` in `${save(row)}` or f"{save(row)}".
+
+    The parsers read this call as code and link it. With a quote or another brace
+    before the name, or the "{" far away, it may be text, as in
+    `${on ? '<b onclick="save()">' : ""}`.
+    """
+    text, first = span.string, span.start()
+    brace = text.rfind("{", max(first, start - _MAX_IN_BRACES), start)
+    if brace < 0 or not _CALLED.match(text, end):
+        return False
+    if not _UNQUOTED.fullmatch(text, brace + 1, start):
+        return False
+    if python:
+        prefix = _F_STRING.search(text[max(0, first - 3) : first])
+        return prefix is not None and text[brace - 1] != "{"
+    opened = text[brace - 1] == "$" and text[brace - 2] != "\\"
+    return text[first] == "`" and opened and text[start - 1] != "."
 
 
 def _is_python_key(match: re.Match) -> bool:

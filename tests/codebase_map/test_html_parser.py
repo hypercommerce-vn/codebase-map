@@ -391,6 +391,36 @@ class TestImpact:
     # Each has a use of `save` from api.js next to a `save` of its own, or hides it
     API = "export function save() {}\nexport function other() {}\n"
     SAME_ANSWER = {
+        "member of a renamed import as the base class": (
+            'import { save as Base, other } from "./api.js";\n'
+            "function save() {}\n"
+            "class Page extends Base.Row {\n  row = save();\n}\n",
+            "unknown",
+        ),
+        "renamed import as the base of a class that is a value": (
+            'import { save as Base, other } from "./api.js";\n'
+            "function save() {}\n"
+            "const make = () => class Page extends Base { row = save(); };\n",
+            "unknown",
+        ),
+        "renamed import as the decorator of a property": (
+            'import { save as put, other } from "./api.js";\n'
+            "function save() {}\n"
+            "class Page {\n  @put\n  row = save();\n}\n",
+            "unknown",
+        ),
+        "renamed import put in an object on the line of a function": (
+            'import { save as put, other } from "./api.js";\n'
+            "function save() {}\n"
+            "const submit = () => { save(); return { a: put }; };\n",
+            "unknown",
+        ),
+        "renamed import called in a signature": (
+            'import { save as put, other } from "./api.js";\n'
+            "function save() {}\n"
+            "function submit(cb = put(1)) {\n  save();\n}\n",
+            "unknown",
+        ),
         "method of an object": (
             'import { other } from "./api.js";\n'
             "function save() {}\n"
@@ -472,6 +502,14 @@ class TestImpact:
         "markup in a string": (
             "<script>\nfunction save() {}\n</script>\n"
             """<script>save(); add('<b onclick="api.save()">');</script>"""
+        ),
+        "call in a template string": (
+            "<script>\nfunction save() {}\n</script>\n"
+            "<script>save(); add(`${save()}`);</script>"
+        ),
+        "comparison with a renamed import": (
+            '<script type="module">\nimport { save as put } from "./api.js";\n'
+            "function save() {}\nsave();\nif (a <put) {}</script>"
         ),
         "import that leads nowhere": (
             "<script>\nfunction save() {}\nsave();\n</script>\n"

@@ -776,6 +776,7 @@ a:hover { text-decoration: underline; }
           <li>✅ QĐ-4: dừng sau đợt 2 để chờ 5 người dùng thử</li>
           <li>✅ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 merged 23/12 (<code>02c9341</code>) · rà soát độc lập 2 vòng</li>
           <li>✅ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · PR #183 merged 24/12 (<code>8622d0f</code>) · báo an toàn sai trên 17 app mẫu 73/129 → 0/129 · trên mã thật còn sai 2/80 (JavaScript), 5/266 (Python)</li>
+          <li>⏳ Sửa tiếp STACK-102: <code>impact</code> hết báo "none found" sai khi lời gọi nằm trong chuỗi hoặc hàm import đổi tên · PR #185 · review gate 3 vòng 87 → 86 → 77%, rà soát thêm 80 → 92/100, không còn lỗi chặn · chờ CEO duyệt</li>
           <li>🔄 STACK-103 (3 SP): nối hàm truyền như giá trị · phần Python: PR #186 merged 24/12, rà soát độc lập 3 vòng, 93/100 · app mẫu chỉ ra đủ nơi dùng 40/129 → 53/129, báo an toàn sai vẫn 0/129 · phần JS/TS làm sau các PR #180, #182 vì sửa cùng hai tệp lõi (#178 đã nhập)</li>
           <li>⬜ STACK-104 (2 SP): PR #176 (merged 24/12, <code>e2245af</code>) đã làm phần đọc <code>&lt;script&gt;</code> trong tệp HTML · còn lại: hàm dùng chung giữa các tệp <code>.js</code></li>
           <li>✅ Ngoài kế hoạch: bot bình luận PR không còn ghi "Low" khi chưa chắc · PR #184 merged 24/12 (<code>28bdaec</code>) · review gate 95%</li>
@@ -1820,6 +1821,13 @@ a:hover { text-decoration: underline; }
         <td><code>claude/recursing-bohr-cbea43</code></td>
         <td>Review gate 3 vòng: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR178_Round1_2026-12-24.md" target="_blank">84,6%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR178_Round2_2026-12-24.md" target="_blank">92,2%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR178_Round3_2026-12-24.md" target="_blank"><strong>91,4%</strong></a> SHIPIT + NOTE · lỗi chặn của vòng 3 đã sửa (<code>da35c9a</code>), chưa có người khác đọc lại · 1.274 tests</td>
         <td><span class="badge merged">✅ Merged 24/12 (<code>1bff0e1</code>)</span></td>
+      </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/185" target="_blank">#185</a></td>
+        <td>fix(impact): count uses in strings and under another name in scripts</td>
+        <td><code>claude/amazing-meninsky-a28f9f</code></td>
+        <td>Sửa tiếp STACK-102 cho tệp <code>.js</code>/<code>.ts</code> và chuỗi Python · Review gate 3 vòng: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR185_Round1_2026-12-24.md" target="_blank">87%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR185_Round2_2026-12-24.md" target="_blank">86%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR185_Round3_2026-12-24.md" target="_blank"><strong>77%</strong></a> · <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR185_Extra_2026-12-24.md" target="_blank">rà soát thêm</a> sau khi gộp #178, #186, #187: 80 → <strong>92/100</strong>, lỗi chặn đã sửa · 2.013 tests · <code>baseline.json</code> không đổi</td>
+        <td><span class="badge open">⏳ Chờ CEO duyệt</span></td>
       </tr>
       <tr>
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/184" target="_blank">#184</a></td>
