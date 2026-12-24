@@ -12,6 +12,7 @@ from codebase_map.cli import main
 from codebase_map.config import Config, SourceConfig, detect_languages
 from codebase_map.exporters import html_exporter
 from codebase_map.graph.builder import GraphBuilder
+from codebase_map.graph.impact import ImpactAnalyzer
 from codebase_map.graph.models import Graph
 
 TWO_FUNCTIONS = """<!DOCTYPE html>
@@ -343,6 +344,68 @@ function clearAll() {
         script = _build("javascript")
         assert _lines(page) == {"index.html.run": 3}
         assert _lines(script) == {"index.run": 1}
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestImpact:
+    """`impact` on the functions of a page, and on what a page uses."""
+
+    MODULE = "export function start() {}\nexport function stop() {}\n"
+    MODULE += "export function never() {}\n"
+
+    @staticmethod
+    def _analyzer(project: Path, files: dict[str, str]) -> ImpactAnalyzer:
+        for name, text in files.items():
+            (project / name).write_text(text, encoding="utf-8")
+        config = Config(
+            project="page",
+            sources=[
+                SourceConfig(path=".", language=language)
+                for language in ("typescript", "html")
+            ],
+            project_root=Path("."),
+        )
+        return ImpactAnalyzer(GraphBuilder(config, use_cache=False).build())
+
+    def test_page_that_imports_a_module(self, project: Path) -> None:
+        page = (
+            '<script type="module">\n'
+            'import { start, stop as halt } from "./app.js";\n'
+            "start();\n"
+            "function end() { halt(); }\n"
+            "</script>\n"
+        )
+        analyzer = self._analyzer(project, {"app.js": self.MODULE, "a.html": page})
+
+        [start] = analyzer.report("start").matches
+        assert (start.status, start.module_level) == ("affected", ["a.html"])
+        [stop] = analyzer.report("stop").matches
+        assert stop.affected == ["a.html.end"]
+        assert [match.mentions["total"] for match in (start, stop)] == [0, 0]
+        assert analyzer.report("never").status == "none_found"
+
+    def test_same_name_in_two_pages(self, project: Path) -> None:
+        page = "<script>\nfunction draw() {}\ndraw();\n</script>\n"
+        analyzer = self._analyzer(project, {"a.html": page, "b.html": page})
+
+        matches = analyzer.report("draw").matches
+        assert [match.module_level for match in matches] == [["a.html"], ["b.html"]]
+        assert not any(match.may_be_incomplete for match in matches)
+
+    def test_attribute_counts_as_a_use(self, project: Path) -> None:
+        analyzer = self._analyzer(project, {"index.html": TWO_FUNCTIONS})
+
+        [match] = analyzer.report("addRow").matches
+        assert match.status == "unknown"
+        assert match.mentions["at"] == ["index.html:4"]
+
+    def test_exported_map_uses_nothing(self, project: Path) -> None:
+        graph = _page(project, TWO_FUNCTIONS)
+        html_exporter.export_html(graph, project / "map.html")
+
+        after = _build()
+        assert "map.html" not in after.metadata["unread"]
+        assert after.metadata["mentions"] == graph.metadata["mentions"]
 
 
 class TestGeneratedCode:

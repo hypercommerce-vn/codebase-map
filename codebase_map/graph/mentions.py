@@ -29,6 +29,7 @@ from codebase_map.config import DEFAULT_EXCLUDE_DIRS, Config
 from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
+from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -41,7 +42,7 @@ TOO_LARGE = "too_large"  # listed, but not searched for names
 
 _PYTHON = (".py",)
 _SCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
-_MARKUP = (".html", ".htm", ".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
+_MARKUP = HTML_EXTENSIONS + (".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
 _MARKUP += (".jinja", ".j2", ".twig", ".erb", ".cshtml", ".razor", ".handlebars")
 _MARKUP += (".njk", ".pug", ".phtml")
 _C_LIKE = (".dart", ".swift", ".php", ".rs", ".java", ".kt", ".kts", ".go", ".cs")
@@ -105,7 +106,7 @@ def find_unread(
     for path, full in _code_files(config, closed):
         if path in read:
             continue
-        if path.endswith(_PYTHON + _SCRIPT):
+        if path.endswith(_PYTHON + _SCRIPT + HTML_EXTENSIONS):
             reason = NOT_IN_SOURCES
         else:
             reason = UNSUPPORTED
@@ -116,6 +117,8 @@ def find_unread(
         except OSError:
             unread[path] = {"reason": UNREADABLE, "hash": ""}
             continue
+        if path.endswith(HTML_EXTENSIONS) and is_map_content(raw):
+            continue  # a map CBM exported names every function and uses none
         if size > _MAX_BYTES:
             # the size stands in for the part that was not read
             digest = hashlib.sha256(raw + str(size).encode()).hexdigest()
@@ -284,6 +287,13 @@ _SCRIPT_TOKENS = re.compile(
 # In a page "//" is mostly text or a URL: it is a comment when it starts its line
 _MARKUP_TOKENS = re.compile(
     rf"(?=[</\n])(?:<!--.*?-->|\n[ \t]*//[^\n]*|{_BLOCK_COMMENT})", re.DOTALL
+)
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# In a page CBM read, the imports of its scripts are known as well
+_PAGE_TOKENS = re.compile(
+    rf"(?=[</\n])(?:<!--.*?-->|\n[ \t]*//[^\n]*|{_BLOCK_COMMENT}"
+    r"|(?P<import>\n[ \t]*import\b[^;'\"()<>]*['\"][^'\"\n]*['\"]))",
+    re.DOTALL,
 )
 _OTHER_TOKENS = re.compile(
     rf"(?=[</\#])(?:<!--.*?-->|{_COMMENT}"
@@ -503,6 +513,8 @@ def _names_in(
     else:
         markup = source.path.endswith(_MARKUP)
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
+        if source.parsed and source.path.endswith(HTML_EXTENSIONS):
+            tokens = _PAGE_TOKENS
     spans = [s for s in tokens.finditer(_closed(text)) if s.lastgroup != "regex"]
     starts = [span.start() for span in spans]
     definitions = set(in_file.definitions)
@@ -555,10 +567,10 @@ def _names_in(
                     ):
                         yield name, line, False, False
                     continue
+            if (name, line) in definitions:
+                definitions.discard((name, line))
+                continue
             if python or script:
-                if (name, line) in definitions:
-                    definitions.discard((name, line))
-                    continue
                 if _is_binding(text, start, end, python):
                     if not (name in index.setters and text[start - 1] == "."):
                         continue

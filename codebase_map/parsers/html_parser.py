@@ -96,8 +96,8 @@ _NON_RUNTIME_LINE = re.compile(
 )
 
 # What export_html has written since v1.0: its title, then the graph data.
-_EXPORT_TITLE = "<title>Codebase Map — "
-_EXPORT_DATA = '\nconst DATA = {"project": '
+_EXPORT_TITLE = "<title>Codebase Map — ".encode()
+_EXPORT_DATA = b'\nconst DATA = {"project": '
 
 
 def is_codebase_map_export(path: Path) -> bool:
@@ -105,10 +105,14 @@ def is_codebase_map_export(path: Path) -> bool:
     if path.suffix not in HTML_EXTENSIONS:
         return False
     try:
-        source = path.read_text(encoding="utf-8", errors="replace")
+        return is_map_content(path.read_bytes())
     except OSError:
         return False
-    return _EXPORT_TITLE in source and _EXPORT_DATA in source
+
+
+def is_map_content(raw: bytes) -> bool:
+    """True for the content of such a map, or its first 2 MB."""
+    return _EXPORT_TITLE in raw and _EXPORT_DATA in raw
 
 
 class HtmlParser(TypeScriptParser):

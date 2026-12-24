@@ -321,7 +321,7 @@ class GraphBuilder:
                 if caller is None or caller.metadata.get("language") != "typescript":
                     continue
                 path = _posix(caller.file_path)
-            elif not path.endswith(_TS_EXTENSIONS):
+            elif path.endswith(_PY_EXTENSION):
                 continue
             resolved = names.resolve(path, edge.target)
             if resolved:
