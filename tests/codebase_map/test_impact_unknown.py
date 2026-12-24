@@ -1219,6 +1219,76 @@ class TestFunctionsWrittenAsValues:
         assert_not_reassuring(report)
         assert "object_shared" in codes(report)
 
+    # the parser takes the code around `App` or `this` for a string or a comment
+    HIDDEN = {
+        "apostrophes": "const v = <p>We've <Form app={App} /> and that's</p>;",
+        "spread": "const v = <p>We've <Form {...App} /> and that's</p>;",
+        "looked up": "const v = <p>We've {App[k]()} and that's</p>;",
+        "slashes": "const v = <i>Page {n} / {used(App)}</i>;",
+        "quotes": """const v = <p>"{used(App)}"</p>;""",
+        "templates": 'const v = `${q.map((x) => `<li id="${used(App)}">`)}`;',
+        "regular expression": """if (q) /["']/.test(q) && used(App, "x");""",
+        "line comment": "const v = <p>a // {used(App)}</p>;",
+        "block comment": "const v = <p>a /* {used(App)}</p>;",
+        "string on two lines": "const v = 'a \\\nb'; used(App); const w = 'c';",
+        "returned": """function v() { if (q) /["']/.test(q); return App; } // it's""",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", HIDDEN)
+    def test_the_object_is_used_in_code_that_looks_like_text(
+        self, tmp_path, kind, case
+    ) -> None:
+        code = f"const App = {{\n  f() {{}},\n}};\n{self.HIDDEN[case]}"
+        report = self._ask(tmp_path, kind, code, "f")
+        assert_not_reassuring(report)
+        assert "object_shared" in codes(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("use", ["used(this)", "this[x]()"])
+    def test_this_is_used_in_code_that_looks_like_text(
+        self, tmp_path, kind, use
+    ) -> None:
+        inner = f'`<li id="${{{use}}}">`'
+        code = (
+            "const App = {\n  f() {},\n"
+            f"  go() {{ return `${{q.map((x) => {inner})}}`; }},\n}};\nApp.go();"
+        )
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "// App is what the page uses, see App.\n/* the App, and this */",
+            "q('App'); q(\"the App\");",
+            "function v() { return q(function () { return this; }); }",
+            "",
+        ],
+    )
+    def test_words_about_the_object_are_no_use(self, tmp_path, kind, text) -> None:
+        code = f"const App = {{\n  f() {{}}, // this one\n}}; q(this);\n{text}"
+        assert self._ask(tmp_path, kind, code, "f").matches[0].status == "none_found"
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "other", ["...Emitter.prototype", "__proto__: Base", "g() {}, ...mixin(q)"]
+    )
+    def test_an_object_built_on_another_one(self, tmp_path, kind, other) -> None:
+        """The other one may call `this.f()`, in a package CBM does not read."""
+        for members in (f"{other}, f() {{}}", f"f() {{}}, {other}"):
+            code = f"const App = {{ {members} }};\nApp.emit('x');"
+            assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_a_spread_inside_a_method_is_no_base(self, tmp_path, kind) -> None:
+        code = (
+            "const App = {\n  f(...a) { q(...a); return { ...q }; },\n"
+            "  get v() { return 1; },\n  set v(x) {},\n};"
+        )
+        assert self._ask(tmp_path, kind, code, "f").matches[0].status == "none_found"
+        assert "shares_name" not in codes(self._ask(tmp_path, kind, code, "v"))
+
     @pytest.mark.parametrize("kind", ["script", "page"])
     @pytest.mark.parametrize(
         "tail", ["[used.mode]();", "[k]?.();", " || other;\nh.call(q);", "\n[k]();"]
@@ -1249,6 +1319,10 @@ class TestFunctionsWrittenAsValues:
         "on window": (
             "other(() => {\n  function f() {}\n});\nwindow.f = function () {};"
         ),
+        "equally deep": (
+            "if (q) {\n  var f = function () { used(); };\n} else {\n"
+            "  var f = function () {};\n}"
+        ),
     }
 
     @pytest.mark.parametrize("kind", ["script", "page"])
@@ -1258,7 +1332,7 @@ class TestFunctionsWrittenAsValues:
         assert_not_reassuring(report)
         assert "shares_name" in codes(report)
         [match] = report.matches
-        line = (4 if case == "on window" else 3) + (kind == "page")
+        line = {"on window": 4, "equally deep": 6}.get(case, 3) + (kind == "page")
         assert match.node.line_start == line
 
     @pytest.mark.parametrize("kind", ["script", "page"])

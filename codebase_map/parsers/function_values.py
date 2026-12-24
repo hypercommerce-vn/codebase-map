@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from typing import Iterator, NamedTuple
+from typing import NamedTuple
 
 # A line ending with one of these continues on the next line.
 _CONTINUATION_ENDINGS = ("=>", "(", "[", "{", ",", "+", "-", "*", "/", "&", "|", "?")
@@ -34,7 +34,7 @@ _ASSIGNMENT = re.compile(
 _TYPE_PARAMETERS = r"(?:<[^()]{0,300}>\s*)?"
 # async function* name<T>(
 _FUNCTION_VALUE = re.compile(
-    rf"(?:async\s+)?function\b\s*\*?\s*(?:{_NAME})?\s*{_TYPE_PARAMETERS}\("
+    rf"(?:async\s+)?function\b\s*(?:\*\s*)?(?:{_NAME}\s*)?{_TYPE_PARAMETERS}\("
 )
 # async <T>(  /  async x =>
 _ARROW_VALUE = re.compile(
@@ -43,13 +43,15 @@ _ARROW_VALUE = re.compile(
 # In an object: `name: <value>` and `async *name(`, `get name(`
 _PROPERTY = re.compile(rf"(?P<name>{_NAME})\s*:\s*")
 _SHORT_METHOD = re.compile(
-    r"(?:async\b\s*)?\*?\s*(?:(?:get|(?P<setter>set))\s+)?"
+    r"(?:async\b\s*)?(?:\*\s*)?(?:(?:get|(?P<setter>set))\s+)?"
     rf"(?P<name>{_NAME})\s*{_TYPE_PARAMETERS}\("
 )
 # `function () { ... }()` is not a function and `{ a() {}, b() {} }[name]` is not
 # an object, but `function () { ... }.bind(this)` is still a function
 _BIND = re.compile(r"\s*\.\s*bind\s*\(")
 _GOES_ON = re.compile(r"\s*(?:[\[.(`?|&*/%^<>=]|\+(?!\+)|-(?!-)|(?:in|instanceof)\b)")
+# `{ ...Emitter.prototype, onChange() {} }`: the other object may call onChange
+_TAKES_IN = re.compile(r"\.\.\.|__proto__\s*:")
 _SPACE = re.compile(r"\s*")
 # A "{" after one of these belongs to a return type, not to the function body
 _TYPE_AHEAD = re.compile(r"(?:[:|&<,(\[?]|=>|\b(?:is|extends|keyof|readonly))\s*\Z")
@@ -81,6 +83,7 @@ class FunctionValue(NamedTuple):
     is_arrow: bool = False  # it has no `this` of its own
     is_setter: bool = False
     object_span: tuple[int, int] = (0, 0)  # where the braces of ``owner`` are
+    is_mixed: bool = False  # ``owner`` takes in what another object has
 
 
 class Segment(NamedTuple):
@@ -285,7 +288,7 @@ class _Reader:
         return match.end() if match else start
 
     # ── functions ────────────────────────────────────────────────────
-    def object_methods(self, owner: str, opening: int) -> Iterator[FunctionValue]:
+    def object_methods(self, owner: str, opening: int) -> list[FunctionValue]:
         """The functions that are direct properties of the object at ``opening``.
 
         Functions inside a property's own object or in the arguments of a call
@@ -293,13 +296,16 @@ class _Reader:
         """
         code = self._code
         if not self.is_closed(opening):
-            return  # broken code: where a function ends cannot be told
+            return []  # broken code: where a function ends cannot be told
         object_span = (opening, self._after[opening])
         if _GOES_ON.match(code, object_span[1]):
-            return
+            return []
+        methods: list[FunctionValue] = []
+        is_mixed = False
         position = opening
         while position < len(code) and code[position] in "{,":
             start = position = self._skip_space(position + 1)
+            is_mixed = is_mixed or _TAKES_IN.match(code, start) is not None
             prop = _PROPERTY.match(code, start)
             method = None if prop else _SHORT_METHOD.match(code, start)
             span: tuple[int, int, bool] | None = None
@@ -311,11 +317,12 @@ class _Reader:
             found = prop or method
             if found and span:
                 is_setter = method is not None and method["setter"] is not None
-                yield FunctionValue(
-                    found["name"], owner, False, 0, start, *span, is_setter, object_span
-                )
+                value = FunctionValue(found["name"], owner, False, 0, start, *span)
+                value = value._replace(is_setter=is_setter, object_span=object_span)
+                methods.append(value)
                 position = span[1]
             position = self.closing(position, ",")
+        return [method._replace(is_mixed=is_mixed) for method in methods]
 
     def function_span(
         self, start: int, in_object: bool

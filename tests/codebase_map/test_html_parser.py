@@ -976,6 +976,12 @@ function start() {
             ("index.html.inner", "index.html.stop"),
         }
 
+    def test_the_same_name_equally_deep_in_two_scripts(self, project: Path) -> None:
+        block = "<script>\n{\n  const lam = function () {};\n}\n</script>\n"
+        graph = _page(project, block + block)
+        assert _spans(graph)["index.html.lam"] == (8, 8)
+        assert graph.nodes["index.html.lam"].metadata["shares_name"]
+
     def test_values_in_a_minified_library(self, project: Path) -> None:
         """Its functions stay out of the graph, however they are written."""
         library = "var a=function(t){return t},b={run:function(){return a(1)}};" * 200

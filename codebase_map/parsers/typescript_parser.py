@@ -21,7 +21,7 @@ are tolerated by skip-not-crash.
 from __future__ import annotations
 
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 from typing import Iterator
 
@@ -125,6 +125,13 @@ _VARIABLE_USED_WHOLE = re.compile(
     r"(?:(?<![\w$.])|(?<=\.\.\.))(?P<name>[A-Za-z_$][\w$]*)(?![\w$])"
     r"(?!\s*\??\.\s*[A-Za-z_$])"
 )
+# The same in the text of a file, where the words of a comment are names as well
+_LOOKED_UP = re.compile(r"(?<![\w$.'\"/])(?P<name>[A-Za-z_$][\w$]*)(?:\?\.|!)?\[")
+_BEFORE_NAME = re.compile(
+    r"(?:[({\[,=:?&|!]|=>|\.\.\.|\b(?:return|await|yield|typeof|in|of|new|case)\b)"
+    r"\s*(?P<name>[A-Za-z_$][\w$]*)"
+)
+_AFTER_NAME = re.compile(r"\s*(?:[)}\],;:?&|!=]|\Z|(?:as|in|instanceof)\b)|[ \t]*\n")
 _VARIABLE_KEYWORD = re.compile(r"\b(?:const|let|var)\s+$")
 # STACK-102: what makes a file a module; without it its functions are global.
 # `require(["x"], function () { ... })` loads AMD modules from a plain script, and
@@ -378,6 +385,19 @@ class _CodeLines:
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
+def _used_whole(text: str) -> set[str]:
+    """The names that ``text``, which can hold prose, seems to use as a value.
+
+    `f(App)`, `<Form app={App} />`, `return App;` and `App[key]`, but not the
+    App of "see App" or of "the App, which".
+    """
+    names = {match["name"] for match in _LOOKED_UP.finditer(text)}
+    for match in _BEFORE_NAME.finditer(text):
+        if _AFTER_NAME.match(text, match.end()):
+            names.add(match["name"])
+    return names
+
+
 def _rank(value: FunctionValue) -> tuple[bool, int]:
     """The lowest of several functions with one name is the one to show."""
     return value.on_window, value.depth
@@ -866,12 +886,17 @@ class TypeScriptParser(BaseParser):
             if node.id.removeprefix(f"{rel_module}.") in left_out:
                 node.metadata["shares_name"] = True
         self._mark_exported(nodes, code_lines)
-        spans: dict[str, set[tuple[int, int]]] = {}
-        for value in values:
-            if value.owner:
-                spans.setdefault(value.owner, set()).add(value.object_span)
+        in_code: dict[str, list[str]] = {}  # the text of each object
+        in_source: dict[str, list[str]] = {}
         calls_text = "\n".join(calls for _, calls in cleaned)
-        self._mark_objects(nodes, calls_text, spans, default_names)
+        for owner, span in {(v.owner, v.object_span) for v in values if v.owner}:
+            in_code.setdefault(owner, []).append(calls_text[slice(*span)])
+            first, last = (bisect_right(line_offsets, at) - 1 for at in span)
+            part = lines[first : last + 1]
+            part[-1] = part[-1][: span[1] - line_offsets[last]]
+            in_source.setdefault(owner, []).extend(part)
+        shared = {value.owner for value in values if value.is_mixed} | default_names
+        self._mark_objects(nodes, (calls_text, in_code), (source, in_source), shared)
         hashes = named_hashes(lines, [(n.id, n.line_start, n.line_end) for n in nodes])
         for node in nodes:
             node.metadata["body_hash"] = hashes[node.id]
@@ -888,8 +913,8 @@ class TypeScriptParser(BaseParser):
         Two functions of the same name would have the same id, and the last one
         would hide the other. A function the line rules find comes first, as in
         `function save() {}` with `window.save = () => save()` below it; then the
-        one with the fewest braces around it. The code of the others counts as
-        part of what is around them.
+        one with the fewest braces around it, and of those the last. The code of
+        the others counts as part of what is around them.
         """
         names = {value.owner or value.name for value in values}
         taken: set[str] = set()  # by a function or class of the line rules
@@ -910,12 +935,19 @@ class TypeScriptParser(BaseParser):
             best[key] = min(best.get(key, _rank(value)), _rank(value))
         kept: list[FunctionValue] = []
         left_out: set[str] = set()
+        seen: set[tuple[str, str, bool]] = set()
         for value in values:
+            name = f"{value.owner}.{value.name}".lstrip(".")
             is_taken = value.owner in classes if value.owner else value.name in taken
             if is_taken or _rank(value) > best[value.owner, value.name]:
-                left_out.add(f"{value.owner}.{value.name}".lstrip("."))
-            else:
-                kept.append(value)
+                left_out.add(name)
+                continue
+            kept.append(value)
+            # equally deep, as in `if (a) { var f = ... } else { var f = ... }`
+            key = (value.owner, value.name, value.is_setter)
+            if key in seen:
+                left_out.add(name)
+            seen.add(key)
         return kept, left_out
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -1013,16 +1045,21 @@ class TypeScriptParser(BaseParser):
     def _mark_objects(
         self,
         nodes: list[Node],
-        code: str,
-        spans: dict[str, set[tuple[int, int]]],
-        exported: set[str],
+        in_code: tuple[str, dict[str, list[str]]],
+        in_source: tuple[str, dict[str, list[str]]],
+        shared: set[str],
     ) -> None:
         """Set ``metadata["object_shared"]`` on methods of an object used whole.
 
         `register(App)`, `export { App }` and `Object.values(this)` give every
         method to code that never says its name. Only `App.save` does. As in
-        ``_mark_exported``, a plain script shares all it has. ``spans`` tells
-        where in ``code`` the braces of each object are.
+        ``_mark_exported``, a plain script shares all it has.
+
+        ``in_code`` and ``in_source`` are the code-only view and the text of the
+        file, each with the part inside the braces of every object. The view
+        can take code for a string, as after the apostrophe in JSX text, so the
+        text is searched as well, for what looks like code. ``shared`` holds the
+        objects known to be shared.
         """
         methods: dict[str, list[Node]] = {}
         setters: set[str] = set()
@@ -1035,18 +1072,19 @@ class TypeScriptParser(BaseParser):
             return
         # `this` anywhere in the braces: `run: debounce(function () { ... })` is
         # called on the object too, though it is no method of its own here
-        objects = {
-            name: " ".join(self._as_written(code[start:end]) for start, end in places)
-            for name, places in spans.items()
-        }
-        shared = {
-            name
-            for name, text in objects.items()
-            if _THIS_AS_VALUE.search(_BOUND_TO_THIS.sub("", text))
-        }
+        code, objects = in_code
+        for name, parts in objects.items():
+            text = _BOUND_TO_THIS.sub("", self._as_written(" ".join(parts)))
+            if _THIS_AS_VALUE.search(text):
+                shared.add(name)
+        source, objects = in_source
+        for name, parts in objects.items():
+            text = _BOUND_TO_THIS.sub("", self._as_written("\n".join(parts)))
+            if name not in shared and "this" in _used_whole(text):
+                shared.add(name)
+        shared |= _used_whole(self._as_written(source))
         code = self._as_written(code)
         shared.update(match["name"] for match in _EXPORTED_VARIABLE.finditer(code))
-        shared |= exported
         for match in _EXPORT_LIST.finditer(code):
             shared.update(_IDENTIFIER.findall(match["list"] or match["one"]))
         for match in _VARIABLE_USED_WHOLE.finditer(code):

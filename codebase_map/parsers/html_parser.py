@@ -186,7 +186,12 @@ class HtmlParser(TypeScriptParser):
             for node in nodes:
                 rank = node.metadata.get("rank", first)
                 best[node.id] = min(best.get(node.id, rank), rank)
-        left_out: dict[str, str] = {}  # of all scripts
+        seen: set[str] = set()
+        shares_name: set[str] = set()
+        for nodes, _ in parsed:
+            in_script = {n.id for n in nodes if n.metadata.get("rank") == best[n.id]}
+            shares_name |= in_script & seen
+            seen |= in_script
         for nodes, edges in parsed:
             others = {
                 node.id: node.metadata.get("nested_in", "")
@@ -195,7 +200,7 @@ class HtmlParser(TypeScriptParser):
             }
             if not others:
                 continue
-            left_out.update(others)
+            shares_name.update(others)
             nodes[:] = [node for node in nodes if node.id not in others]
             for node in nodes:
                 outer = node.metadata.get("nested_in")
@@ -214,7 +219,7 @@ class HtmlParser(TypeScriptParser):
                         edge.metadata["module_level"] = file_path.as_posix()
         for nodes, _ in parsed:
             for node in nodes:
-                if node.id in left_out:
+                if node.id in shares_name:
                     node.metadata["shares_name"] = True
 
     def _is_plain_script(self, code: str) -> bool:

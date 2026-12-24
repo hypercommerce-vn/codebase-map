@@ -861,8 +861,9 @@ class TestWhereAValueEnds:
             "const s = {\n" + "  n: a < b, m: get<A, " * 3000 + "\n};",
             "\n".join(f"const o{i} = {{\n  a() {{}},\n}};" for i in range(6000)),
             "const D = { a: (x) :" + " " * 20000 + "y, b(){} };",
+            "const g = function" + " " * 20000 + "x",
         ],
-        ids=["one line", "never closed", "icons", "less than", "objects", "spaces"],
+        ids="one line,never closed,icons,less than,objects,spaces,no body".split(","),
     )
     def test_time_grows_with_the_size_only(self, tmp_path: Path, code: str) -> None:
         """Each took 4 to 17 seconds when every method was searched on its own."""
