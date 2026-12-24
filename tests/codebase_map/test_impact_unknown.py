@@ -1118,7 +1118,7 @@ class TestUnreadFiles:
         unread = graph.metadata["unread"]
         assert {path: info["reason"] for path, info in unread.items()} == {
             "bad.py": "syntax_error",
-            "index.html": "unsupported",
+            "index.html": "not_in_sources",
             "lib/main.dart": "unsupported",
         }
         assert all(len(info["hash"]) == 16 for info in unread.values())

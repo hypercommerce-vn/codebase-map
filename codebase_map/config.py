@@ -11,7 +11,9 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+from codebase_map.parsers.html_parser import HTML_EXTENSIONS, has_page_scripts
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # VIBE-101: PyYAML is optional so the package can run from source on a machine
@@ -50,6 +52,7 @@ DEFAULT_EXCLUDE_DIRS: tuple[str, ...] = (
 _LANGUAGE_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "python": (".py",),
     "typescript": (".ts", ".tsx", ".js", ".jsx"),
+    "html": HTML_EXTENSIONS,
 }
 
 # Generated files that would only add noise to an auto-detected graph.
@@ -213,15 +216,59 @@ class Config:
 def detect_languages(root: Path) -> list[str]:
     """Return the supported languages that have at least one file under root."""
     found: set[str] = set()
-    for _dirpath, dirnames, filenames in os.walk(root):
+    for path in _project_files(root):
+        for language, extensions in _LANGUAGE_EXTENSIONS.items():
+            if language not in found and path.name.endswith(extensions):
+                if not path.name.endswith(_AUTO_EXCLUDE.get(language, ())):
+                    found.add(language)
+        if found >= {"python", "typescript"}:
+            break
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # Pages count only in a folder without other code (a single-page tool), so
+    # the map of a Python or TypeScript project does not depend on its HTML.
+    # `generate` says so when that leaves scripts out (``has_unmapped_pages``).
+    if found != {"html"}:
+        found.discard("html")
+    return [language for language in _LANGUAGE_EXTENSIONS if language in found]
+
+
+def has_unmapped_pages(config: Config) -> bool:
+    """True when an auto-detected config leaves out scripts inside HTML pages."""
+    if any(source.language == "html" for source in config.sources):
+        return False
+    return any(
+        path.name.endswith(HTML_EXTENSIONS) and has_page_scripts(path)
+        for path in _project_files(config.project_root)
+    )
+
+
+def pages_config_text(config: Config) -> str:
+    """JSON config for the auto-detected sources plus the project's HTML pages.
+
+    Every source is listed because a config file replaces auto-detection. JSON,
+    because YAML needs PyYAML and zero-config mode runs without it.
+    """
+    pages = SourceConfig(".", language="html", exclude_dirs=[*DEFAULT_EXCLUDE_DIRS])
+    sources = [
+        {
+            "path": source.path,
+            "language": source.language,
+            "exclude": source.exclude,
+            "exclude_dirs": source.exclude_dirs,
+        }
+        for source in [*config.sources, pages]
+    ]
+    rows = ",\n".join(f"  {json.dumps(row, ensure_ascii=False)}" for row in sources)
+    project = json.dumps(config.project, ensure_ascii=False)
+    return f'{{"project": {project}, "sources": [\n{rows}\n]}}'
+
+
+def _project_files(root: Path) -> Iterator[Path]:
+    """Files under ``root``, without dependency and build folders."""
+    for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in DEFAULT_EXCLUDE_DIRS]
         for filename in filenames:
-            for language, extensions in _LANGUAGE_EXTENSIONS.items():
-                if language not in found and filename.endswith(extensions):
-                    found.add(language)
-        if len(found) == len(_LANGUAGE_EXTENSIONS):
-            break
-    return [language for language in _LANGUAGE_EXTENSIONS if language in found]
+            yield Path(dirpath) / filename
 
 
 def _parse_pattern_map(raw: Any) -> dict[str, list[str]]:

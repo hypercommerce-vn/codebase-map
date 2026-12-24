@@ -21,7 +21,7 @@ import hashlib
 import os
 import re
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -29,6 +29,7 @@ from codebase_map.config import DEFAULT_EXCLUDE_DIRS, Config
 from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
+from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -41,7 +42,7 @@ TOO_LARGE = "too_large"  # listed, but not searched for names
 
 _PYTHON = (".py",)
 _SCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
-_MARKUP = (".html", ".htm", ".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
+_MARKUP = HTML_EXTENSIONS + (".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
 _MARKUP += (".jinja", ".j2", ".twig", ".erb", ".cshtml", ".razor", ".handlebars")
 _MARKUP += (".njk", ".pug", ".phtml")
 _C_LIKE = (".dart", ".swift", ".php", ".rs", ".java", ".kt", ".kts", ".go", ".cs")
@@ -81,6 +82,8 @@ class SourceText:
     modules: dict[str, str] = field(default_factory=dict)
     # names of calls on an object, in top-level code, that have no edge
     missed: set[str] = field(default_factory=set)
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    page: bool = False  # part of an HTML page CBM read
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -105,7 +108,7 @@ def find_unread(
     for path, full in _code_files(config, closed):
         if path in read:
             continue
-        if path.endswith(_PYTHON + _SCRIPT):
+        if path.endswith(_PYTHON + _SCRIPT + HTML_EXTENSIONS):
             reason = NOT_IN_SOURCES
         else:
             reason = UNSUPPORTED
@@ -116,6 +119,8 @@ def find_unread(
         except OSError:
             unread[path] = {"reason": UNREADABLE, "hash": ""}
             continue
+        if path.endswith(HTML_EXTENSIONS) and is_map_content(raw):
+            continue  # a map CBM exported names every function and uses none
         if size > _MAX_BYTES:
             # the size stands in for the part that was not read
             digest = hashlib.sha256(raw + str(size).encode()).hexdigest()
@@ -337,11 +342,12 @@ def find_mentions(
     values: set[str] = set()
     for source in texts:
         in_file = _FileIndex(index, source)
-        for name, line, weak, loose in _names_in(source, index, in_file, values):
-            if not loose and in_file.explains(name, line):
-                continue
-            rank = 2 if weak else int(not source.parsed)
-            found.setdefault(name, set()).add((rank, source.path, line))
+        for part in _parts(source):
+            for name, line, weak, loose in _names_in(part, index, in_file, values):
+                if not loose and in_file.explains(name, line):
+                    continue
+                rank = 2 if weak else int(not source.parsed)
+                found.setdefault(name, set()).add((rank, source.path, line))
     result: dict[str, dict[str, Any]] = {}
     for name in sorted(found):
         best: dict[tuple[str, int], int] = {}  # one entry per line
@@ -353,6 +359,28 @@ def find_mentions(
             "at": [f"{path}:{line}" for _, path, line in places[:MAX_PLACES]],
         }
     return result, values
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# What a server fills in, also inside a script, and the line breaks
+_TEMPLATE = re.compile(r"\n|\{\{[^{}]*\}\}|\{%[^%]*%\}|<%[^%]*%>")
+
+
+def _parts(source: SourceText) -> list[SourceText]:
+    """The scripts of a page CBM read, each as a script, and then its markup.
+
+    `{{ total(cart) }}` in a script is no JavaScript: it is looked at as markup
+    too. Any other file is one part.
+    """
+    if not (source.parsed and source.path.endswith(HTML_EXTENSIONS)):
+        return [source]
+    scripts, markup = split_page(source.text)
+    path = f"{source.path}.js"
+    parts = [replace(source, path=path, text=text, page=True) for text in scripts]
+    templates = "".join(_TEMPLATE.findall(source.text))
+    for text in (markup, templates):
+        parts.append(replace(source, text=text, page=True))
+    return parts
 
 
 class _GraphIndex:
@@ -505,7 +533,7 @@ def _names_in(
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
     spans = [s for s in tokens.finditer(_closed(text)) if s.lastgroup != "regex"]
     starts = [span.start() for span in spans]
-    definitions = set(in_file.definitions)
+    definitions = in_file.definitions  # each is skipped once, in any part of a page
     # In Python a bare name is a variable of its own unless the file defines or
     # imports it, and `json.load` belongs to a package when `json` does.
     imports: dict[str, tuple[str, bool]] = {}
@@ -532,7 +560,8 @@ def _names_in(
                     continue
                 if span.lastgroup == "string":
                     if _is_code_in_string(span, name, start, python):
-                        yield name, line, True, False
+                        loose = source.page and name in index.shared
+                        yield name, line, True, loose
                     continue
                 if span.lastgroup == "export":
                     if span.start() not in exports:
@@ -556,7 +585,7 @@ def _names_in(
                         yield name, line, False, False
                     continue
             if python or script:
-                if (name, line) in definitions:
+                if (name, line) in definitions and text[start - 1] != ".":
                     definitions.discard((name, line))
                     continue
                 if _is_binding(text, start, end, python):
@@ -565,7 +594,8 @@ def _names_in(
                 if text.endswith(('".', "'."), 0, start):
                     continue  # a method of a string literal
             if name in aliases:
-                yield aliases[name], line, False, False
+                loose = source.page and not _CALLED.match(text, end)
+                yield aliases[name], line, False, loose
                 continue
             if python and text[start - 1] == ".":
                 owner = _OWNER.search(text, max(0, start - 80), start)
@@ -577,6 +607,10 @@ def _names_in(
             loose = False
             if name in index.shared:
                 if script and text[start - 1] == ".":
+                    loose = True
+                elif source.page and not script:
+                    # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
+                    # edges are those of the scripts and say nothing about it.
                     loose = True
                 elif not _CALLED.match(text, end) and text[start - 1] != "<":
                     loose = not in_file.is_header(line)
