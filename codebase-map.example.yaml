@@ -21,6 +21,10 @@ sources:
   #     - "node_modules"
   #     - "dist"
 
+  # A tool that is a single web page: functions inside <script> of .html files
+  # - path: "."
+  #   language: html
+
 output:
   dir: "docs/function-map"  # output directory (relative to config file)
   formats: [json, html]     # json = structured data, html = interactive visual
