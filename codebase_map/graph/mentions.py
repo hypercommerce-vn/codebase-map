@@ -18,7 +18,6 @@ in doubt it counts as a mention: the price is an extra "unknown", not a wrong
 from __future__ import annotations
 
 import hashlib
-import math
 import os
 import re
 from bisect import bisect_left, bisect_right
@@ -31,7 +30,7 @@ from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
 from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
-from codebase_map.parsers.typescript_parser import _CodeLines
+from codebase_map.parsers.typescript_parser import call_text
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -44,6 +43,7 @@ TOO_LARGE = "too_large"  # listed, but not searched for names
 
 _PYTHON = (".py",)
 _SCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+_TYPED = (".ts", ".tsx", ".mts", ".cts")
 _MARKUP = HTML_EXTENSIONS + (".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
 _MARKUP += (".jinja", ".j2", ".twig", ".erb", ".cshtml", ".razor", ".handlebars")
 _MARKUP += (".njk", ".pug", ".phtml")
@@ -309,7 +309,7 @@ _OTHER_TOKENS = re.compile(
 )
 
 # `a as b` in an import or export list, `a: b` in a require or an exports object
-_RENAMED = re.compile(r"([\w$]+)(?:\s+as\s+|\s*:\s*)([\w$]+)")
+_RENAMED = re.compile(r"([\w$]+)(?:(?:\s|/\*.*?\*/)+as\s+|\s*:\s*)([\w$]+)", re.DOTALL)
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # What an export statement gives a name by itself: `{ a, b: b }` and `= a`, but not
 # `{ all: [a] }`, `{ b: x.a }` or `{ b: a || c }`, where `a` is used
@@ -326,7 +326,9 @@ _KEY = re.compile(r"\??:")
 # The object a member is read from: `json` in `json.decoder.` before a name
 _OWNER = re.compile(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\.$")
 # What makes a name a call or an element; `<Name` is seen from what is before it
-_CALLED = re.compile(r"\s*(?:<[^<>()=;\n]*>\s*)?(?:\?\.)?\(")
+_CALLED = re.compile(
+    r"\s*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>\s*)?(?:\?\.)?\("
+)
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -368,12 +370,15 @@ _CONDITION = re.compile(
 _MAX_CONDITION = 200  # how far back it may start
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
 _DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
-# On the line where a function of a script starts: is it an arrow or a class, where
-# does the body begin (as in the parser), and is this name the base class
-_ARROW_OR_CLASS = re.compile(r"[^(<]*?\b(const|let|var|class)\s")
-_BODY = re.compile(r"\)\s*(?::\s*[^={]+)?\s*\{")
+# `class Page extends Base` before the name of the base class, which has an edge
 _EXTENDS = re.compile(r"\bclass\s+[\w$]+\s+extends\s+$")
-_MAX_DECLARATION = 200  # how long `class Name extends ` may be
+# The type of a parameter, `cb: Save`, but not a value: `cb = { a: save }`
+_IN_TYPE = re.compile(r"(?:\btypeof\s+|(?<![|&])[:|&]\s*)[\w.]*$")
+_IN_VALUE = re.compile(r"(?<![=!<>])=(?![=>])\s*[\[{(][^\]})]*$")
+_MAX_DECLARATION = 200  # how far back these are looked for
+# `__all__ = ["save"]` names the functions of the file itself
+_ALL = re.compile(r"\n__all__\s*(?:\+?=|\.extend\()\s*[\[(][^\])]*$")
+_MAX_ALL = 4000
 
 
 def find_mentions(
@@ -500,7 +505,7 @@ class _FileIndex:
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
-        self._bodies: dict[int, float] = {}  # line -> column its body starts at
+        self.declared = set(self._starts)  # the lines where one of them starts
 
     def _around(self, line: int) -> list[Node]:
         last = bisect_right(self._starts, line)
@@ -543,28 +548,6 @@ class _FileIndex:
         return any(node.line_start == line for node in self.nodes) or (
             text.lstrip().startswith("@")
         )
-
-    # HC-AI | ticket: FDD-TOOL-CODEMAP
-    def in_signature(self, line: int, column: int) -> bool:
-        """True before the body of a function that starts on this line of a script.
-
-        The parser reads no calls there: `run(cb = put(1)) {`. A class has no body
-        here, and an arrow function that starts on this line has no such calls.
-        """
-        if line not in self._bodies:
-            self._bodies[line] = self._body_column(line)
-        return column < self._bodies[line]
-
-    def _body_column(self, line: int) -> float:
-        at = bisect_left(self._starts, line)
-        if at == len(self._starts) or self._starts[at] != line:
-            return 0
-        text = self._lines[line - 1]
-        declared = _ARROW_OR_CLASS.match(text)
-        if declared:
-            return math.inf if declared.group(1) == "class" else 0
-        body = _BODY.search(text)
-        return body.end() if body else math.inf
 
     def rebinds(self, name: str, line: int) -> bool:
         """True when a function around this line has its own variable ``name``."""
@@ -615,8 +598,6 @@ def _names_in(
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
         spans = list(tokens.finditer(_closed(text)))
     starts = [span.start() for span in spans]
-    divided = any(text.find("`", a + 1, b - 1) > 0 for a, b in templates)
-    read: Optional[list[str]] = None  # the lines as the parser reads them
     bodies: dict[int, tuple[str, bool]] = {}  # see _string_body
     definitions = in_file.definitions  # each is skipped once, in any part of a page
     # In Python a bare name is a variable of its own unless the file defines or
@@ -627,25 +608,43 @@ def _names_in(
         for span in spans:
             if span.lastgroup == "import":
                 imports.update(_python_imports(span.group()))
+    # what the builder resolved, under whatever name
+    resolved = {imports[name][0] for _, name in in_file.imported if name in imports}
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    read: list[str] = []  # the text of a script that has the calls, once needed
+
+    def is_read(line: int, start: int) -> bool:
+        """True where the parser looks for calls; elsewhere there is no edge."""
+        if python or not script:
+            return True
+        if not read:
+            read.extend(call_text(source.text, in_file.declared))
+        column = start - lines[line - 1] - 1
+        return read[line - 1][column : column + 1] == text[start]
+
+    def is_declared(line: int, start: int, end: int) -> bool:
+        """True for `Base` in `class Page extends Base` and for `@Base`.
+
+        They have an edge but are no calls. `extends Base.Row` has none.
+        """
+        first = lines[line - 1]
+        if text[first:start].strip() == "@":
+            return True
+        first = max(first, start - _MAX_DECLARATION)
+        return text[end : end + 1] != "." and bool(_EXTENDS.search(text, first, start))
+
+    def is_type(line: int, start: int) -> bool:
+        """True for `Save` in `function run(cb: Save) {`, where it is no use."""
+        if not source.path.endswith(_TYPED) or is_read(line, start):
+            return False
+        before = text[max(0, start - _MAX_DECLARATION) : start]
+        return bool(_IN_TYPE.search(before)) and not _IN_VALUE.search(before)
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     def span_at(start: int) -> Any:
         at = bisect_right(starts, start) - 1
         return spans[at] if at >= 0 and start < spans[at].end() else None
-
-    def is_read(line: int, start: int) -> bool:
-        """True unless the parser takes this place for a comment or a string.
-
-        It ends a template literal at the first "`", also one in a `${...}`.
-        """
-        nonlocal read
-        if not divided:
-            return True
-        if read is None:
-            cleaner = _CodeLines()
-            read = [cleaner.clean(item)[1] for item in source.text.split("\n")]
-        column = start - lines[line - 1] - 1
-        return read[line - 1][column : column + 1] == text[start]
 
     def is_hidden(name: str) -> bool:
         """True when an import may not be what ``name`` stands for everywhere."""
@@ -676,8 +675,12 @@ def _names_in(
                     body = _string_body(span, python, bodies)
                     if _is_code_in_string(span, name, start, python, *body):
                         linked = python and _is_linked_call(span, start, end)
+                        items = {function, name} & index.names
+                        if python and name in in_file.names:
+                            first = max(0, start - _MAX_ALL)
+                            linked = linked or _ALL.search(text, first, start)
                         # `put` may be the import or a function named `put`
-                        for item in {function, name} & index.names:
+                        for item in items:
                             loose = source.page or not linked
                             yield item, line, True, loose and item in index.shared
                     continue
@@ -704,6 +707,9 @@ def _names_in(
                     local = renamed.group(2) if renamed else name
                     known = local == name or aliases.get(local) == name
                     known = known or (name, local) in in_file.imported
+                    if python and not known:  # `import GET`, then `GET as put`
+                        target = _python_imports(span.group()).get(local, ("",))[0]
+                        known = target in resolved
                     if span.lastgroup == "reexport" or not known:
                         yield name, line, False, name in index.shared
                     continue
@@ -722,11 +728,10 @@ def _names_in(
                 linked = _CALLED.match(text, end) or (
                     not source.page and _ELEMENT.match(text, start - 1)
                 )
-                line_start = lines[line - 1] + 1
-                if script and in_file.in_signature(line, start - line_start):
-                    line_start = max(line_start, start - _MAX_DECLARATION)
-                    linked = _EXTENDS.search(text, line_start, start)
-                linked = linked and is_read(line, start)
+                if shared and linked:
+                    linked = is_read(line, start)
+                if shared and not linked and in_file.is_header(line):
+                    linked = is_declared(line, start, end) or is_type(line, start)
                 loose = (source.page or shared) and not linked
                 yield function, line, False, loose or (in_page and shared)
                 member = text[start - 1] == "." and text[start - 3 : start] != "..."
@@ -748,10 +753,15 @@ def _names_in(
                     # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
                     # edges are those of the scripts and say nothing about it.
                     loose = True
-                elif not _CALLED.match(text, end) and text[start - 1] != "<":
-                    loose = not in_file.is_header(line)
+                elif _CALLED.match(text, end) or text[start - 1] == "<":
+                    loose = not is_read(line, start) and not is_declared(
+                        line, start, end
+                    )
                 else:
-                    loose = not is_read(line, start)
+                    loose = not in_file.is_header(line)
+                    if script and not loose:  # `run(cb = save) {`, `cb: Save`
+                        loose = not is_type(line, start)
+                        loose = loose and not is_declared(line, start, end)
             yield name, line, False, loose
 
 

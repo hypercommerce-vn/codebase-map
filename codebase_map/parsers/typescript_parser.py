@@ -333,6 +333,49 @@ class _CodeLines:
         return -1
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def call_text(source: str, declared: set[int]) -> list[str]:
+    """The lines of a script with only the text that is searched for calls.
+
+    The rest is blank and the positions stay the same: comments, strings, lines
+    that import, the name of a decorator, and what stands before the body on the
+    line that declares a function or a class: `run(cb = make()) {`. ``declared``
+    holds the lines that a function or class of the graph starts on.
+    """
+    cleaner = _CodeLines()
+    cleaned = [cleaner.clean(line) for line in source.split("\n")]
+    result = [calls for _, calls in cleaned]
+
+    def blank(index: int, end: int) -> None:
+        result[index] = " " * end + result[index][end:]
+
+    for index, (code, _) in enumerate(cleaned):
+        decorator = _DECORATOR.match(code)
+        if decorator:
+            blank(index, decorator.end())
+        elif _IMPORT_LINE.match(code):
+            blank(index, len(code))
+    for index in sorted(line - 1 for line in declared if line <= len(cleaned)):
+        code = cleaned[index][0]
+        is_arrow = _ARROW_CONST.match(code) is not None
+        if is_arrow or not _ARROW_OPEN.match(code):
+            tail = "" if _CLASS_DECL.match(code) else code
+            tail = tail and TypeScriptParser._body_tail(code, is_arrow)
+            blank(index, len(code) - len(tail))
+            continue
+        # `const name = (`: the line where the list of parameters ends
+        parens = code.count("(") - code.count(")")
+        for later in range(index + 1, min(index + _MAX_SIGNATURE_LINES, len(cleaned))):
+            code = cleaned[later][0]
+            end = TypeScriptParser._closing_paren(code, parens)
+            if end >= 0:
+                arrow = _ARROW_TAIL.match(code[end + 1 :])
+                blank(later, end + 1 + (arrow.end() if arrow else 0))
+                break
+            parens += code.count("(") - code.count(")")
+    return result
+
+
 class _OpenFunction:
     """A function whose end has not been seen yet."""
 

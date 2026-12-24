@@ -8,10 +8,14 @@ edges, and ids do not depend on where the project sits on disk.
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
+import pytest
+
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
-from codebase_map.parsers.typescript_parser import TypeScriptParser
+from codebase_map.parsers import typescript_parser
+from codebase_map.parsers.typescript_parser import TypeScriptParser, call_text
 
 
 def _parse(
@@ -506,3 +510,61 @@ class TestSkipNotCrash:
     def test_unbalanced_braces_still_return_the_functions(self, tmp_path: Path) -> None:
         nodes, _ = _parse(tmp_path, "export function a() {\n  if (x) {\n}\n")
         assert _span(nodes["a"]) == (1, 3)
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+FIXTURES = Path(__file__).parents[1] / "stacks" / "fixtures"
+SIGNATURES = """\
+import { a } from "./a"; first(1);
+import("./x").then(() => second(1));
+function one(cb = make(1)) { run(1); }
+const two = ({ icon = <Icon /> }) => { return <Row />; };
+const three = (
+  a = make(2),
+  b = make(3)) => { run(2); };
+class Four extends mix(Base) { a = make(4);
+  five(cb = make(5)) { run(3); }
+  @log(make(6))
+  six() { run(`${make(7)}`); } // make(8)
+}
+"""
+
+
+class TestCallText:
+    """What `impact` takes for the text that was searched for calls."""
+
+    @staticmethod
+    def _names(tmp_path: Path, source: str, name: str) -> tuple[Counter, Counter]:
+        nodes, edges = _parse(tmp_path, source, name)
+        found = Counter(
+            edge.target
+            for edge in edges
+            if edge.edge_type is EdgeType.CALLS
+            and edge.metadata.get("via") not in ("nested", "decorator")
+        )
+        lines = {node.line_start for node in nodes.values()}
+        text = "\n".join(call_text("\n".join(source.splitlines()), lines))
+        calls = [m["name"] for m in typescript_parser._CALL.finditer(text)]
+        tags = [m["name"] for m in typescript_parser._JSX_TAG.finditer(text)]
+        blocked = typescript_parser._CALL_BLOCKLIST
+        return found, Counter([n for n in calls if n not in blocked] + tags)
+
+    def test_it_holds_the_calls_the_parser_records(self, tmp_path: Path) -> None:
+        found, expected = self._names(tmp_path, SIGNATURES, "sample.tsx")
+        assert found == expected
+        assert found == {"make": 3, "run": 4, "Row": 1}
+
+    @pytest.mark.parametrize("app", sorted(path.name for path in FIXTURES.iterdir()))
+    def test_in_every_script_of_the_sample_apps(self, tmp_path: Path, app) -> None:
+        for path in sorted((FIXTURES / app).rglob("*")):
+            if path.suffix in (".ts", ".tsx", ".js", ".jsx", ".mjs"):
+                source = path.read_text(encoding="utf-8")
+                found, expected = self._names(tmp_path, source, path.name)
+                assert found == expected, path
+
+    def test_positions_stay_the_same(self) -> None:
+        lines = SIGNATURES.split("\n")
+        text = call_text(SIGNATURES, {3, 4, 5, 8, 9, 11})
+        assert len(text) == len(lines)
+        for blanked, line in zip(text, lines):
+            assert all(a in (" ", b) for a, b in zip(blanked, line))
