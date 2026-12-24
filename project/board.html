@@ -778,6 +778,7 @@ a:hover { text-decoration: underline; }
           <li>⏳ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · PR #183 · báo an toàn sai trên 17 app mẫu 73/129 → 0/129 · trên mã thật còn sai 2/80 (JavaScript), 5/266 (Python) · chờ CEO merge</li>
           <li>⬜ STACK-103 (3 SP) · STACK-104 (2 SP)</li>
           <li>⏳ Ngoài kế hoạch: bot bình luận PR không còn ghi "Low" khi chưa chắc · PR #184 · review gate 95% · chờ CEO duyệt</li>
+          <li>⏳ Ngoài kế hoạch: parser JavaScript/TypeScript hết mất hàm sau template lồng, hết nhận nhầm lời gọi có callback là phương thức · PR #187 · rà soát độc lập 3 vòng 71 → 83 → 87% · chờ <code>/review-gate</code> và CEO duyệt</li>
         </ul>
       </div>
     </div>
@@ -1819,6 +1820,13 @@ a:hover { text-decoration: underline; }
         <td>Review gate: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round1_2026-12-24.md" target="_blank">72%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round2_2026-12-24.md" target="_blank">83%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round3_2026-12-24.md" target="_blank"><strong>95%</strong></a> SHIPIT + NOTE · 1020 test qua</td>
         <td><span class="badge open">⏳ Chờ CEO duyệt</span></td>
       </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/187" target="_blank">#187</a></td>
+        <td>fix(parser): find functions after nested templates, and calls that take a function</td>
+        <td><code>fix/parser-nested-template</code></td>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_Local_fix-parser-nested-template_2026-12-24.md" target="_blank">Rà soát độc lập 3 vòng</a> trước khi mở PR: 71% → 83% → 87%, không còn lỗi chặn · 1.106 test qua · 17 app mẫu không đổi · <code>/review-gate</code> chưa chạy</td>
+        <td><span class="badge open">⏳ Chờ review gate</span></td>
+      </tr>
     </tbody>
   </table>
 
@@ -2127,6 +2135,10 @@ a:hover { text-decoration: underline; }
       <div class="tl-item">
       <div class="tl-date">24/12/2026 · Bot PR</div>
       <div class="tl-content"><strong>Bot bình luận PR không còn ghi rủi ro thấp khi chưa chắc</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/184" target="_blank">PR #184</a>, ⏳ chờ CEO duyệt): lỗi thấy khi làm STACK-103, cùng nguyên tắc với đợt 1. Trước đây bot chỉ đếm hàm nằm ngoài tệp bị sửa, nên PR #183 sửa 120 hàm vẫn ra "Low". Nay đếm hàm thêm, sửa, xoá cộng mọi thứ phụ thuộc vào chúng; không phân tích được hoặc có thể đếm sót thì ghi "Unknown" kèm lý do. Trên PR đã có: #183 Low → High, #176 Low → Medium or higher, #175 và #177 Low → Unknown. Review gate 3 vòng: 72% → 83% → 95%, SHIPIT + NOTE.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">24/12/2026 · Parser</div>
+      <div class="tl-content"><strong>Parser JavaScript/TypeScript hết mất hàm sau template lồng</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/187" target="_blank">PR #187</a>, ⏳ chờ review gate): template nằm trong <code>${...}</code> của template khác từng làm mất các hàm phía dưới, và lời gọi có hàm callback từng bị nhận là phương thức, nên <code>impact</code> có thể nói "none found" sai. So 20.686 tệp mã nguồn với TypeScript: 27 tệp đổi, đều đúng.</div>
     </div>
   </div>
 
