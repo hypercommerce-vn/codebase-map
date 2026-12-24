@@ -12,9 +12,11 @@ there has to be sure that the function cannot be stored or passed on.
 
 from __future__ import annotations
 
+import ast
 import builtins
 import keyword
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ from codebase_map.graph.impact import NodeImpact
 from codebase_map.graph.models import EdgeType, Graph, NodeType
 from codebase_map.graph.query import QueryEngine
 from codebase_map.graph.snapshot_diff import SnapshotDiff
+from codebase_map.parsers import python_values
 
 LIB = {"lib.py": "def save(*args):\n    pass\n\n\ndef load(*args):\n    pass\n"}
 
@@ -286,6 +289,14 @@ class TestNotLinked:
                 {
                     "app/json.py": "def dumps():\n    pass\n",
                     "app/main.py": "import json\n\nrun(json.dumps)\n",
+                },
+                "app.json.dumps",
+            ),
+            (
+                {
+                    "app/json.py": "def dumps():\n    pass\n",
+                    "app/api.py": "from json import dumps\n",
+                    "app/main.py": "from api import dumps\n\nrun(dumps)\n",
                 },
                 "app.json.dumps",
             ),
@@ -622,6 +633,20 @@ class TestPackageOrModule:
         assert ("main.go" in users(graph, "shop.bus.publish")) is linked
         assert "main.py:5" in places(graph, "shop.bus.publish")
 
+    def test_files_that_import_everything_of_each_other(self, tmp_path) -> None:
+        names = [f"m{i}" for i in range(40)]
+        stars = {name: f"from .{name} import *\n" for name in names}
+        files = {
+            f"p/{name}.py": "".join(stars[x] for x in names if x != name)
+            for name in names
+        }
+        files["p/m0.py"] += "\n\ndef save():\n    pass\n"
+        files["p/__init__.py"] = "".join(stars.values())
+        files["app.py"] = "from p import m0\n\nTOOLS = [m0.save]\n"
+        start = time.monotonic()
+        assert users(build(tmp_path, files), "p.m0.save") == {"app.py"}
+        assert time.monotonic() - start < 20  # without a limit it does not end
+
     def test_the_folder_of_the_importer_comes_first(self, tmp_path) -> None:
         files = {
             "one/db.py": "def get_db():\n    pass\n",
@@ -702,6 +727,20 @@ class TestLimits:
         assert users(graph, "lib.save") == set()
         assert places(graph, "lib.save") == [f"app.py:{line}"]
 
+    def test_a_long_table_is_walked_once(self, tmp_path, monkeypatch) -> None:
+        calls = []
+        wrapped = python_values._wrapped
+
+        def count(value):
+            calls.append(value)
+            return wrapped(value)
+
+        monkeypatch.setattr(python_values, "_wrapped", count)
+        rows = ", ".join(f"path('{i}', save)" for i in range(50))
+        code = f"from lib import save\n\nurls = urlpatterns({rows})\n"
+        assert users(build(tmp_path, {**LIB, "app.py": code}), "lib.save")
+        assert len(calls) < 500  # 50 items, each with its parts, a few times
+
     @pytest.mark.parametrize("levels, linked", [(4, True), (9, False)])
     def test_a_long_chain_of_imports(self, tmp_path, levels, linked) -> None:
         files = {**LIB, "m0.py": "from lib import save\n"}
@@ -717,7 +756,7 @@ class TestLimits:
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 HEAD = (
-    "import atexit\nimport heapq\nimport streamlit as st\n"
+    "import atexit\nimport builtins, heapq\nimport streamlit as st\n"
     "from fastapi import Depends, Security\nfrom ext import Tool, bus, order_paid\n"
     "from lib import load, save\nfrom ours import REPO, ALL, Signal, add\n\n\n"
 )
@@ -771,6 +810,10 @@ class TestUsedOnTheSpot:
             # What a lambda calls goes where the lambda goes
             "def go(rows):\n    return sorted(rows, key=lambda row: save(row))\n",
             "def go():\n    st.button('x', on_click=lambda: save())\n",
+            # Inside a lambda that is itself used on the spot
+            "def go(x):\n    x.sort(key=lambda r: isinstance(r, save))\n",
+            "def go(x):\n    return max(x, key=lambda r: min(r, key=save))\n",
+            "def go(x):\n    st.button('x', on_click=lambda: print(save))\n",
         ],
     )
     def test_no_warning(self, tmp_path, code) -> None:
@@ -803,6 +846,7 @@ class TestUsedOnTheSpot:
             ("def go(b):\n    setattr(b, 'on_a', save)\n", 2),
             ("def go(jobs):\n    heapq.heappush(jobs, save)\n", 2),
             ("def go(b):\n    object.__setattr__(b, 'on_a', save)\n", 2),
+            ("def go(b):\n    builtins.setattr(b, 'on_a', save)\n", 2),
             # Someone gets the result
             ("tool = Tool(save)\n", 1),
             ("def go():\n    return Tool(save)\n", 2),
@@ -812,6 +856,34 @@ class TestUsedOnTheSpot:
             ("def go():\n    with Tool(save) as tool:\n        tool()\n", 2),
             ("def go():\n    [Tool(save) for _ in 'ab']\n", 2),
             ("def go():\n    st.tabs([save])\n", 2),
+            # It is not known who runs the code around it
+            ("T = {'a': lambda rows: sorted(rows, key=save)}\n", 1),
+            ("def go(rows):\n    return lambda: sorted(rows, key=save)\n", 2),
+            ("def go(rows):\n    B(command=lambda: rows.sort(key=save))\n", 2),
+            ("def go():\n    return filter(lambda x: isinstance(x, save), [])\n", 2),
+            ("def go():\n    return [lambda x=Depends(save): x]\n", 2),
+            ("def go(k=lambda r: sorted(r, key=save)):\n    return k\n", 1),
+            ("def go():\n    run(lambda: sorted([], key=lambda x: save(x)))\n", 2),
+            ("def go():\n    st.write(lambda: st.button('x', save))\n", 2),
+            ("def go():\n    add(lambda x=Depends(save): x)\n", 2),
+            (
+                "def go(b):\n    def f(x):\n        max(x, key=save)\n\n    b(f)\n",
+                3,
+            ),
+            (
+                "def go(b):\n    def f():\n        atexit.register(save)\n\n    b(f)\n",
+                3,
+            ),
+            (
+                "def go(app):\n    @app.get('/')\n    def f(x=Depends(save)): 1\n",
+                3,
+            ),
+            (
+                "def go():\n    class T:\n        def f(self, x):\n"
+                "            return x in (save, load)\n\n    return T\n",
+                4,
+            ),
+            ("if load:\n\n    def f(x):\n        return sorted(x, key=save)\n", 4),
             # It is not sure what is called
             ("def go():\n    bus.subscribe(save)\n", 2),
             ("def go():\n    st.sidebar.button('x', on_click=save)\n", 2),
@@ -831,12 +903,14 @@ class TestUsedOnTheSpot:
         head = (
             "from lib import save\nfrom fastapi import Body, Depends, Header, Query\n"
         )
-        head += "from fastapi import Security\n"
+        head += "from fastapi import Cookie, File, Form, Path, Security\n"
+        head += "from ext import Inject, Provide, groupby, merge, nlargest, sort\n"
+        head += "from ext import Provider, accumulate, bisect, insort, unique\n"
         files = {**LIB, "app.py": head + "\n".join(lines) + "\n"}
         graph = build(root, files)
         assert users(graph, "lib.save")
         found = graph.metadata["mentions"]["save"]["at"]
-        return [x for i, x in enumerate(lines, 4) if f"app.py:{i}" not in found]
+        return [x for i, x in enumerate(lines, 6) if f"app.py:{i}" not in found]
 
     def test_no_other_builtin_is_on_the_list(self, tmp_path, monkeypatch) -> None:
         names = sorted(name for name in dir(builtins) if name.isidentifier())
@@ -851,12 +925,99 @@ class TestUsedOnTheSpot:
         ]
 
     def test_no_other_default_is_on_the_list(self, tmp_path, monkeypatch) -> None:
-        names = ("Body", "Depends", "Header", "Query", "Security", "make")
+        names = "Depends Security Body Cookie File Form Header Path Query".split()
+        names += "Inject Provide Provider make".split()
         lines = [f"def go{i}(x={name}(save)): 1" for i, name in enumerate(names)]
         found = self.lines_without_a_warning(tmp_path, monkeypatch, lines)
-        assert found == [lines[1], lines[4]]
+        assert found == lines[:2]
 
-    @pytest.mark.parametrize("name", ["heapq", "bisect", "operator", "functools"])
+    def test_no_other_function_with_a_key_is_on_the_list(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        names = "groupby merge nlargest accumulate bisect insort sort unique".split()
+        lines = [f"x = {name}(y, key=save)" for name in names]
+        lines += [f"x = y.{name}(key=save)" for name in names]
+        found = self.lines_without_a_warning(tmp_path, monkeypatch, lines)
+        assert found == ["x = y.sort(key=save)"]
+
+    @pytest.mark.parametrize(
+        "path, text",
+        [
+            ("shop.py", "class Shop:\n    def sort(self, key):\n        1\n"),
+            ("shop.py", "if X:\n    async def sort(key):\n        1\n"),
+            ("other/shop.py", "class Shop:\n    def sort(self, key):\n        1\n"),
+        ],
+    )
+    def test_the_project_has_a_sort(self, tmp_path, path, text) -> None:
+        code = "from lib import save\n\n\ndef go(rows):\n    rows.sort(key=save)\n"
+        files = {"app/lib.py": LIB["lib.py"], "app/m.py": code, path: text}
+        source = SourceConfig(path="app", language="python")
+        root = write(tmp_path, files)
+        config = Config(project="x", sources=[source], project_root=root)
+        graph = GraphBuilder(config, use_cache=False).build()
+        assert places(graph, "app.lib.save") == ["app/m.py:5"]
+
+    @pytest.mark.parametrize(
+        "path, use",
+        [
+            ("common/events.py", "from common.events import on"),
+            ("common/__init__.py", "from common import on"),
+            ("backend/common/events.py", "from common.events import on"),
+            ("events.pyx", "from events import on"),
+            # left out by the config
+            ("tests/events.py", "from tests.events import on"),
+            ("tests/src/deep/events.py", "from events import on"),
+            ("app/legacy/events.py", "from events import on"),
+            ("app/legacy_events.py", "from legacy_events import on"),
+            # a folder that is never read
+            ("vendor/events.py", "from vendor.events import on"),
+        ],
+    )
+    def test_code_that_the_config_leaves_out(self, tmp_path, path, use) -> None:
+        code = f"from lib import save\n{use}\n\non(save)\n"
+        files = {"app/lib.py": LIB["lib.py"], "app/m.py": code}
+        source = SourceConfig(
+            path="app", language="python", exclude=["legacy"], exclude_dirs=["tests"]
+        )
+
+        def warned_in(root: Path) -> list[str]:
+            config = Config(project="x", sources=[source], project_root=root)
+            graph = GraphBuilder(config, use_cache=False).build()
+            assert "legacy" not in str(graph.metadata["unread"])
+            assert "tests" not in str(graph.metadata["unread"])
+            return places(graph, "app.lib.save")
+
+        assert warned_in(write(tmp_path / "a", files)) == []
+        files[path] = "def on(fn):\n    pass\n"
+        assert warned_in(write(tmp_path / "b", files)) == ["app/m.py:4"]
+
+    def test_the_project_folder_is_the_package(self, tmp_path) -> None:
+        code = "from .lib import save\nfrom shop import on\n\non(save)\n"
+        files = {**LIB, "app.py": code, "__init__.py": "on = print\n"}
+        graph = build(tmp_path / "shop", files)
+        assert users(graph, "lib.save") == {"app.py"}
+        assert places(graph, "lib.save") == ["app.py:4"]
+
+    def test_lambdas_inside_each_other(self, tmp_path) -> None:
+        code = "sorted([], key=lambda x: " * 12 + "save(x)" + ")" * 12 + "\n"
+        assert warned(tmp_path, f"def go():\n    {code}") == []
+        # What is checked for a value is counted once per level, not doubled
+        scan = python_values._Scan(ast.parse(code))
+        assert max(map(len, scan.used.values())) == 12
+
+    def test_a_linked_folder(self, tmp_path) -> None:
+        write(tmp_path / "other", {"events.py": "on = print\n"})
+        code = "from lib import save\nfrom common.events import on\n\non(save)\n"
+        root = write(tmp_path / "shop", {**LIB, "app.py": code})
+        try:
+            (root / "common").symlink_to(tmp_path / "other", target_is_directory=True)
+        except OSError:
+            pytest.skip("no links here")
+        assert places(build(root, {}), "lib.save") == ["app.py:4"]
+
+    @pytest.mark.parametrize(
+        "name", ["builtins", "heapq", "bisect", "operator", "functools"]
+    )
     def test_a_module_that_stores(self, tmp_path, name) -> None:
         head = f"from lib import save\nimport {name}\nfrom {name} import put\n"
         code = f"{name}.put(x, save)\nput(x, save)\n"

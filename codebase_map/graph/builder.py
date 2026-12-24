@@ -81,6 +81,8 @@ class GraphBuilder:
         # record per file of what its names stand for. They are not in the graph.
         self._values: list[tuple[str, Edge]] = []
         self._shared_ids: set[str] = set()  # module ids that several files have
+        # what ``find_unread`` says
+        self._unread: tuple[dict[str, Any], list[SourceText], set[str]]
 
     @property
     def cache_stats(self) -> CacheStats:
@@ -106,6 +108,7 @@ class GraphBuilder:
         self._resolve_self_references()
         self._resolve_typescript_calls()
         self._resolve_python_calls()
+        self._unread = find_unread(self.config, self._files, self._failures)
         self._link_python_values()
         self._resolve_file_imports()
         self._collect_module_level_calls()
@@ -391,6 +394,7 @@ class GraphBuilder:
             self._shared_ids,
             self._values,
             self._texts,
+            self._unread,
         )
         nodes = self.graph.nodes
         known: set[tuple[str, str]] = set()
@@ -428,7 +432,7 @@ class GraphBuilder:
             text = self._texts[path]
             for line, column, word, user in info["at"]:
                 text.linked.add((line, column, word))
-                if user is None or user and not names.is_external(*user):
+                if names.keeps(user):
                     text.open.add((nodes[target].name, line))
             if edge.source == target or (edge.source, target) in known:
                 continue
@@ -505,7 +509,7 @@ class GraphBuilder:
     # STACK-102: the parts of the project the graph says nothing about
     def _collect_unknowns(self) -> tuple[dict[str, Any], dict[str, Any]]:
         """``(unread files, names used without an edge)`` for the metadata."""
-        unread, others = find_unread(self.config, self._files, self._failures)
+        unread, others, _words = self._unread
         for path in self._failures:
             self._texts[path].parsed = False
         self._link_script_imports(others)

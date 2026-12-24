@@ -9,11 +9,12 @@ to the wrong function would be taken for a fact.
 from __future__ import annotations
 
 import posixpath
+import re
 from typing import Any
 
 from codebase_map.graph.mentions import SourceText
 from codebase_map.graph.models import Edge, Graph, Node
-from codebase_map.parsers.python_parser import STDLIB
+from codebase_map.parsers.python_values import STDLIB
 
 _MAX_DEPTH = 5  # longer chains of re-exports are not followed
 
@@ -38,10 +39,14 @@ class PythonNames:
         shared_ids: set[str],
         found: list[tuple[str, Edge]],
         texts: dict[str, SourceText],
+        unread: tuple[dict[str, Any], list[SourceText], set[str]],
     ) -> None:
         self._texts = texts
+        self._others = unread[1]
         self._modules = {k: v for k, v in modules.items() if k not in shared_ids}
         self._words = {word for name in modules for word in name.split(".")}
+        self._words |= unread[2]
+        self._methods: dict[str, bool] = {}  # what ``_defines`` said
         self._paths = set(modules.values())
         self._by_stem: dict[str, list[str]] = {}
         for path in sorted(self._paths):
@@ -119,15 +124,17 @@ class PythonNames:
             return found, parts[end:]
         return None
 
-    def _binds(self, path: str, name: str, seen: frozenset[str] = frozenset()) -> bool:
+    def _binds(self, path: str, name: str, seen: set[str] | None = None) -> bool:
         """True when a file gives ``name`` a value, or may do so.
 
         A module `__getattr__` makes the names it knows, which stand in the file as
         strings.
         """
+        seen = set() if seen is None else seen  # files that import * of each other
         record = self._records.get(path)
         if record is None or path in seen:
             return False
+        seen.add(path)
         if name in record["imports"] or name in record["variables"]:
             return True
         if (path, name) in self._declared or (path, name) in self._unsure:
@@ -141,16 +148,37 @@ class PythonNames:
                 return True
             listed = self._records.get(home[0], {}).get("exports")
             if listed is None or name in listed:
-                if self._binds(home[0], name, seen | {path}):
+                if self._binds(home[0], name, seen):
                     return True
         return False
 
-    def is_external(self, target: str, known: int) -> bool:
-        """True when no module of the project has a name like one in ``target``.
+    def keeps(self, user: list[Any] | None) -> bool:
+        """True when what uses a function (``_ValueUses._user``) may keep it.
 
-        A `queue.py` next to a script comes before the one of Python.
+        A package from elsewhere does not. It is one when no module of the project
+        has a name like it: a `queue.py` next to a script comes before the one of
+        Python.
         """
-        return not self._words.intersection(target.split(".")[:known])
+        if not user:
+            return user is None
+        target, known = user
+        if not known:
+            return self._defines(target)
+        return bool(self._words.intersection(target.split(".")[:known]))
+
+    def _defines(self, name: str) -> bool:
+        """True when a Python file has a function or method of this name.
+
+        Not all of them are in the graph, so this looks at the text.
+        """
+        if name not in self._methods:
+            pattern = re.compile(rf"def\s+{name}\b")
+            self._methods[name] = any(
+                pattern.search(text.text)
+                for text in (*self._texts.values(), *self._others)
+                if text.path.endswith(".py")
+            )
+        return self._methods[name]
 
     def called(self, path: str, edge: Edge, caller: Node | None) -> str | None:
         """The function behind a call that `_resolve_python_calls` left open."""
