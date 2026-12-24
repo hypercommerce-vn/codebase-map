@@ -469,6 +469,14 @@ class TestImpact:
             "<script>\nfunction save() {}\n</script>\n"
             """<script>save(); add('<b onclick="api.save()">');</script>"""
         ),
+        "call in a template string": (
+            "<script>\nfunction save() {}\n</script>\n"
+            "<script>save(); add(`${save()}`);</script>"
+        ),
+        "comparison with a renamed import": (
+            '<script type="module">\nimport { save as put } from "./api.js";\n'
+            "function save() {}\nsave();\nif (a <put) {}</script>"
+        ),
         "import that leads nowhere": (
             "<script>\nfunction save() {}\nsave();\n</script>\n"
             '<script type="module">\nimport { save } from "/x/api.js";\nsave();</script>'

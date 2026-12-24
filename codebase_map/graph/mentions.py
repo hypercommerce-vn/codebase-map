@@ -319,6 +319,9 @@ _CALLED = re.compile(r"\s*(?:<[^<>()=;\n]*>\s*)?(?:\?\.)?\(")
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
+# A component in JSX, as the parser links it; not the type in `Map<Row>`
+_ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z])")
+_MAX_IN_BRACES = 200  # how far back the "{" of `${...}` is looked for
 _UNQUOTED = re.compile(r"[^{}\"'`]*")
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
 _DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
@@ -566,13 +569,14 @@ def _names_in(
                 if span.lastgroup == "string":
                     if _is_code_in_string(span, name, start, python):
                         linked = _is_linked_call(span, start, end, python)
-                        # in text, `put` may be the import or a function `put`
-                        for item in {function} if linked else {function, name}:
-                            if item in index.names:
-                                loose = source.page or not linked
-                                yield item, line, True, loose and item in index.shared
+                        # `put` may be the import or a function named `put`
+                        for item in {function, name} & index.names:
+                            loose = source.page or not linked
+                            yield item, line, True, loose and item in index.shared
                     continue
-                if name not in index.names or span.lastgroup is None:
+                if span.lastgroup is None:
+                    continue
+                if name not in index.names and span.lastgroup != "export":
                     continue
                 if span.lastgroup == "export":
                     if span.start() not in exports:
@@ -605,10 +609,13 @@ def _names_in(
                 if text.endswith(('".', "'."), 0, start):
                     continue  # a method of a string literal
             if name in aliases:
-                used = _CALLED.match(text, end) or text[start - 1] == "<"
-                loose = (source.page or shared) and not used
-                yield function, line, False, loose
-                continue
+                linked = _CALLED.match(text, end) or (
+                    not source.page and _ELEMENT.match(text, start - 1)
+                )
+                yield function, line, False, (source.page or shared) and not linked
+                if name not in index.names or text[start - 1] != ".":
+                    continue
+                shared = name in index.shared  # `store.put` is not the import
             if python and text[start - 1] == ".":
                 owner = _OWNER.search(text, max(0, start - 80), start)
                 if owner and _is_package(owner.group(1), imports, source.external):
@@ -799,10 +806,11 @@ def _is_linked_call(span: re.Match, start: int, end: int, python: bool) -> bool:
     """True for ``save`` in `${save(row)}` or f"{save(row)}".
 
     The parsers read this call as code and link it. With a quote or another brace
-    before the name it may be text, as in `${on ? '<b onclick="save()">' : ""}`.
+    before the name, or the "{" far away, it may be text, as in
+    `${on ? '<b onclick="save()">' : ""}`.
     """
     text, first = span.string, span.start()
-    brace = text.rfind("{", first, start)
+    brace = text.rfind("{", max(first, start - _MAX_IN_BRACES), start)
     if brace < 0 or not _CALLED.match(text, end):
         return False
     if not _UNQUOTED.fullmatch(text, brace + 1, start):

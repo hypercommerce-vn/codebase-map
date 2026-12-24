@@ -412,6 +412,10 @@ class TestSeveralFunctionsWithOneName:
             'import * as api from "./api.js";',
             "el.innerHTML = `${api.save()}`;",
         ),
+        "template that is none": (
+            'import { x } from "./api.js";',
+            "fill('${save()}');",
+        ),
         "passed on in a template": (
             'import { x } from "./api.js";',
             "el.innerHTML = `${later(save)}`;",
@@ -473,6 +477,7 @@ class TestSeveralFunctionsWithOneName:
             'send_task("api.save")',
             "run('python -c \"api.save()\"')",
             'render("{{ save(row) }}")',
+            'render("{save(row)}")',
             'render(f"{{save(row)}} {row}")',
             'print(f"{later(save)}")',
         ],
@@ -513,6 +518,17 @@ class TestSeveralFunctionsWithOneName:
         report = ask(tmp_path, files, "save")
         found = {m.node.id: (m.status, m.mentions["total"]) for m in report.matches}
         assert found == {"api.save": ("none_found", 0), "main.save": ("affected", 0)}
+
+    def test_a_renamed_type_is_no_component(self, tmp_path) -> None:
+        files = {
+            "ui.ts": "export class Row {}\nexport function x() {}\n",
+            "main.ts": 'import { Row as Base } from "./ui";\n'
+            "class Row {}\nfunction go() {\n  new Row();\n"
+            "  return load<Base>;\n}\n",
+        }
+        report = ask(tmp_path, files, "ui.Row")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.ts:5"]
 
     def test_a_renamed_component_is_explained(self, tmp_path) -> None:
         files = {
@@ -954,17 +970,54 @@ class TestImportedUnderAnotherName:
         assert_not_reassuring(report)
         assert places(report) == ["main.js:2"]
 
-    def test_a_function_that_has_the_other_name(self, tmp_path) -> None:
+    @pytest.mark.parametrize(
+        "use",
+        [
+            """el.innerHTML = '<b onclick="store.put()">';""",
+            "store.put(2);",
+            "later(store.put);",
+            "load().then(({ put }) => { el.innerHTML = `${put(2)}`; });",
+        ],
+    )
+    def test_a_function_that_has_the_other_name(self, tmp_path, use) -> None:
         files = {
             "api.js": "export function save() {}\n",
             "store.js": "export function put() {}\nexport function x() {}\n",
             "main.js": 'import { save as put } from "./api.js";\n'
-            'import { x } from "./store.js";\n'
-            """el.innerHTML = '<b onclick="store.put()">';\n""",
+            f'import * as store from "./store.js";\nput(1);\n{use}\n',
         }
         report = ask(tmp_path, files, "put")
         assert_not_reassuring(report)
-        assert places(report) == ["main.js:3"]
+        assert places(report) == ["main.js:4"]
+
+    @pytest.mark.parametrize("own", ["", "function save() {}\nsave();\n"])
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "export default put;",
+            "export default debounce(put, 1);",
+            "export { put as run };",
+            "module.exports = { onSave: put };",
+        ],
+    )
+    def test_exported_again(self, tmp_path, own, line) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": f'import {{ save as put }} from "./api.js";\n{own}{line}\n',
+            "app.js": 'import run from "./main.js";\nlater(run);\n',
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert f"main.js:{2 + own.count(chr(10))}" in places(report)
+
+    def test_a_template_with_many_calls(self, tmp_path) -> None:
+        """Each call looks for its own "{", which must not take ever longer."""
+        lib = "export function save() {}\nexport function x() {}\n"
+        text = "function save() {}\nel.innerHTML = `${x} { " + "save() " * 20_000
+        write(tmp_path, {"api.js": lib, "main.js": f"{text}`;\n"})
+        started = time.perf_counter()
+        build(tmp_path)
+        assert time.perf_counter() - started < 10
 
 
 class TestNamesInAList:
