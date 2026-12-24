@@ -45,7 +45,6 @@ TOO_LARGE = "too_large"  # listed, but not searched for names
 _PYTHON = (".py",)
 _MODULES = (".py", ".pyi", ".pyx")  # what `import` may find
 _SCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
-_TYPED = (".ts", ".tsx", ".mts", ".cts")
 _MARKUP = HTML_EXTENSIONS + (".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
 _MARKUP += (".jinja", ".j2", ".twig", ".erb", ".cshtml", ".razor", ".handlebars")
 _MARKUP += (".njk", ".pug", ".phtml")
@@ -636,11 +635,7 @@ def _names_in(
     read: Optional[ScriptText] = None  # what the parser makes of a script
 
     def is_linked(line: int, start: int, called: bool) -> bool:
-        """True where the parser makes an edge, or where the name is a type.
-
-        ``called`` is for a call or an element. Only a declaration is asked for
-        its types: `function run(row: Row) {`.
-        """
+        """True where the parser makes an edge; ``called``: a call or an element."""
         nonlocal read
         if python or not script:
             return called
@@ -649,10 +644,7 @@ def _names_in(
         column = start - lines[line - 1] - 1
         if called and read.is_searched(line, column):
             return True
-        if read.is_linked(line, column):
-            return True
-        typed = source.path.endswith(_TYPED) and read.in_signature(line)
-        return typed and not read.is_value(line, column)
+        return read.is_linked(line, column)
 
     for name, positions in places.items():
         for start in positions:
@@ -752,10 +744,12 @@ def _names_in(
                     # edges are those of the scripts and say nothing about it.
                     loose = True
                 else:
-                    called = bool(_CALLED.match(text, end)) or text[start - 1] == "<"
-                    if called and name in originals and _PART.match(text, start - 1):
-                        called = False
+                    called = bool(_CALLED.match(text, end))
                     if script:
+                        if _ELEMENT.match(text, start - 1) or (
+                            name not in originals and _PART.match(text, start - 1)
+                        ):
+                            called = True
                         loose = not is_linked(line, start, called)
                     else:
                         loose = not called and not in_file.is_header(line)

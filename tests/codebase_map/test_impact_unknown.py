@@ -704,7 +704,8 @@ class TestSeveralFunctionsWithOneName:
             "const App = {\n  get user(): User {\n    return new User();\n  },\n};\n",
         ],
     )
-    def test_a_type_in_a_declaration_is_no_use(self, tmp_path, code) -> None:
+    def test_a_type_in_a_declaration_counts_as_a_use(self, tmp_path, code) -> None:
+        """On purpose: what tells a type from a value hides a use when it is wrong."""
         lib = "export class User {}\nexport function x() {}\n"
         files = {
             "entity.ts": lib,
@@ -712,10 +713,104 @@ class TestSeveralFunctionsWithOneName:
             "app.ts": 'import { x } from "./model";\nx();\n',
             "main.ts": f'import {{ User }} from "./entity";\n{code}',
         }
-        assert ask(tmp_path, files, "model.User").status == "none_found"
+        line = 2 + code[: code.index("User")].count("\n")
+        report = ask(tmp_path, files, "model.User")
+        assert_not_reassuring(report)
+        assert f"main.ts:{line}" in places(report)
         report = ask(tmp_path, files, "entity.User")
         assert report.status == "affected"
-        assert places(report) == []
+        assert f"main.ts:{line}" in places(report)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const Go = ({\n  value,\n}: Props) =>"
+            " <List date={day(value)}><Icon />{format}</List>;\n",
+            "const Go = ({\n  value,\n}: Props) => <p>a: {format} {day(value)}</p>;\n",
+            "const go = (\n  n: number,\n): Fn => {"
+            " day(n); if (n<3) return format; };\n",
+            "const go = (\n  n: number,\n): Fn => n>3 ? format : day(n);\n",
+            "const go = (\n  n: number,\n  f = n>3 ? format : 0) => {\n  day(n);\n};\n",
+            "const go = (\n  n: number,\n) => ({ a: format, b: day(n) });\n",
+            "const go = (n: number) => (m: number) => n<m ? format : day(m);\n",
+            "const go = (n: number) => pick(n as Row, format, day(n));\n",
+            "const go = (n: number, cb = n>>1 ? format : 0) => day(n);\n",
+            "const f =\n  function (n: number) { day(n); if (n<3) return format; };\n",
+            "function go(n: number) { day(n); if (n<3) return format; }\n",
+            "function go(n: number, cb = n>0 ? format : 0) {\n  day(n);\n}\n",
+            "class A {\n  render() { day(1); return <ul><Row />{format}</ul>; }\n}\n",
+            # `format` right before "<" has no edge, nor has one that is compared
+            "const go = (n: number) => { day(n); if (n <format) return; };\n",
+            "function Go() {\n  day(1);\n  return <format<Row> a={1} />;\n}\n",
+        ],
+    )
+    def test_a_value_beside_types(self, tmp_path, code) -> None:
+        lib = "export function format() {}\n"
+        files = {
+            "dates.ts": lib,
+            "money.ts": lib,
+            "main.tsx": 'import { format as day } from "./dates";\n'
+            f'import {{ format }} from "./money";\n{code}',
+        }
+        report = ask(tmp_path, files, "money.format")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("format")].count("\n")
+        assert places(report) == [f"main.tsx:{line}"]
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "class A extends put {\n  a = save();\n}\n",
+            "class A {\n  @put\n  run() {\n    save();\n  }\n}\n",
+        ],
+    )
+    def test_an_edge_without_a_call(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.ts": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert report.status == "affected" and places(report) == []
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "function go() {\n  Put(1);\n  later(Put);\n}\n</script>\n",
+            "Put(1);\n\n</script>\n<Put />\n",
+        ],
+    )
+    def test_a_renamed_import_in_a_page(self, tmp_path, code) -> None:
+        """An edge of the page's script says nothing about its other uses."""
+        files = {
+            "api.js": "export function Save() {}\n",
+            "main.html": '<script type="module">\n'
+            f'import {{ Save as Put }} from "./api.js";\n{code}',
+        }
+        config = Config.auto_detect(write(tmp_path, files))
+        config.sources.append(SourceConfig(path=".", language="html"))
+        graph = GraphBuilder(config, use_cache=False).build()
+        report = QueryEngine(graph).impact_report("Save")
+        assert report.status == "affected"
+        assert places(report) == ["main.html:5" if "go" in code else "main.html:6"]
+
+    @pytest.mark.parametrize(
+        "use, is_linked", [("<Card a />", 1), ("<Card<Row> a />", 0)]
+    )
+    def test_a_component_with_type_arguments(self, tmp_path, use, is_linked) -> None:
+        """The parser links `<Card`, but not when a "<" follows the name."""
+        lib = "export function Card() {}\nexport function x() {}\n"
+        files = {
+            "b.tsx": lib,
+            "ui.tsx": lib,
+            "main.tsx": 'import { Card as Base } from "./b";\n'
+            'import { Card } from "./ui";\nfunction Go() {\n'
+            f"  return <Base>{use}</Base>;\n}}\n",
+        }
+        report = ask(tmp_path, files, "ui.Card")
+        assert report.status == ("affected" if is_linked else "unknown")
+        assert places(report) == ([] if is_linked else ["main.tsx:4"])
 
     @pytest.mark.parametrize("renamed", [True, False])
     def test_a_part_of_a_component(self, tmp_path, renamed) -> None:

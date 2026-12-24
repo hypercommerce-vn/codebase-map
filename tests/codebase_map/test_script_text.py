@@ -124,21 +124,28 @@ class TestSearched:
     def test_the_line_breaks_are_those_of_the_parser(self) -> None:
         text = ScriptText("run(1);\x0crun(2);\r\nfunction go(a = run(3)) {}")
         assert text.is_searched(2, 0) and not text.is_searched(3, 16)
-        assert text.in_signature(3) and not text.in_signature(2)
 
     def test_a_comment_belongs_to_its_own_line(self) -> None:
         text = ScriptText("go(); // run\nrun(1); make(1);")
         assert not any(text.is_searched(1, column) for column in range(5, 12))
 
-    def test_a_script_the_parser_gives_up_on_has_no_edges(self, monkeypatch) -> None:
-        def fail(*_) -> None:
-            raise ValueError
-
-        monkeypatch.setattr(TypeScriptParser, "_close_finished", fail)
-        text = ScriptText("run(1);\nfunction go() {}")
-        assert not text.is_searched(1, 0)
-        assert not text.in_signature(2) and not text.is_linked(2, 0)
-        assert text.is_value(2, 9)
+    @pytest.mark.parametrize(
+        "place",
+        [
+            "typescript_parser._FUNC_DECL",
+            "script_text.segments",
+            "script_text._CLASS_DECL",
+        ],
+    )
+    def test_a_script_that_cannot_be_followed_has_no_edges(
+        self, monkeypatch, place
+    ) -> None:
+        source = "run(1);\nclass A extends Base {}"
+        text = ScriptText(source)
+        assert text.is_searched(1, 0) and text.is_linked(2, 16)
+        monkeypatch.setattr(f"codebase_map.parsers.{place}", None)
+        text = ScriptText(source)
+        assert not text.is_searched(1, 0) and not text.is_linked(2, 16)
 
     @pytest.mark.parametrize("lines", [1, 58, 59, 60, 61])
     def test_a_long_list_of_parameters(self, lines) -> None:
@@ -164,6 +171,8 @@ class TestLinked:
                 True,
             ),
             ("@Base.of()\nclass A {\n}", True),
+            # one decorator among the arguments of another
+            ("@Base({\n  a: class {\n    @log b = 1;\n  },\n})\nclass A {\n}", True),
             ("class A {\n  @Base\n  a = 1;\n  run() {\n  }\n}", False),
             ("window.f = x => class A extends Base {};", True),
             ("const f = function () {}; class A extends Base {}", False),
@@ -176,127 +185,3 @@ class TestLinked:
         line = code.count("\n", 0, at) + 1
         column = at - (code.rfind("\n", 0, at) + 1)
         assert ScriptText(code).is_linked(line, column) is linked
-
-
-# `X` is part of a type
-TYPES = [
-    "function go(a: X, b = 1) {\n}",
-    "function go(a = 1, b?: X) {\n}",
-    "function go(a: string | X = foo) {\n}",
-    "function go(a: Map<string, X>) {\n}",
-    "function go(a: [Foo, X]) {\n}",
-    "function go({ a, b }: { a: Foo; b: X }) {\n}",
-    "function go(a?: (e: Foo) => X) {\n}",
-    "function go(a = (u: X) => 1) {\n}",
-    "function go(a = (b): X => b) {\n}",
-    "function go(a = b as X) {\n}",
-    "function go(a = new Map<string, X>()) {\n}",
-    "function go(a): Promise<X> {\n}",
-    "function go(a): a is X {\n}",
-    "function go<T extends X>(a: T) {\n}",
-    "export const go = (a: X) => {\n};",
-    "export const go = async (a = 1): Promise<X> => {\n};",
-    "const go: FC<X> = (a) => {\n};",
-    "const go = <T extends X>(a: T) => {\n};",
-    "const go = (a: Foo) => pick(a, a.b as X);",
-    "const go = () => { const a: X = 1; };",
-    "const go = (\n  a,\n): Promise<X> => {\n};",
-    "class A implements X {\n}",
-    "class A extends B<X> {\n}",
-    "class A extends B implements C, X {\n}",
-    "class A<T extends X> extends B<T> {\n}",
-    "class A {\n  run(private a: X): void {\n  }\n}",
-    "class A {\n  @Input() a: X;\n}",
-    "class A {\n  @Column({ type: 'a' }) a?: Foo | X;\n}",
-    "const go: X = function (a = 1) {\n};",
-    "const go =\n  function (a: X) {\n};",
-    "const go = function <T extends X>(a: T) {\n};",
-    "window.go = row => { const a: X = 1; };",
-    "window.go = (a: Foo) => pick(a, a.b as X);",
-    "window.go = (\n  a,\n): Promise<X> => {\n};",
-    "const App = {\n  get total(): X {\n  },\n};",
-    "const App = {\n  go: async (a = 1): Promise<X> => {\n  },\n};",
-    "const App = {\n  go: <T extends X>(a: T) => {\n  },\n};",
-]
-# `X` is a value
-NAMED = [
-    "function go(a = X) {\n}",
-    "function go(a: Foo, b: Bar = X) {\n}",
-    "function go(on: boolean, a = on ? 1 : X) {\n}",
-    "function go(a = { b: 1, c: X }) {\n}",
-    "function go(a = pick({ b: X })) {\n}",
-    "function go(a = [1, X]) {\n}",
-    "function go(a = () => X) {\n}",
-    "function go(a = (b: Foo): Bar => X) {\n}",
-    "function go({ a = X, b }: Foo) {\n}",
-    "function go(a = b ?? X) {\n}",
-    "function go(a = `${X}`) {\n}",
-    "function go(): void { return { a: X }; }",
-    "const go = (a: Foo): Bar => X;",
-    "const go = (a: Foo) => ({ b: X });",
-    "const go = (\n  a,\n  b = X) => {\n};",
-    "class A extends X.Row {\n}",
-    "class A extends mix({ a: X }) {\n}",
-    "class A<T extends Foo> extends mix(X) implements B {\n}",
-    "class A { static B = class extends X {};\n}",
-    "@Module({ a: [Foo, X] })\nclass A {\n}",
-    "class A {\n  @Input() a: Foo = X;\n}",
-    "class A {\n  @X\n  a = 1;\n}",
-    # after the signature, or beside it
-    "const go = (a: Foo): Bar => { b = (): Foo => 1; return { a: X }; };",
-    "const go = (b = function (): Foo { return { a: X }; }) => {\n};",
-    "const go = (a: Foo) => 1; [1, X];",
-    "class A implements Foo { a: Bar; } go([1, X]);",
-    "const go = function (a: Foo) { return X; };",
-    "const go = function (a: Foo): Bar { return X; };",
-    "window.go = row => X;",
-    "window.go = row => { return X; };",
-    "const App = { get total(): Foo { return X; } };",
-    "const App = { a: (b: Foo) => 1, c: X };",
-    "const App = { a(b: Foo) {}, c: X };",
-    "const App = { c: X, a(b: Foo) {} };",
-]
-
-
-class TestValueOrType:
-    @staticmethod
-    def _is_value(code: str) -> bool:
-        assert code.count("X") == 1
-        at = code.index("X")
-        line = code.count("\n", 0, at) + 1
-        text = ScriptText(code)
-        assert text.in_signature(line)
-        return text.is_value(line, at - (code.rfind("\n", 0, at) + 1))
-
-    @pytest.mark.parametrize("code", TYPES)
-    def test_types(self, code) -> None:
-        assert not self._is_value(code)
-
-    @pytest.mark.parametrize("code", NAMED)
-    def test_values(self, code) -> None:
-        assert self._is_value(code)
-
-    # HC-AI | ticket: FDD-TOOL-CODEMAP
-    @pytest.mark.parametrize(
-        "form",
-        [
-            "const go = function (",
-            "const go = async function* named(",
-            "window.go = function (",
-            "const App = {\n  go: function (",
-            "const App = {\n  go(",
-            "const App = {\n  async go(",
-            "const App = { a() {}, go(",
-        ],
-    )
-    def test_a_function_value_is_judged_like_a_function(self, form) -> None:
-        plain = "function go("
-        for codes, is_value in ((TYPES, False), (NAMED, True)):
-            codes = [code for code in codes if code.startswith(plain)]
-            assert len(codes) > 9
-            for code in codes:
-                code = form + code[len(plain) :] + "\n};"
-                assert self._is_value(code) is is_value, code
-
-    def test_a_signature_beyond_the_limit_counts_as_a_value(self) -> None:
-        assert self._is_value("function go(" + "a, " * 300 + "b: Foo, X) {\n}")
