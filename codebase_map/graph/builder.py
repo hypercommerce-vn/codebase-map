@@ -27,7 +27,12 @@ from codebase_map.graph.mentions import (
 )
 from codebase_map.graph.models import Edge, EdgeType, Graph, Node
 from codebase_map.parsers.base import BaseParser, decode_source
-from codebase_map.parsers.html_parser import HtmlParser, is_codebase_map_export
+from codebase_map.parsers.html_parser import (
+    HTML_EXTENSIONS,
+    HtmlParser,
+    is_codebase_map_export,
+    split_page,
+)
 from codebase_map.parsers.python_parser import PythonParser
 from codebase_map.parsers.typescript_parser import TypeScriptParser
 
@@ -437,6 +442,11 @@ class GraphBuilder:
         for text in others:
             if not text.path.endswith(_PY_EXTENSION):
                 names.add_imports(parser.imports_of(text.text, text.path))
+        for text in self._texts.values():
+            if text.parsed and text.path.endswith(HTML_EXTENSIONS):
+                # scripts the page parser leaves out: `type="text/typescript"`
+                markup = split_page(text.text)[1]
+                names.add_imports(parser.imports_of(markup, text.path))
         texts = {**self._texts, **{text.path: text for text in others}}
         for path, table in names.imports.items():
             text = texts.get(path)

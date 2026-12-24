@@ -384,6 +384,107 @@ class TestImpact:
         assert [match.mentions["total"] for match in (start, stop)] == [0, 0]
         assert analyzer.report("never").status == "none_found"
 
+    # Each has a use of `save` from api.js next to a `save` of its own, or hides it
+    API = "export function save() {}\nexport function other() {}\n"
+    SAME_ANSWER = {
+        "method of an object": (
+            'import { other } from "./api.js";\n'
+            "function save() {}\n"
+            "function submit() { save(); api.save(); }\n",
+            "unknown",
+        ),
+        "method outside functions": (
+            'import * as api from "./api.js";\n'
+            "function save() {}\n"
+            "save();\n"
+            "api.save();\n",
+            "unknown",
+        ),
+        "nested function of the same name": (
+            'import { save } from "./api.js";\n'
+            "function dialog() {\n"
+            "  function save() {}\n"
+            "}\n"
+            "save();\n",
+            "affected",
+        ),
+        "comment opener in a string": (
+            'import * as api from "./api.js";\n'
+            'text.replace("<!--", "");\n'
+            "button.onclick = api.save;\n"
+            'text.replace("-->", "");\n',
+            "unknown",
+        ),
+        "no use": (
+            'import { other } from "./api.js";\n'
+            "const row = { save: 1 }; // save it\n",
+            "none_found",
+        ),
+    }
+
+    @pytest.mark.parametrize("case", SAME_ANSWER)
+    def test_same_answer_as_for_a_script(self, project: Path, case: str) -> None:
+        code, status = self.SAME_ANSWER[case]
+        answers = []
+        for name, text in (
+            ("main.js", code),
+            ("main.html", f'<script type="module">{code}</script>'),
+        ):
+            analyzer = self._analyzer(project, {"api.js": self.API, name: text})
+            [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
+            places = [place.split(":")[1] for place in match.mentions["at"]]
+            answers.append((match.status, len(match.module_level), places))
+            (project / name).unlink()
+        assert answers[0] == answers[1]
+        assert answers[1][0] == status
+
+    @pytest.mark.parametrize(
+        "markup", ['<button onclick="api.save()">', "<b>{{ save(row) }}</b>"]
+    )
+    def test_markup_may_mean_another_function(self, project: Path, markup: str) -> None:
+        page = (
+            f"{markup}\n"
+            '<script type="module">\n'
+            'import { other } from "./api.js";\n'
+            "function save() {}\n"
+            "save();\n"
+            "</script>\n"
+        )
+        analyzer = self._analyzer(project, {"api.js": self.API, "a.html": page})
+
+        [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
+        assert (match.status, match.mentions["at"]) == ("unknown", ["a.html:1"])
+
+    def test_scripts_of_one_page(self, project: Path) -> None:
+        page = (
+            "<script>\nfunction save() {}\nfunction init() {}\n</script>\n"
+            '<script type="module">\n'
+            'import { save } from "./api.js";\n'
+            "function init() {}\n"
+            "function start() { init(); }\n"
+            "save();\n"
+            "</script>\n"
+        )
+        analyzer = self._analyzer(project, {"api.js": self.API, "a.html": page})
+
+        found = {m.node.id: m.module_level for m in analyzer.report("save").matches}
+        assert found == {"api.save": ["a.html"], "a.html.save": []}
+        [init] = analyzer.report("init").matches
+        assert (init.affected, init.mentions["total"]) == (["a.html.start"], 0)
+
+    def test_import_in_a_script_that_is_not_read(self, project: Path) -> None:
+        page = (
+            '<script type="text/typescript">\n'
+            'import Form from "./form.js";\n'
+            "Form();\n"
+            "</script>\n"
+            '<script type="module">\nimport { other } from "./form.js";\n</script>\n'
+        )
+        form = "export default function CustomerForm() {}\nexport function other() {}\n"
+        analyzer = self._analyzer(project, {"form.js": form, "a.html": page})
+
+        assert analyzer.report("CustomerForm").status == "unknown"
+
     def test_same_name_in_two_pages(self, project: Path) -> None:
         page = "<script>\nfunction draw() {}\ndraw();\n</script>\n"
         analyzer = self._analyzer(project, {"a.html": page, "b.html": page})

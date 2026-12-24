@@ -21,7 +21,7 @@ import hashlib
 import os
 import re
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -29,7 +29,7 @@ from codebase_map.config import DEFAULT_EXCLUDE_DIRS, Config
 from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
-from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content
+from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -288,13 +288,6 @@ _SCRIPT_TOKENS = re.compile(
 _MARKUP_TOKENS = re.compile(
     rf"(?=[</\n])(?:<!--.*?-->|\n[ \t]*//[^\n]*|{_BLOCK_COMMENT})", re.DOTALL
 )
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-# In a page CBM read, the imports of its scripts are known as well
-_PAGE_TOKENS = re.compile(
-    rf"(?=[</\n])(?:<!--.*?-->|\n[ \t]*//[^\n]*|{_BLOCK_COMMENT}"
-    r"|(?P<import>\n[ \t]*import\b[^;'\"()<>]*['\"][^'\"\n]*['\"]))",
-    re.DOTALL,
-)
 _OTHER_TOKENS = re.compile(
     rf"(?=[</\#])(?:<!--.*?-->|{_COMMENT}"
     # "#" comments of Ruby, PHP and Elixir; "#[" and "#{" are code there
@@ -347,11 +340,12 @@ def find_mentions(
     values: set[str] = set()
     for source in texts:
         in_file = _FileIndex(index, source)
-        for name, line, weak, loose in _names_in(source, index, in_file, values):
-            if not loose and in_file.explains(name, line):
-                continue
-            rank = 2 if weak else int(not source.parsed)
-            found.setdefault(name, set()).add((rank, source.path, line))
+        for part in _parts(source):
+            for name, line, weak, loose in _names_in(part, index, in_file, values):
+                if not loose and in_file.explains(name, line):
+                    continue
+                rank = 2 if weak else int(not source.parsed)
+                found.setdefault(name, set()).add((rank, source.path, line))
     result: dict[str, dict[str, Any]] = {}
     for name in sorted(found):
         best: dict[tuple[str, int], int] = {}  # one entry per line
@@ -363,6 +357,23 @@ def find_mentions(
             "at": [f"{path}:{line}" for _, path, line in places[:MAX_PLACES]],
         }
     return result, values
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _parts(source: SourceText) -> list[SourceText]:
+    """The scripts of a page CBM read, each as a script, and then its markup.
+
+    Any other file is one part.
+    """
+    if not _is_read_page(source):
+        return [source]
+    scripts, markup = split_page(source.text)
+    parts = [replace(source, path=f"{source.path}.js", text=text) for text in scripts]
+    return [*parts, replace(source, text=markup)]
+
+
+def _is_read_page(source: SourceText) -> bool:
+    return source.parsed and source.path.endswith(HTML_EXTENSIONS)
 
 
 class _GraphIndex:
@@ -513,8 +524,6 @@ def _names_in(
     else:
         markup = source.path.endswith(_MARKUP)
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
-        if source.parsed and source.path.endswith(HTML_EXTENSIONS):
-            tokens = _PAGE_TOKENS
     spans = [s for s in tokens.finditer(_closed(text)) if s.lastgroup != "regex"]
     starts = [span.start() for span in spans]
     definitions = set(in_file.definitions)
@@ -567,10 +576,10 @@ def _names_in(
                     ):
                         yield name, line, False, False
                     continue
-            if (name, line) in definitions:
-                definitions.discard((name, line))
-                continue
             if python or script:
+                if (name, line) in definitions:
+                    definitions.discard((name, line))
+                    continue
                 if _is_binding(text, start, end, python):
                     if not (name in index.setters and text[start - 1] == "."):
                         continue
@@ -589,6 +598,10 @@ def _names_in(
             loose = False
             if name in index.shared:
                 if script and text[start - 1] == ".":
+                    loose = True
+                elif _is_read_page(source):
+                    # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
+                    # edges are those of the scripts and say nothing about it.
                     loose = True
                 elif not _CALLED.match(text, end) and text[start - 1] != "<":
                     loose = not in_file.is_header(line)

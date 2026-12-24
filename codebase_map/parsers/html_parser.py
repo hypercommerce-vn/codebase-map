@@ -129,6 +129,7 @@ class HtmlParser(TypeScriptParser):
         source = source.replace("\r\n", "\n").replace("\r", "\n")
         nodes: list[Node] = []
         edges: list[Edge] = []
+        imported: list[Edge] = []  # calls of what the script itself imports
         minified: dict[str, int] = {}
         code, code_line = "", 1  # the page's scripts, each on its own lines
         for first_line, body in _inline_scripts(source):
@@ -141,7 +142,12 @@ class HtmlParser(TypeScriptParser):
                     minified[node.id] = node.line_start
                 else:
                     nodes.append(node)
-            edges.extend(edge for edge in found[1] if edge.source not in minified)
+            names = {
+                name for edge in found[1] for name in edge.metadata.get("names", ())
+            }
+            for edge in found[1]:
+                if edge.source not in minified:
+                    (imported if edge.target in names else edges).append(edge)
         if minified:
             where = ", ".join(map(str, sorted(set(minified.values()))))
             print(f"[WARN] {file_path}: skipped minified functions on line {where}")
@@ -151,7 +157,8 @@ class HtmlParser(TypeScriptParser):
         )
         for node in nodes:
             node.metadata["body_hash"] = hashes[node.id]
-        return nodes, self._link_page_calls(nodes, edges)
+        # The builder follows imports to their file, before the page's functions
+        return nodes, imported + self._link_page_calls(nodes, edges)
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
         """Imports of the page's scripts; its markup counts as runtime code.
@@ -202,10 +209,32 @@ class HtmlParser(TypeScriptParser):
         return LayerType.UTIL if layer is LayerType.UNKNOWN else layer
 
 
+def split_page(source: str) -> tuple[list[str], str]:
+    """The text of every inline script, and the page without them.
+
+    All keep the line numbers of the page.
+    """
+    scripts: list[str] = []
+    markup = ""
+    position = 0
+    for start, end in _script_spans(source):
+        scripts.append("\n" * source.count("\n", 0, start) + source[start:end])
+        markup += source[position:start] + "\n" * source.count("\n", start, end)
+        position = end
+    return scripts, markup + source[position:]
+
+
 def _inline_scripts(source: str) -> list[tuple[int, str]]:
     """(line in the page, text) of every inline JavaScript element."""
-    scripts: list[tuple[int, str]] = []
-    line, counted = 1, 0
+    return [
+        (source.count("\n", 0, start) + 1, source[start:end])
+        for start, end in _script_spans(source)
+    ]
+
+
+def _script_spans(source: str) -> list[tuple[int, int]]:
+    """Where the text of every inline JavaScript element starts and ends."""
+    spans: list[tuple[int, int]] = []
     position = 0
     while markup := _MARKUP.search(source, position):
         if markup["tag"] is None:
@@ -221,11 +250,9 @@ def _inline_scripts(source: str) -> list[tuple[int, str]]:
         end = _TEXT_END[tag].search(source, position).start()
         kind = attrs.get("type", "").split(";")[0].strip().lower()
         if tag == "script" and "src" not in attrs and kind in _JS_TYPES:
-            line += source.count("\n", counted, position)
-            counted = position
-            scripts.append((line, source[position:end]))
+            spans.append((position, end))
         position = end
-    return scripts
+    return spans
 
 
 def _read_attributes(source: str, position: int) -> tuple[dict[str, str], int]:
