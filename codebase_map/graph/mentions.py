@@ -283,9 +283,18 @@ _SCRIPT_TOKENS = re.compile(
     r"|module\.exports\s*=\s*(?:\{[^{}()]*\}|[\w$]+[ \t]*;?[ \t]*$)"
     r"|(?:module\.)?exports\.(?P<cjs>[\w$]+)\s*=\s*(?P=cjs)[ \t]*;?[ \t]*$"
     r"|export\s+default\s+(?:[\w$]+[ \t]*;?[ \t]*$|[\w$.]+\s*\(\s*[\w$]+\s*[,)])))"
-    rf"|(?P<string>{_QUOTED}|`(?:[^`\\]|\\.)*`))",
+    # a template literal: a string, or "`" alone when it has code in it
+    rf"|(?P<string>{_QUOTED}|`(?:[^`\\$]|\\.|\$(?!\{{))*`)|(?P<template>`))",
     re.DOTALL | re.MULTILINE,
 )
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+_TEMPLATE_STOP = re.compile(r"\\.|`|\$\{", re.DOTALL)
+_TEMPLATE_CODE = re.compile(
+    rf"(?=[/\"'`{{}}])(?:{_COMMENT}|(?P<regex>{_VALUE_AHEAD}{_REGEX})"
+    rf"|(?P<string>{_QUOTED})|(?P<mark>[`{{}}]))",
+    re.DOTALL,
+)
+_ANY_TEMPLATE = re.compile(r"`(?:[^`\\]|\\.)*`", re.DOTALL)
 # In a page "//" is mostly text or a URL: it is a comment when it starts its line
 _MARKUP_TOKENS = re.compile(
     rf"(?=[</\n])(?:<!--.*?-->|\n[ \t]*//[^\n]*|{_BLOCK_COMMENT})", re.DOTALL
@@ -321,8 +330,22 @@ _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # A component in JSX that the parser links; not `Map<Row>` or `<Row.Cell />`
 _ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z][\w$]*(?:[\s/>]|$))")
-_MAX_IN_BRACES = 200  # how far back the "{" of `${...}` is looked for
+_MAX_IN_BRACES = 200  # how far back the "{" of f"{...}" is looked for
 _UNQUOTED = re.compile(r"[^{}\"'`]*")
+# What stands before a value in code: `return api.`, `f = api.`, `run(1, api.`
+_MEMBER_VALUE = re.compile(
+    r"(?:\breturn\s+|(?<![=!<>])=\s*|[\w$]\((?:[^()\n]*,)?\s*)(?:[\w$]+\.)+$"
+)
+_VALUE = re.compile(r"(?:\breturn\s+|\s=\s+)$")
+_VALUE_ENDS = re.compile(r"\s*(?:;|[\"'`]|$)")
+# What stands around a string that is part of an expression, not a docstring
+_BEFORE_VALUE = tuple("([{,=+%\\")
+_AFTER_VALUE = tuple(",)]}.+%")
+_QUOTE = re.compile("[\"']")
+# After a name in a list of parameters or a pattern: `{ put } =`, `(put, a) => {`
+_LIST_ENDS = re.compile(
+    r"(?=\s*[?:,)}\]])(?:[^;()]|\([^()]{0,300}\)){0,300}?[)}\]]\s*(?:=(?!=)|\{|:)"
+)
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
 _DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
 
@@ -531,14 +554,15 @@ def _names_in(
 
     python = source.path.endswith(_PYTHON)
     script = source.path.endswith(_SCRIPT)
+    templates: list[list[int]] = []
     if python:
-        tokens = _PYTHON_TOKENS
+        spans = _python_spans(_closed(text))
     elif script:
-        tokens = _SCRIPT_TOKENS
+        spans, templates = _script_spans(_closed(text))
     else:
         markup = source.path.endswith(_MARKUP)
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
-    spans = [s for s in tokens.finditer(_closed(text)) if s.lastgroup != "regex"]
+        spans = list(tokens.finditer(_closed(text)))
     starts = [span.start() for span in spans]
     definitions = in_file.definitions  # each is skipped once, in any part of a page
     # In Python a bare name is a variable of its own unless the file defines or
@@ -550,11 +574,25 @@ def _names_in(
             if span.lastgroup == "import":
                 imports.update(_python_imports(span.group()))
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def span_at(start: int) -> Any:
+        at = bisect_right(starts, start) - 1
+        return spans[at] if at >= 0 and start < spans[at].end() else None
+
+    def is_hidden(name: str) -> bool:
+        """True when an import may not be what ``name`` stands for everywhere."""
+        for start in places[name]:
+            span = span_at(start)
+            if span is None or span.lastgroup != "import":
+                if _may_bind(text, start, start + len(name)):
+                    return True
+        return False
+
     for name, positions in places.items():
+        hidden = name in aliases and name in index.names and is_hidden(name)
         for start in positions:
             end = start + len(name)
-            at = bisect_right(starts, start) - 1
-            span = spans[at] if at >= 0 and start < spans[at].end() else None
+            span = span_at(start)
             line = bisect_left(lines, start)
             if name in modules and modules[name] not in values:
                 if _is_value(text, start, end, span, python):
@@ -568,7 +606,7 @@ def _names_in(
             if span is not None:
                 if span.lastgroup == "string":
                     if _is_code_in_string(span, name, start, python):
-                        linked = _is_linked_call(span, start, end, python)
+                        linked = python and _is_linked_call(span, start, end)
                         # `put` may be the import or a function named `put`
                         for item in {function, name} & index.names:
                             loose = source.page or not linked
@@ -608,13 +646,16 @@ def _names_in(
                         continue
                 if text.endswith(('".', "'."), 0, start):
                     continue  # a method of a string literal
+            # A page may have several scripts, each with its own `save`
+            in_template = source.page and _is_inside(templates, start)
             if name in aliases:
                 linked = _CALLED.match(text, end) or (
                     not source.page and _ELEMENT.match(text, start - 1)
                 )
-                yield function, line, False, (source.page or shared) and not linked
+                loose = (source.page or shared) and not linked
+                yield function, line, False, loose or (in_template and shared)
                 member = text[start - 1] == "." and text[start - 3 : start] != "..."
-                if name not in index.names or not member:
+                if name not in index.names or not (member or hidden or in_template):
                     continue
                 shared = name in index.shared  # `store.put` is not the import
             if python and text[start - 1] == ".":
@@ -626,7 +667,7 @@ def _names_in(
                     continue
             loose = False
             if shared:
-                if script and text[start - 1] == ".":
+                if in_template or (script and text[start - 1] == "."):
                     loose = True
                 elif source.page and not script:
                     # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
@@ -635,6 +676,145 @@ def _names_in(
                 elif not _CALLED.match(text, end) and text[start - 1] != "<":
                     loose = not in_file.is_header(line)
             yield name, line, False, loose
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+@dataclass
+class _TemplateText:
+    """Text in a template literal, from "`" or "}" to "${" or "`".
+
+    It is used like the match of a string. ``group`` is the whole literal, which
+    says whether this is markup or prose.
+    """
+
+    string: str
+    begin: int
+    stop: int
+    template: list[int]  # where the literal starts and ends
+    lastgroup: str = "string"
+
+    def start(self) -> int:
+        return self.begin
+
+    def end(self) -> int:
+        return self.stop
+
+    def group(self) -> str:
+        return self.string[self.template[0] : self.template[1]]
+
+
+def _script_spans(text: str) -> tuple[list[Any], list[list[int]]]:
+    """The tokens of a script, and where template literals with code in them are.
+
+    The text of such a literal is a string and what is in `${...}` is code, which
+    may hold strings and other templates.
+    """
+    spans: list[Any] = []
+    templates: list[list[int]] = []
+    closed = True  # until a template has no end; then "`" is paired with the next
+    position = 0
+    while position is not None:
+        tokens = _SCRIPT_TOKENS.finditer(text, position)
+        position = None
+        for token in tokens:
+            if token.lastgroup == "template":
+                inner = _template_spans(text, token.start()) if closed else []
+                closed = bool(inner)
+                if inner:
+                    templates.append(inner[0].template)
+                    spans += inner
+                    position = inner[-1].end()
+                    break
+                whole = _ANY_TEMPLATE.match(text, token.start())
+                if whole:
+                    start, position = whole.span()
+                    spans.append(
+                        _TemplateText(text, start, position, [start, position])
+                    )
+                    break
+            elif token.lastgroup != "regex":
+                spans.append(token)
+    return spans, templates
+
+
+def _template_spans(text: str, start: int) -> list[Any]:
+    """The texts, strings and comments of the template literal at ``start``.
+
+    The last one ends where the literal does. Empty when it has no end.
+    """
+    spans: list[Any] = []
+    template = [start, start]
+    outer: list[tuple[list[int], int]] = []  # the literals around, with the
+    braces = 0  # number of "{" that are open in their `${`
+    begin, position, in_text = start, start + 1, True
+    while True:
+        pattern = _TEMPLATE_STOP if in_text else _TEMPLATE_CODE
+        token = pattern.search(text, position)
+        if token is None:
+            return []
+        position = token.end()
+        mark = token.group()
+        if in_text:
+            if mark[0] == "\\":
+                continue
+            spans.append(_TemplateText(text, begin, position, template))
+            in_text = False
+            if mark == "`":
+                template[1] = position
+                if not outer:
+                    return spans
+                template, braces = outer.pop()
+            else:
+                braces = 0
+        elif token.lastgroup == "mark":
+            if mark == "`":
+                outer.append((template, braces))
+                template = [token.start(), position]
+            elif mark == "{" or braces:
+                braces += 1 if mark == "{" else -1
+                continue
+            begin, in_text = token.start(), True
+        elif token.lastgroup != "regex":
+            spans.append(token)
+
+
+def _is_inside(ranges: list[list[int]], position: int) -> bool:
+    at = bisect_right(ranges, position, key=lambda item: item[0]) - 1
+    return at >= 0 and position < ranges[at][1]
+
+
+def _python_spans(text: str) -> list[re.Match]:
+    """The tokens of a Python file.
+
+    A string that starts its line is a docstring, which names no use, unless it is
+    part of an expression: an argument, a value in a dict, something to strip().
+    """
+    spans = []
+    for span in _PYTHON_TOKENS.finditer(text):
+        if span.lastgroup is None and text[span.start()] == "\n":
+            before, after = span.start(), span.end()
+            while before and text[before - 1].isspace():
+                before -= 1
+            while text[after : after + 1].isspace():
+                after += 1
+            if text.endswith(_BEFORE_VALUE, 0, before) or text.startswith(
+                _AFTER_VALUE, after
+            ):
+                quote = _QUOTE.search(text, span.start())
+                span = _PYTHON_TOKENS.match(text, quote.start())
+        spans.append(span)
+    return spans
+
+
+def _may_bind(text: str, start: int, end: int) -> bool:
+    """True when the name may be a variable or a parameter that is made here."""
+    if text[start - 1] == "." and not text.endswith("...", 0, start):
+        return False
+    return bool(
+        _DECLARES.search(text[max(0, start - 24) : start])
+        or _ASSIGNED.match(text, end)
+        or _LIST_ENDS.match(text, end)
+    )
 
 
 def _closed(text: str) -> str:
@@ -787,7 +967,8 @@ def _is_code_in_string(span: re.Match, name: str, start: int, python: bool) -> b
     """True when a name in a string literal looks like code rather than prose.
 
     That is: the end of a dotted or slashed name (``"app.tasks.send"``), a call
-    (``"save()"``), or code in a template (``${save}``, ``<a onclick=``).
+    (``"save()"``), code in a template (``${save}``, ``<a onclick=``), or a value
+    in a statement (``"return api.save"``). ``"see package.json"`` is prose.
     """
     text = span.string
     if text.startswith("(", start + len(name)):
@@ -797,18 +978,22 @@ def _is_code_in_string(span: re.Match, name: str, start: int, python: bool) -> b
     body = span.group().strip("\"'`")
     if not python and ("<" in body or "\n" in body):
         return True
+    before = text[max(span.start() + 1, start - 80) : start]
+    if _MEMBER_VALUE.search(before) or (
+        _VALUE.search(before) and _VALUE_ENDS.match(text, start + len(name))
+    ):
+        return True
     if not body.endswith((name, f"{name}()")) or re.search(r"\s", body):
         return False
     return not (python and _is_python_key(span))
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
-def _is_linked_call(span: re.Match, start: int, end: int, python: bool) -> bool:
-    """True for ``save`` in `${save(row)}` or f"{save(row)}".
+def _is_linked_call(span: re.Match, start: int, end: int) -> bool:
+    """True for ``save`` in f"{save(row)}", which the parser reads as code.
 
-    The parsers read this call as code and link it. With a quote or another brace
-    before the name, or the "{" far away, it may be text, as in
-    `${on ? '<b onclick="save()">' : ""}`.
+    With a quote or another brace before the name, or the "{" far away, it may be
+    text, as in f"{on and '<b onclick=save()>'}".
     """
     text, first = span.string, span.start()
     brace = text.rfind("{", max(first, start - _MAX_IN_BRACES), start)
@@ -816,11 +1001,8 @@ def _is_linked_call(span: re.Match, start: int, end: int, python: bool) -> bool:
         return False
     if not _UNQUOTED.fullmatch(text, brace + 1, start):
         return False
-    if python:
-        prefix = _F_STRING.search(text[max(0, first - 3) : first])
-        return prefix is not None and text[brace - 1] != "{"
-    opened = text[brace - 1] == "$" and text[brace - 2] != "\\"
-    return text[first] == "`" and opened and text[start - 1] != "."
+    prefix = _F_STRING.search(text[max(0, first - 3) : first])
+    return prefix is not None and text[brace - 1] != "{"
 
 
 def _is_python_key(match: re.Match) -> bool:

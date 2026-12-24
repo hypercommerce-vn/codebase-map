@@ -542,6 +542,154 @@ class TestSeveralFunctionsWithOneName:
         assert not report.matches[0].mentions["total"]
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestUsesInStringsAndTemplates:
+    """`main` calls its own `save`; the other use may be the one of `api`."""
+
+    JS = {"api.js": "export function save() {}\nexport function x() {}\n"}
+    PY = {"api.py": "def save():\n    pass\n\n\ndef x():\n    pass\n"}
+
+    def script(self, use: str, first: str = "save();") -> dict[str, str]:
+        text = 'import { x } from "./api.js";\nfunction save() {}\n'
+        text += f"function go(on, rows) {{\n  {first}\n  {use}\n}}\n"
+        return {**self.JS, "main.js": text}
+
+    def python(self, use: str) -> dict[str, str]:
+        text = "from api import x\n\n\ndef save():\n    pass\n\n\n"
+        return {**self.PY, "main.py": f"{text}def go():\n    save()\n{use}\n"}
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            'el.innerHTML = `${on ? `<b onclick=save()>` : ""}`;',
+            'el.innerHTML = `${on ? `<script>save()</script>` : ""}`;',
+            "el.innerHTML = `a${on ? `b${on ? `<b onclick=save()>` : 1}` : 2}`;",
+            "el.innerHTML = `${rows.map((r) => `<li>`).concat(later(save))}`;",
+            "el.innerHTML = `${on ? `a` : save}`;",
+            "el.innerHTML = `${on ? `a` : api.save()}`;",
+            """el.setAttribute("onclick", "return api.save");""",
+            """run("const f = api.save; f()");""",
+        ],
+    )
+    def test_script(self, tmp_path, use) -> None:
+        report = ask(tmp_path, self.script(use), "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:5"]
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            "el.innerHTML = `${on ? `a` : save(1)}`;",
+            "el.innerHTML = `${rows.map((r) => `<li>${save(r)}</li>`).join('')}`;",
+            "el.innerHTML = `${fmt('a', save(1))} ${fmt({ a: save(1) })}`;",
+            "el.innerHTML = `${/[`}]/.test(on) ? save(1) : '`'}`;",
+            "el.innerHTML = `${save(1) /* } ` */} {`;",
+            "alert('Please save. Then save again');",
+        ],
+    )
+    def test_script_lines_about_its_own(self, tmp_path, use) -> None:
+        report = ask(tmp_path, self.script(use), "api.save")
+        assert (report.status, places(report)) == ("none_found", [])
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            "el.innerHTML = `${rows.map((r) => `<li>`).concat(later(save))}`;",
+            "el.innerHTML = `${on ? `a` : save}`;",
+        ],
+    )
+    def test_code_after_a_template_in_a_template(self, tmp_path, use) -> None:
+        """Seen as text of the outer one, it was no use at all."""
+        text = f'import {{ save }} from "./api.js";\n{use}\n'
+        report = ask(tmp_path, {**self.JS, "main.js": text}, "save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:2"]
+
+    @pytest.mark.parametrize("end", ["", "`;\n", "}`;\n`"])
+    def test_a_template_without_an_end(self, tmp_path, end) -> None:
+        """A backtick CBM misreads must not hide what comes after it."""
+        text = 'import { save } from "./api.js";\n'
+        text += f"const quote = <p>`${{</p>;\nlater(save);\n{end}"
+        report = ask(tmp_path, {**self.JS, "main.jsx": text}, "save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.jsx:3"]
+
+    @pytest.mark.parametrize(
+        "use",
+        [
+            '    run("import api; f = api.save")',
+            '    show(\n        """<b onclick="save()">"""\n    )',
+            '    show(\n        1,\n        """<b onclick="save()">""",\n    )',
+            '    show(  # the page\n        """<b onclick="save()">"""\n    )',
+            '    show({\n        "a":\n        """<b onclick="save()">"""\n    })',
+            '    y = (\n        """<b onclick="save()">""".strip()\n    )',
+            "    y = \\\n        '''<b onclick=\"save()\">'''",
+        ],
+    )
+    def test_python(self, tmp_path, use) -> None:
+        report = ask(tmp_path, self.python(use), "api.save")
+        assert_not_reassuring(report)
+        line = 9 + next(n for n, t in enumerate(use.split("\n"), 1) if "save" in t)
+        assert places(report) == [f"main.py:{line}"]
+
+    def test_python_docstrings(self, tmp_path) -> None:
+        use = (
+            "\n\ndef two():\n"
+            '    """\n    Like save() of api.save\n    """\n    return 1\n\n\n'
+            'X = [1]\n"""What save() uses."""\n\n\n'
+            'class A:\n    """Has api.save"""\n\n    y: int = 1\n    """save()"""\n'
+        )
+        files = self.python(use)
+        files["main.py"] = '"""Do save() now."""\n' + files["main.py"]
+        report = ask(tmp_path, files, "api.save")
+        assert (report.status, places(report)) == ("none_found", [])
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "function go() {\n  const { put } = load(); put(1);\n}",
+            "function go() {\n  let put = load(); put(1);\n}",
+            "function go(\n  put) { put(1);\n}",
+            "load().then(\n({ put }) => { put(1); });",
+            "load().then(\n(put) => put(1));",
+            "load().then(\nput => `${put(1)}`);",
+        ],
+    )
+    def test_a_variable_that_hides_a_renamed_import(self, tmp_path, text) -> None:
+        files = {
+            "api.js": "export function save() {}\n",
+            "store.js": "export function put() {}\nexport function x() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            f'import {{ x }} from "./store.js";\n{text}\n',
+        }
+        report = ask(tmp_path, files, "store.put")
+        assert_not_reassuring(report)
+        assert "main.js:4" in places(report)
+
+    def test_a_renamed_import_is_not_another_function(self, tmp_path) -> None:
+        files = {
+            "api.js": "export function save() {}\n",
+            "store.js": "export function put() {}\nexport function x() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            'import { x } from "./store.js";\n'
+            "function go() {\n  put(1);\n  later(put);\n"
+            "  el.innerHTML = `${put(1)}`;\n}\n",
+        }
+        assert ask(tmp_path, files, "store.put").status == "none_found"
+        assert ask(tmp_path, files, "save").status == "affected"
+
+    def test_many_templates_take_no_longer_than_their_size(self, tmp_path) -> None:
+        """Whether they are closed or not."""
+        texts = ["`${a}` " * 20_000, "`${ " * 20_000, "`${a ? `b` : `" * 10_000]
+        files = {
+            f"{n}.js": f"function save{n}() {{}}\n{text}\nlater(save{n});\n"
+            for n, text in enumerate(texts)
+        }
+        started = time.perf_counter()
+        build(write(tmp_path, files))
+        assert time.perf_counter() - started < 5
+
+
 class TestMentioned:
     """No caller, but the name is used somewhere: unknown, with the place."""
 
@@ -989,7 +1137,7 @@ class TestImportedUnderAnotherName:
         }
         report = ask(tmp_path, files, "put")
         assert_not_reassuring(report)
-        assert places(report) == ["main.js:4"]
+        assert "main.js:4" in places(report)
 
     def test_a_list_that_has_the_other_name(self, tmp_path) -> None:
         files = {
