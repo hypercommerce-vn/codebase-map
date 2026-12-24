@@ -472,6 +472,92 @@ class TestSeveralFunctionsWithOneName:
         assert places(report) == ["main.js:1"]
 
     @pytest.mark.parametrize(
+        "name, second",
+        [
+            ("main.js", 'import { GET as keep } from "@acme/b";'),
+            ("main.js", 'import {\n  GET as keep,\n} from "#lib/b.js";'),
+            ("main.js", 'const { GET: keep } = require("#b");'),
+            ("main.py", "from weird.b import GET as keep"),
+        ],
+    )
+    def test_one_of_two_renamed_imports_leads_nowhere(
+        self, tmp_path, name, second
+    ) -> None:
+        """That the first is known says nothing about the second."""
+        python = name == "main.py"
+        first = "from a import GET as put"
+        lib = "def GET():\n    pass\n\n\ndef x():\n    pass\n"
+        files = {"a.py": lib, "b.py": lib, "app.py": "from b import x\n"}
+        if not python:
+            first = 'import { GET as put } from "./a.js";'
+            lib = "export function GET() {}\nexport function x() {}\n"
+            files = {
+                "a.js": lib,
+                "b.js": lib,
+                "app.js": 'import { x } from "./b.js";\n',
+            }
+        files[name] = f"{first}\n{second}\nput(1)\nkeep(2)\n"
+        report = ask(tmp_path, files, "b.GET")
+        assert_not_reassuring(report)
+        assert places(report) == [f"{name}:{3 if 'GET as keep,' in second else 2}"]
+
+    def test_two_renamed_imports_that_are_both_known(self, tmp_path) -> None:
+        lib = "export function GET() {}\nexport function x() {}\n"
+        files = {
+            "a.js": lib,
+            "b.js": lib,
+            "main.js": 'import { GET as put } from "./a.js";\n'
+            'import { GET as send } from "./a.js";\n'
+            'import { x } from "./b.js";\nput(1);\nsend(2);\n',
+        }
+        assert ask(tmp_path, files, "b.GET").status == "none_found"
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "function go(cb = put(1)) {\n  save();\n}\n",
+            "function go(cb = () => put(1)) {\n  save();\n}\n",
+            "function go(cb = put(1),\n  b) {\n  save();\n}\n",
+            "export function Go({ id = put(), name }) {\n  return save(id);\n}\n",
+            "function Go(a = <put />) {\n  save();\n}\n",
+            "class A {\n  run(cb = put(1)) {\n    save();\n  }\n}\n",
+            "class A {\n  constructor(b = put(1)) {\n    save();\n  }\n}\n",
+            "class A extends mix(put(Base)) {\n  x = save();\n}\n",
+        ],
+    )
+    def test_a_call_in_a_signature(self, tmp_path, code) -> None:
+        """The parser reads no calls before the body, so no edge is about it."""
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main.jsx": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("put")].count("\n")
+        assert places(report) == [f"main.jsx:{line}"]
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "function go(a) { return put(a); }\n",
+            "const go = (a) => { if (a) { put(a); } };\n",
+            "class A {\n  run() { put(1); }\n}\n",
+            "class A extends put(Base) {\n  run() {}\n}\n",
+        ],
+    )
+    def test_a_call_after_the_signature_has_an_edge(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert report.status == "affected"
+        assert codes(report) == set()
+
+    @pytest.mark.parametrize(
         "use",
         [
             'send_task("api.save")',
