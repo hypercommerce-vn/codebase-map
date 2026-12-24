@@ -28,7 +28,8 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Đề xuất: `docs/active/cbm-top-stacks/De_Xuat_Top10_Combo_2026-12.md`. Số liệu và script đo: `docs/active/cbm-top-stacks/do-luong/`.
 - Top 10: Vite React · Next.js · TanStack Start · HTML/JS thuần · Python script · Node/TS · Desktop (Electron/Tauri) · Expo · React + FastAPI · Python web.
 - Số đo xuất phát trên 14 app mẫu (trước → sau PR #151): báo an toàn sai 89/97 → 58/97; nối đúng lời gọi giữa hai hàm 6/79 → 40/79; đúng địa chỉ API 0/21 ở cả hai. Số ghi trước đó (61/69 → 31/69) tính bằng đáp án thiếu, đã đính chính.
-- STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, merged 23/12 (`02c9341`). STACK-102 (`impact` trả thêm câu "chưa biết"): PR #183, chờ CEO merge. Kế tiếp: STACK-103, nối hàm truyền như giá trị và hàm tạo qua lớp bọc.
+- STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, merged 23/12 (`02c9341`). STACK-102 (`impact` trả thêm câu "chưa biết"): PR #183, merged 24/12 (`8622d0f`). Kế tiếp: STACK-103, nối hàm truyền như giá trị và hàm tạo qua lớp bọc.
+- Sửa tiếp STACK-102, **PR #185** (⏳ chờ CEO duyệt): `impact` nói "none found" sai cho hàm trong tệp `.js`/`.ts` khi tệp dùng nó có hàm trùng tên, và chỗ dùng nằm trong chuỗi (`onclick="api.save()"`) hoặc qua tên import đổi (`save as put`). Nay trả "chưa biết" và chỉ ra dòng; chuỗi Python áp cùng quy tắc. Nhiễu: repo này thêm 3 chỗ trên 5.767, 17 app mẫu không đổi, `baseline.json` giữ nguyên. Rà soát độc lập 2 vòng: 84 → 94/100, không có lỗi chặn; chưa chạy `/review-gate` 3 tầng. 991 test qua. Còn sót (có từ trước): template lồng có chữ không nằm trong nháy, tên không kèm `(` trong chuỗi có khoảng trắng, chuỗi ba nháy đứng đầu dòng trong Python.
 - Kế hoạch 31 SP, 14 PR, ba đợt: không báo an toàn sai → nối web TypeScript + Supabase → Python web + desktop. Đợt 2 cần design duyệt trước.
 - CEO đã duyệt: 10 combo và thứ tự ba đợt · thay CBM-LANG-P1, bỏ Java · dừng sau đợt 2 chờ 5 người dùng thử. PR #151 (CBM-VIBE tầng 1, gồm #145–#150 trừ #148) đã nhập `main` ngày 23/12 (`a065193`). Phần board/BRIEF của tầng 1 còn ở PR #166, đang xung đột.
 
@@ -54,7 +55,7 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 
 ---
 
-## 📄 CBM-HTML — Đọc hàm JavaScript trong tệp `.html` (⏳ PR #176, chờ CEO duyệt)
+## 📄 CBM-HTML — Đọc hàm JavaScript trong tệp `.html` (✅ PR #176, merged 24/12/2026, `e2245af`)
 
 - `generate` trên một công cụ chỉ có `index.html` trước đây ra 0 node. Nay mỗi thẻ `<script>` có JavaScript (kể cả `type="module"`) đi qua bộ phân tích JS sẵn có, giữ đúng số dòng của tệp HTML. Khai nguồn với `language: html`; nguồn `typescript`/`javascript` không đọc `.html`, nên dự án sẵn có giữ nguyên kết quả.
 - Bỏ qua: thẻ có `src`, thẻ JSON, script trong chú thích HTML, hàm của thư viện nén dán vào trang (có in cảnh báo), và bản đồ do chính Codebase Map xuất ra. Code của trang nằm cạnh thư viện vẫn giữ đủ.
@@ -62,7 +63,7 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Mã: `codebase_map/parsers/html_parser.py` (mới), vài dòng trong `graph/builder.py`, `config.py`, `cli.py`. và `graph/mentions.py`. `typescript_parser.py` không sửa. 934 test qua, lint đạt bản CI ghim.
 - `/review-gate` 3 vòng: 84% → 85% → **90%, SHIPIT + NOTE** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Round{1,2,3}_2026-12-24.md`). Hai lỗi chặn đã sửa, có test: dòng viết gọn bị nhầm là mã nén, và chú thích kết thúc bằng dấu chấm làm mất lời gọi ở dòng kế tiếp. 
 - Rà soát thêm theo yêu cầu CEO, sau khi gộp PR #183 (`impact` ba trạng thái): 88/100 có một lỗi chặn → **94/100, không còn lỗi chặn** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Extra_2026-12-24.md`). Lỗi chặn: `impact` có thể nói "none found" cho hàm mà trang HTML có dùng, khi trang có hàm trùng tên. Nay mã trong `<script>` được dò theo đúng quy tắc của tệp `.js`. Năm mẫu hẹp của lượt sau đã sửa, chưa có người khác đọc lại.
-- Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Chưa nhận hàm viết kiểu `const f = function () {}`, `window.f = function () {}` và phương thức trong object. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh, nhưng `impact` liệt kê là chỗ chưa nối được. Tệp `.js`: `impact` còn bỏ sót lời gọi trong chuỗi và hàm import đổi tên rồi truyền đi, khi có hàm trùng tên (có từ #183).
+- Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Chưa nhận hàm viết kiểu `const f = function () {}`, `window.f = function () {}` và phương thức trong object. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh, nhưng `impact` liệt kê là chỗ chưa nối được. Tệp `.js`: `impact` bỏ sót lời gọi trong chuỗi và hàm import đổi tên, sửa ở PR #185.
 
 ---
 
