@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.8 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html và PR #183 `impact` ba trạng thái, đã merge · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, đã gộp `main` mới, review gate vòng 1 bị chặn, đã sửa, chờ vòng 2 · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, đang làm đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.8 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html và PR #183 `impact` ba trạng thái, đã merge · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, đã gộp `main` mới, review gate 3 vòng 84,6% → 92,2% → 91,4%, lỗi chặn cuối đã sửa, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, đang làm đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -74,10 +74,11 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Không thành node: callback ẩn danh, thuộc tính cấu hình, kết quả của lời gọi hàm.
 - `impact` với các hàm này: chỗ khai báo không bị tính là nơi dùng. Trả lời "chưa biết" khi hàm gắn trên `window`, hoặc khi object chứa nó được export, truyền đi hay đọc theo tên tính lúc chạy, vì lúc đó hàm có thể được gọi mà không nhắc tên.
 - Dự án TS sẵn có có thể có thêm node. Trên bộ mẫu trong `tests/` (111 tệp): 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Hai node mới là form action của SvelteKit; `tests/stacks/baseline.json` đã ghi mức tăng (nhận 106 → 108/152 hàm, tra tên lệch 1 → 0, báo an toàn sai vẫn 0/129).
-- Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/mentions.py`, `graph/impact.py`, `graph/builder.py`, `features.py` (sửa phương thức vẫn làm hết hạn bằng chứng của tính năng ở tệp khác), `exporters/html_exporter.py` (thanh bên liệt kê phương thức của object, giao diện giữ nguyên), cache 1.4.
-- `/review-gate` vòng 1: 84,6%, bị chặn (CTO 77, chiều C 17/25; Designer 96). Đã sửa đủ 11 lỗi của CTO và điểm tên phương thức ở thanh bên; **chưa chạy vòng 2**. Báo cáo: `docs/reference/reviews/ReviewGate_PR178_Round1_2026-12-24.md`.
-- 1.169 test qua (tính cả test của #184), lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.725/2.739 hàm khớp tên và dòng.
-- Chưa làm: `App.save()` gọi từ tệp khác qua import chưa thành cạnh, `impact` liệt kê là chỗ chưa nối được (PR #180 nối tiếp); chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`.
+- Mã: `parsers/function_values.py` (mới), `parsers/typescript_parser.py`, `parsers/html_parser.py`, `fingerprint.py`, `graph/mentions.py`, `graph/impact.py`, `graph/builder.py`, `features.py` (sửa phương thức vẫn làm hết hạn bằng chứng của tính năng ở tệp khác), `exporters/html_exporter.py` (thanh bên liệt kê phương thức của object, giao diện giữ nguyên), cache 1.4.
+- Hai hàm trùng tên trong một tệp: bản đồ giữ hàm mà `main` đã nhận, hoặc hàm nằm ngoài nhất, và `impact` nói rõ còn một hàm khác.
+- `/review-gate` 3 vòng: 84,6% (bị chặn) → 92,2% → **91,4%** (CTO 87, Designer 98), SHIPIT + NOTE theo thang điểm. Báo cáo: `docs/reference/reviews/ReviewGate_PR178_Round{1,2,3}_2026-12-24.md`. Vòng 3 còn một lỗi chặn (object dùng ở chỗ bộ đọc hiểu nhầm là chuỗi): đã sửa kèm test ở `da35c9a`, **chưa có người khác đọc lại**.
+- 1.274 test qua, lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.730/2.739 hàm khớp tên và dòng. Chín dự án thật: không có câu "none found" mới nào.
+- Chưa làm: `App.save()` gọi từ tệp khác qua import chưa thành cạnh, `impact` liệt kê là chỗ chưa nối được (PR #180 nối tiếp); chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`. Dấu nháy trong chữ JSX (`don't`) cùng dòng với một dấu nháy khác có thể làm sót hàm, và lời gọi nằm sau `//` trong chữ JSX không được `impact` thấy: cả hai có sẵn trên `main`.
 
 ---
 

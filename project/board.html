@@ -1816,7 +1816,7 @@ a:hover { text-decoration: underline; }
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">#178</a></td>
         <td>feat(parser): find function expressions, window functions and object methods</td>
         <td><code>claude/recursing-bohr-cbea43</code></td>
-        <td>Đã gộp <code>main</code> có #176 và #183 · review gate vòng 1: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR178_Round1_2026-12-24.md" target="_blank">84,6%, bị chặn</a> · đã sửa 11 lỗi của CTO và 1 điểm của Designer · chờ vòng 2</td>
+        <td>Review gate 3 vòng: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR178_Round1_2026-12-24.md" target="_blank">84,6%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR178_Round2_2026-12-24.md" target="_blank">92,2%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR178_Round3_2026-12-24.md" target="_blank"><strong>91,4%</strong></a> SHIPIT + NOTE · lỗi chặn của vòng 3 đã sửa (<code>da35c9a</code>), chưa có người khác đọc lại · 1.274 tests</td>
         <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
       </tr>
       <tr>
@@ -2137,7 +2137,7 @@ a:hover { text-decoration: underline; }
     </div>
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Parser</div>
-      <div class="tl-content"><strong>Codebase Map nhận thêm ba kiểu khai báo hàm JS/TS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">PR #178</a>, ⏳ chờ CEO duyệt): <code>const f = function () {}</code>, <code>window.f = function () {}</code> và phương thức trong object, với id dạng <code>module.App.init</code>. Trên bộ mẫu TS trong <code>tests/</code>: 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. <code>impact</code> trả lời "chưa biết" cho hàm gắn trên <code>window</code> và cho object được export hay truyền đi, vì hàm trong đó có thể được gọi mà không nhắc tên. Chưa làm: <code>App.save()</code> gọi từ tệp khác qua import chưa thành cạnh.</div>
+      <div class="tl-content"><strong>Codebase Map nhận thêm ba kiểu khai báo hàm JS/TS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/178" target="_blank">PR #178</a>, ⏳ chờ CEO duyệt): <code>const f = function () {}</code>, <code>window.f = function () {}</code> và phương thức trong object, với id dạng <code>module.App.init</code>. Trên bộ mẫu TS trong <code>tests/</code>: 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. <code>impact</code> trả lời "chưa biết" cho hàm gắn trên <code>window</code> và cho object được export hay truyền đi, vì hàm trong đó có thể được gọi mà không nhắc tên. Review gate vòng 3: 91,4%, SHIPIT + NOTE; lỗi chặn còn lại đã sửa sau vòng đó, chưa có người khác đọc lại. Chưa làm: <code>App.save()</code> gọi từ tệp khác qua import chưa thành cạnh.</div>
       </div>
       <div class="tl-item">
       <div class="tl-date">24/12/2026 · Bot PR</div>

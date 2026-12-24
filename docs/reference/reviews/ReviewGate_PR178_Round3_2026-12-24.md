@@ -41,4 +41,19 @@ Có sẵn trên `main`: tên dài đè lên nút × của khung chi tiết; than
 
 ## Verdict
 
-**87 × 0,6 + 98 × 0,4 = 91,4% ở vòng 3 → SHIPIT + NOTE theo thang điểm, nhưng còn một lỗi CTO xếp mức chặn.** Lỗi đó được sửa sau vòng này; phần sửa ghi ở mục dưới.
+**87 × 0,6 + 98 × 0,4 = 91,4% ở vòng 3 → SHIPIT + NOTE theo thang điểm, nhưng còn một lỗi CTO xếp mức chặn.** Lỗi đó đã sửa sau vòng này (`da35c9a`).
+
+## Sửa sau vòng 3, chưa ai đọc lại (`da35c9a`)
+
+Đã hết số vòng cho phép, nên phần này chỉ có test và phép đo của người viết, không có rà soát độc lập.
+
+| Lỗi | Cách sửa |
+|---|---|
+| CTO 1 (chặn) | Tìm thêm trong văn bản gốc của tệp những chỗ trông như mã dùng cả object hay `this`; thấy thì trả lời `unknown` |
+| CTO 2 | Object có `...khác` hoặc `__proto__:` ở cấp ngoài cùng thì trả lời `unknown` |
+| CTO 3 | Hai hàm trùng tên cùng độ sâu: `impact` nói rõ còn một hàm khác (hàm mũi tên giữ như `main`) |
+| CTO 5 | Viết lại biểu thức chính quy, 20.000 dấu cách đọc xong ngay |
+
+Để lại: CTO 4 (trả lời vẫn an toàn), CTO 6 (tên commit cũ, sửa thì phải ghi đè lịch sử đã đẩy; gộp kiểu squash sẽ mất), CTO 7 (có sẵn trên `main`), hai điểm nhỏ của Designer (cần thiết kế duyệt trước).
+
+Kiểm sau khi sửa: 1.274 test qua, lint đạt; các mẫu của CTO không còn câu `none_found` sai nào; 7.480 tệp thật không đổi hàm, dòng hay lời gọi nào so với bản vòng 3; chín dự án thật cho cùng kết quả như bảng Tester.
