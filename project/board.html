@@ -779,7 +779,7 @@ a:hover { text-decoration: underline; }
           <li>🔄 STACK-103 (3 SP): nối hàm truyền như giá trị · phần Python: PR #186 merged 24/12, rà soát độc lập 3 vòng, 93/100 · app mẫu chỉ ra đủ nơi dùng 40/129 → 53/129, báo an toàn sai vẫn 0/129 · phần JS/TS làm sau các PR #180, #182 vì sửa cùng hai tệp lõi (#178 đã nhập)</li>
           <li>⬜ STACK-104 (2 SP): PR #176 (merged 24/12, <code>e2245af</code>) đã làm phần đọc <code>&lt;script&gt;</code> trong tệp HTML · còn lại: hàm dùng chung giữa các tệp <code>.js</code></li>
           <li>✅ Ngoài kế hoạch: bot bình luận PR không còn ghi "Low" khi chưa chắc · PR #184 merged 24/12 (<code>28bdaec</code>) · review gate 95%</li>
-          <li>⏳ Ngoài kế hoạch: parser JavaScript/TypeScript hết mất hàm sau template lồng, hết nhận nhầm lời gọi có callback là phương thức · PR #187 · review gate 3 vòng 84 → 92 → 91%, SHIPIT + NOTE · chờ CEO duyệt</li>
+          <li>✅ Ngoài kế hoạch: parser JavaScript/TypeScript hết mất hàm sau template lồng, hết nhận nhầm lời gọi có callback là phương thức · PR #187 merged 24/12 · review gate 3 vòng 84 → 92 → 91%, SHIPIT + NOTE</li>
         </ul>
       </div>
     </div>
@@ -1840,7 +1840,7 @@ a:hover { text-decoration: underline; }
         <td>fix(parser): find functions after nested templates, and calls that take a function</td>
         <td><code>fix/parser-nested-template</code></td>
         <td>Review gate 3 vòng: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR187_Round1_2026-12-24.md" target="_blank">84%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR187_Round2_2026-12-24.md" target="_blank">92%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR187_Round3_2026-12-24.md" target="_blank"><strong>91%</strong></a> SHIPIT + NOTE · trước đó <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_Local_fix-parser-nested-template_2026-12-24.md" target="_blank">3 vòng rà soát</a> 71% → 83% → 87% · 1.734 test qua (đã gộp #186, <code>8b3d58a</code>) · 17 app mẫu không đổi · <code>a68343b</code> sửa sau vòng 3, chưa có người khác đọc lại</td>
-        <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
+        <td><span class="badge merged">✅ CEO duyệt, merged 24/12</span></td>
       </tr>
     </tbody>
   </table>
@@ -2165,7 +2165,7 @@ a:hover { text-decoration: underline; }
     </div>
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Parser</div>
-      <div class="tl-content"><strong>Parser JavaScript/TypeScript hết mất hàm sau template lồng</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/187" target="_blank">PR #187</a>, ⏳ chờ CEO duyệt): template nằm trong <code>${...}</code> của template khác từng làm mất các hàm phía dưới, và lời gọi có hàm callback từng bị nhận là phương thức, nên <code>impact</code> có thể nói "none found" sai. <code>impact</code> cũng thấy được chỗ dùng nằm sau template lồng. So 20.686 tệp mã nguồn với TypeScript: 30 tệp khác <code>main</code>, đều là cải thiện. Review gate 3 vòng: 84% → 92% → 91%, SHIPIT + NOTE; hai lỗi vòng 3 nêu đã sửa sau vòng đó, chưa có người khác đọc lại.</div>
+      <div class="tl-content"><strong>Parser JavaScript/TypeScript hết mất hàm sau template lồng</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/187" target="_blank">PR #187</a>, ✅ merged 24/12): template nằm trong <code>${...}</code> của template khác từng làm mất các hàm phía dưới, và lời gọi có hàm callback từng bị nhận là phương thức, nên <code>impact</code> có thể nói "none found" sai. <code>impact</code> cũng thấy được chỗ dùng nằm sau template lồng. So 20.686 tệp mã nguồn với TypeScript: 30 tệp khác <code>main</code>, đều là cải thiện. Review gate 3 vòng: 84% → 92% → 91%, SHIPIT + NOTE; hai lỗi vòng 3 nêu đã sửa sau vòng đó, chưa có người khác đọc lại.</div>
     </div>
   </div>
 
