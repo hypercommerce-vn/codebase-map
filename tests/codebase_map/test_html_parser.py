@@ -387,6 +387,12 @@ class TestImpact:
     # Each has a use of `save` from api.js next to a `save` of its own, or hides it
     API = "export function save() {}\nexport function other() {}\n"
     SAME_ANSWER = {
+        "renamed import called in a signature": (
+            'import { save as put, other } from "./api.js";\n'
+            "function save() {}\n"
+            "function submit(cb = put(1)) {\n  save();\n}\n",
+            "unknown",
+        ),
         "method of an object": (
             'import { other } from "./api.js";\n'
             "function save() {}\n"

@@ -18,6 +18,7 @@ in doubt it counts as a mention: the price is an extra "unknown", not a wrong
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 from bisect import bisect_left, bisect_right
@@ -325,6 +326,12 @@ _MAX_IN_BRACES = 200  # how far back the "{" of `${...}` is looked for
 _UNQUOTED = re.compile(r"[^{}\"'`]*")
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
 _DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
+# On the line where a function of a script starts: is it an arrow or a class, where
+# does the body begin (as in the parser), and is this name the base class
+_ARROW_OR_CLASS = re.compile(r"[^(<]*?\b(const|let|var|class)\s")
+_BODY = re.compile(r"\)\s*(?::\s*[^={]+)?\s*\{")
+_EXTENDS = re.compile(r"\bclass\s+[\w$]+\s+extends\s+$")
+_MAX_DECLARATION = 200  # how long `class Name extends ` may be
 
 
 def find_mentions(
@@ -413,13 +420,15 @@ class _GraphIndex:
         self.used: dict[str, set[str]] = {}  # node id -> names it has an edge to
         # node id -> names of calls on an object that no edge could be made for
         self.missed: dict[str, set[str]] = {}
-        self.imported: dict[str, set[str]] = {}  # file -> names imported as edges
+        # Python file -> (name, name it has in the file) of what it imports
+        self.imported: dict[str, set[tuple[str, str]]] = {}
         for edge in graph.edges:
             target = graph.nodes.get(edge.target)
             if edge.edge_type is EdgeType.IMPORTS:
                 path = edge.metadata.get("file", "")
                 if target:
-                    self.imported.setdefault(path, set()).add(target.name)
+                    pair = target.name, edge.metadata.get("as", target.name)
+                    self.imported.setdefault(path, set()).add(pair)
             elif target is None:
                 owner, _, name = edge.target.rpartition(".")
                 if owner and name in self.names:
@@ -449,6 +458,7 @@ class _FileIndex:
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
+        self._bodies: dict[int, float] = {}  # line -> column its body starts at
 
     def _around(self, line: int) -> list[Node]:
         last = bisect_right(self._starts, line)
@@ -491,6 +501,28 @@ class _FileIndex:
         return any(node.line_start == line for node in self.nodes) or (
             text.lstrip().startswith("@")
         )
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def in_signature(self, line: int, column: int) -> bool:
+        """True before the body of a function that starts on this line of a script.
+
+        The parser reads no calls there: `run(cb = put(1)) {`. A class has no body
+        here, and an arrow function that starts on this line has no such calls.
+        """
+        if line not in self._bodies:
+            self._bodies[line] = self._body_column(line)
+        return column < self._bodies[line]
+
+    def _body_column(self, line: int) -> float:
+        at = bisect_left(self._starts, line)
+        if at == len(self._starts) or self._starts[at] != line:
+            return 0
+        text = self._lines[line - 1]
+        declared = _ARROW_OR_CLASS.match(text)
+        if declared:
+            return math.inf if declared.group(1) == "class" else 0
+        body = _BODY.search(text)
+        return body.end() if body else math.inf
 
     def rebinds(self, name: str, line: int) -> bool:
         """True when a function around this line has its own variable ``name``."""
@@ -593,10 +625,11 @@ def _names_in(
                 else:
                     # Under another name its uses cannot be recognised, unless the
                     # builder resolved them. A re-export is a use of its own.
-                    known = name in aliases.values() or name in in_file.imported
-                    if span.lastgroup == "reexport" or (
-                        not known and name in _renamed(span.group())
-                    ):
+                    renamed = _RENAMED.match(text, start)
+                    local = renamed.group(2) if renamed else name
+                    known = local == name or aliases.get(local) == name
+                    known = known or (name, local) in in_file.imported
+                    if span.lastgroup == "reexport" or not known:
                         yield name, line, False, name in index.shared
                     continue
             if python or script:
@@ -612,6 +645,10 @@ def _names_in(
                 linked = _CALLED.match(text, end) or (
                     not source.page and _ELEMENT.match(text, start - 1)
                 )
+                line_start = lines[line - 1] + 1
+                if script and in_file.in_signature(line, start - line_start):
+                    line_start = max(line_start, start - _MAX_DECLARATION)
+                    linked = _EXTENDS.search(text, line_start, start)
                 yield function, line, False, (source.page or shared) and not linked
                 member = text[start - 1] == "." and text[start - 3 : start] != "..."
                 if name not in index.names or not member:
@@ -718,11 +755,6 @@ def _positions(
 def _joins(char: str) -> bool:
     """True when ``char`` next to a word makes it part of a longer one."""
     return char.isalnum() or char in ("_", "$")
-
-
-def _renamed(statement: str) -> set[str]:
-    """Names of this project that an import list gives another name."""
-    return {pair[0] for pair in _RENAMED.findall(statement) if pair[0] != pair[1]}
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
