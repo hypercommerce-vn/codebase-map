@@ -13,7 +13,7 @@ Nothing here tells a type from a value: the `Row` of `run(row: Row) {` has no ed
 and is reported like any other name. A guess that is wrong hides a use.
 
 ``read_templates`` does the same for template literals: the parser says which parts of
-them are text, strings and comments, and which are code.
+them are text and strings, and which are code.
 """
 
 from __future__ import annotations
@@ -33,8 +33,7 @@ from codebase_map.parsers.typescript_parser import (
 
 INNER = "\0"  # stands for a "`" in the text of ``read_templates``
 _BACKTICK = re.compile(r"(?<!\\)((?:\\\\)*)`")  # not the escaped one of `\``
-TEXT, STRING, COMMENT = "text", "string", "comment"
-Part = tuple[int, int, str]  # start, end and one of these
+Part = tuple[int, int, bool]  # start, end, and whether it is a string in `${...}`
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -161,7 +160,10 @@ class ScriptText:
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 class _TemplateReader(_CodeLines):
-    """Reads the lines of a file and notes what in its template literals is no code."""
+    """Reads the lines of a file and notes what in its template literals is no code.
+
+    A comment is not noted: in JSX, `<p>// {save()}</p>`, it may be none.
+    """
 
     def __init__(self, nested: bool = True) -> None:
         super().__init__(nested)
@@ -181,13 +183,9 @@ class _TemplateReader(_CodeLines):
             start -= 1  # with the "`", the "}" or the line break before it
             if self.parts and self.parts[-1][1] > start:  # it goes on
                 start = self.parts.pop()[0]
-            self.parts.append((start, end, TEXT))
-        elif self.in_block_comment:
-            self.parts.append((start, end, COMMENT))  # up to the "/*"
-        elif line.startswith("//", index) and stop == len(line):
-            self.parts.append((start, end, COMMENT))
+            self.parts.append((start, end, False))
         elif line[index] in "\"'" and stop > index + 1:
-            self.parts.append((start, end, STRING))
+            self.parts.append((start, end, True))
         return stop
 
 
@@ -196,8 +194,8 @@ def read_templates(text: str) -> tuple[str, dict[tuple[int, int], list[Part]]]:
 
     The first is ``text`` with ``INNER`` for each "`" that is inside a literal, so
     that a search which pairs each of the others with the next finds the whole of a
-    literal. The second has the parts of each literal that are no code, by where it
-    starts and ends. It is empty when the parser lost its way in the file.
+    literal. The second has the parts of each literal that are text or a string, by
+    where it starts and ends. It is empty when the parser lost its way in the file.
     """
     if "${" not in text:
         return text, {}
@@ -218,14 +216,10 @@ def read_templates(text: str) -> tuple[str, dict[tuple[int, int], list[Part]]]:
             )
     if not reader.nested:
         return "\n".join(lines), {}
-    parts = [
-        (start, text.index("*/", end) + 2 if text[start:end] == "/*" else end, kind)
-        for start, end, kind in reader.parts
-    ]
-    starts = [part[0] for part in parts]
+    starts = [part[0] for part in reader.parts]
     literals: dict[tuple[int, int], list[Part]] = {}
     for first, end in zip(ends[::2], ends[1::2]):
         start = first - 1  # where the "`" is
         inside = slice(bisect_left(starts, start), bisect_left(starts, end))
-        literals[start, end] = parts[inside]
+        literals[start, end] = reader.parts[inside]
     return "\n".join(lines), literals

@@ -979,6 +979,20 @@ class TestUsesInStringsAndTemplates:
             """run("const f = api.save; f()");""",
             """run("return on || api.save");""",
             """run("() => api.save");""",
+            """run("return on ? api.save : null");""",
+            """run("return on ? null : api.save");""",
+            """run("[api.save]");""",
+            """run("return !api.save");""",
+            """run("return x ?? api.save");""",
+            """run("api.save?.(1)");""",
+            """run("return api?.save");""",
+            """run("api.save.call(null)");""",
+            """run("later(save)");""",
+            """run("return save");""",
+            """run("load('https://x.com'); return api.save");""",
+            # what looks like a comment may be text in JSX
+            "el.innerHTML = `<!doctype html>${render(<p>// {api.save}</p>)}`;",
+            "el.innerHTML = `${on ? <p>http://a.vn/x//y{api.save(1)}</p> : 1}`;",
             # put in the markup of the template around them
             """el.innerHTML = `<b ${on ? 'data-action="save" disabled' : ''}>`;""",
             """el.innerHTML = `<b ${on ? `data-action="save" disabled` : ''}>`;""",
@@ -1005,6 +1019,14 @@ class TestUsesInStringsAndTemplates:
             """db.run("UPDATE t SET a = save");""",
             """open("https://x.com/?f=api.save&b=1");""",
             """alert("Set timeout = app.save in the config");""",
+            """alert("Please return save");""",
+            """alert("Press Ctrl+S => save");""",
+            """db.run(" and x.id = y.save");""",
+            """db.run(" where x.id = y.save");""",
+            """db.run("LEFT OUTER JOIN b ON a.id = b.save");""",
+            """db.run("(SELECT 1 FROM a WHERE x = a.save)");""",
+            """db.run("WITH x (a) AS (SELECT 1) SELECT x.a = y.save");""",
+            """db.run("count(x.save)");""",
         ],
     )
     def test_script_lines_about_its_own(self, tmp_path, use) -> None:
@@ -1060,6 +1082,7 @@ class TestUsesInStringsAndTemplates:
             "    y = \\\n        '''<b onclick=\"save()\">'''",
             '    show(\n        """a"""\n        """<b onclick="save()">"""\n    )',
             '    return (  # html\n        """<b onclick="save()">"""\n    )',
+            '    exec("from api import save")',
         ],
     )
     def test_python(self, tmp_path, use) -> None:
@@ -1075,7 +1098,8 @@ class TestUsesInStringsAndTemplates:
             'X = [1]\n"""What save() uses."""\n\n\n'
             'Y = "a"\n"""What save() uses."""\n\n\n'
             '# ======\n# more (a,\n# ======\n"""What save() does."""\n\n\n'
-            'class A:\n    """Has api.save"""\n\n    y: int = 1\n    """save()"""\n'
+            'class A:\n    """Has api.save"""\n\n    y: int = 1\n    """save()"""\n\n'
+            '    def stub(self):\n        """Calls save() first."""\n        ...\n'
         )
         files = self.python(use)
         files["main.py"] = '"""Do save() now."""\n' + files["main.py"]
@@ -1095,6 +1119,19 @@ class TestUsesInStringsAndTemplates:
             "function go() {\n  const { put, // a; b\n    size } = rows;\n put(1);\n}",
             "function go(\n  put, a = f(g(1))) { put(1);\n}",
             "function go(\n  put, a = () => { b(); }) { put(1);\n}",
+            "function go({\n  put, " + "field = null, " * 80 + "}) { put(1);\n}",
+            "function go(rows,\n  put /* the store */) { put(1);\n}",
+            "function go(rows, // a) b; {\n  put // c) d; {\n) { put(1);\n}",
+            "if (rows.some(\n  (put) => { return put(1); })) { go(); }",
+            "while (rows.some(\n  put => put(1))) { go(); }",
+            "function go(\n  put, a = ')', b = ';', c = '{') { put(1);\n}",
+            "function go(\n  put, a = f(g(h(1))), b = { c: { d: { e: 1 } } }) {}",
+            "function go() {\n  let a, put; put = load(); put(1);\n}",
+            "function go({ a: {\n  b: put } }) { put(1);\n}",
+            "load().then((\n  [a, put]) => put(1));",
+            "class A {\n  go(put) { put(1); }\n}",
+            "try { go(); }\n  catch (put) { put(1); }",
+            "for (const\n  [put, b] of rows) { put(1); }",
         ],
     )
     def test_a_variable_that_hides_a_renamed_import(self, tmp_path, text) -> None:
@@ -1121,6 +1158,23 @@ class TestUsesInStringsAndTemplates:
         ask(tmp_path, files, "store.put")
         assert time.perf_counter() - started < 5
 
+    def test_types_of_a_variable_that_hides_a_renamed_import(self, tmp_path) -> None:
+        head = 'import { save as put } from "./api";\nimport { x } from "./store";\n'
+        files = {
+            "api.ts": "export function save() {}\n",
+            "store.ts": "export function put() {}\nexport function x() {}\n",
+        }
+        for text, status in {
+            "function go(put: Fn, a?: string): void { put(1); }": "unknown",
+            "const go = (put?: Fn): Map<A, B> => put(1);": "unknown",
+            "function go({ put }: Props): { a: string } { put(1); }": "unknown",
+            "class A { constructor(private readonly put: Fn) { put(1); } }": "unknown",
+            "const a = on ? run(put) : null; if (a) { b(); }": "none_found",
+            "function go(a = put): void { a(1); }": "none_found",
+        }.items():
+            report = ask(tmp_path, {**files, "main.ts": f"{head}{text}\n"}, "store.put")
+            assert report.status == status, text
+
     def test_a_renamed_import_is_not_another_function(self, tmp_path) -> None:
         files = {
             "api.js": "export function save() {}\n",
@@ -1129,7 +1183,11 @@ class TestUsesInStringsAndTemplates:
             'import { x } from "./store.js";\n'
             "function go(on) {\n  put(1);\n  later(put);\n"
             "  if (on && put) {\n    put(2);\n  }\n"
-            "  for (const x of put) {\n    put(x);\n  }\n}\n",
+            "  for (const x of put) {\n    put(x);\n  }\n"
+            "  const a = on ? run(put) : null;\n  if (\n    on &&\n    put\n  ) {}\n"
+            "  rows[put] = 1;\n  run({ a: put, put }, [put], (a = put) => { a(); });\n"
+            "}\nclass B extends mix(put) {}\n"
+            "const row = <Row a={1} put={2} />;\n",
         }
         assert ask(tmp_path, files, "store.put").status == "none_found"
         assert ask(tmp_path, files, "save").status == "affected"
@@ -1141,9 +1199,13 @@ class TestUsesInStringsAndTemplates:
             f"{n}.js": f"function save{n}() {{}}\n{text}\nlater(save{n});\n"
             for n, text in enumerate(texts)
         }
+        # many that stand before a "/*", or in one string
+        first = 'import { save0 as save1, save2 } from "./0.js";\n'
+        files["many.js"] = first + 'route(save1, "/api/v1/*");\n' * 4_000
+        files["one.js"] = f"{first}run('update {'save1.' * 8_000}');\n"
         started = time.perf_counter()
         build(write(tmp_path, files))
-        assert time.perf_counter() - started < 5
+        assert time.perf_counter() - started < 8
 
 
 class TestMentioned:
@@ -1576,15 +1638,16 @@ class TestImportedUnderAnotherName:
         assert places(report) == ["main.js:2"]
 
     @pytest.mark.parametrize(
-        "use",
+        "use, lines",
         [
-            """el.innerHTML = '<b onclick="store.put()">';""",
-            "store.put(2);",
-            "later(store.put);",
-            "load().then(({ put }) => { el.innerHTML = `${put(2)}`; });",
+            ("""el.innerHTML = '<b onclick="store.put()">';""", [4]),
+            ("store.put(2);", [4]),
+            ("later(store.put);", [4]),
+            # `put` has another meaning somewhere, so the call in line 3 is in doubt
+            ("load().then(({ put }) => { el.innerHTML = `${put(2)}`; });", [3, 4]),
         ],
     )
-    def test_a_function_that_has_the_other_name(self, tmp_path, use) -> None:
+    def test_a_function_that_has_the_other_name(self, tmp_path, use, lines) -> None:
         files = {
             "api.js": "export function save() {}\n",
             "store.js": "export function put() {}\nexport function x() {}\n",
@@ -1593,7 +1656,7 @@ class TestImportedUnderAnotherName:
         }
         report = ask(tmp_path, files, "put")
         assert_not_reassuring(report)
-        assert "main.js:4" in places(report)
+        assert places(report) == [f"main.js:{line}" for line in lines]
 
     def test_a_list_that_has_the_other_name(self, tmp_path) -> None:
         files = {
