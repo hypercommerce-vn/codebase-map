@@ -21,7 +21,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 
-from codebase_map.graph.mentions import MAX_PLACES, TOO_LARGE, UNREADABLE, is_test
+from codebase_map.graph.mentions import (
+    MAX_PLACES,
+    TOO_LARGE,
+    UNREADABLE,
+    is_beside,
+    is_test,
+)
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 
 AFFECTED = "affected"
@@ -494,6 +500,20 @@ class ImpactAnalyzer:
                 )
                 reasons.append(Reason("decorated", message))
                 break
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        if _is_on_window(node):
+            message = (
+                f"'{node.name}' is put on `window`, so the browser, a page or another "
+                "script may call it without any call in the code."
+            )
+            reasons.append(Reason("on_window", message))
+        if "object_shared" in node.metadata:
+            message = (
+                f"'{node.name}' is in the object '{node.metadata['object']}', which "
+                "other code can use as a whole, and that does not say which of its "
+                "functions it calls."
+            )
+            reasons.append(Reason("object_shared", message))
         path = _posix(node.file_path)
         info = self._files.get(path, {})
         state = info.get("open")
@@ -544,7 +564,8 @@ class ImpactAnalyzer:
                 "running, and this may be one of them."
             )
             reasons.append(Reason("called_by_name", message))
-        if parent and node.name in _SPECIAL_METHODS and not path.endswith(".py"):
+        is_method = bool(node.parent_class)
+        if is_method and node.name in _SPECIAL_METHODS and not path.endswith(".py"):
             message = f"JavaScript calls a method named '{node.name}' by itself."
             reasons.append(Reason("special_name", message))
         # A mixin meets the framework in the class that is built on both
@@ -584,6 +605,8 @@ class ImpactAnalyzer:
         """True for a route, a command or a function in a file of a framework."""
         parent = self.graph.nodes.get(node.parent_class)
         if _registering_decorator(node) or _registering_decorator(parent):
+            return True
+        if _is_on_window(node):
             return True
         outside = parent is None and _can_be_used_outside(node, parent)
         return outside and _is_entry_point(node)
@@ -739,6 +762,11 @@ def _is_entry_point(node: Node) -> bool:
     return bool(in_file or _ENTRY_NAMES.fullmatch(node.name))
 
 
+def _is_on_window(node: Node) -> bool:
+    """True for `window.save = function () {}`."""
+    return node.metadata.get("object") == "window" and not node.parent_class
+
+
 def _registering_decorator(node: Optional[Node]) -> str:
     """The first decorator of ``node`` that may hand it to a caller, or ""."""
     for decorator in node.decorators if node else ():
@@ -759,8 +787,10 @@ def _can_be_used_outside(node: Node, parent: Optional[Node]) -> bool:
 
 def _inside(node: Node, place: str) -> bool:
     path, _, line = place.rpartition(":")
-    return path == _posix(node.file_path) and (
-        node.line_start <= int(line) <= node.line_end
+    return (
+        path == _posix(node.file_path)
+        and node.line_start <= int(line) <= node.line_end
+        and not is_beside(node, int(line))
     )
 
 

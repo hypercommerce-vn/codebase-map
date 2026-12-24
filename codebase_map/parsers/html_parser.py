@@ -64,7 +64,9 @@ _LIBRARY_DENSITY = 100
 _MINIFIED_SYNTAX = re.compile(
     r"\)\{|[^\s]=>[^\s]|[;{})](?:return|var|let|const|function|if|for|throw|this)\b"
 )
-_MINIFIED_NAME = re.compile(r"(?<![\w$.])(?P<name>[A-Za-z_$][\w$]?)(?=\()")
+_MINIFIED_NAME = re.compile(
+    r"(?<![\w$.])(?P<name>[A-Za-z_$][\w$]?)(?=\(|=(?:\{|(?:async )?function\b))"
+)
 _MINIFIED_SUFFIX = "__cbm_minified__"
 
 # What makes the JS parser slow on a page that embeds its data: unbroken runs
@@ -148,6 +150,8 @@ class HtmlParser(TypeScriptParser):
                 name for edge in found[1] for name in edge.metadata.get("names", ())
             }
             for edge in found[1]:
+                if edge.metadata.get("receiver") in names:
+                    del edge.metadata["receiver"]  # an object of another file
                 if edge.source not in minified:
                     (imported if edge.target in names else edges).append(edge)
         if minified:
@@ -184,9 +188,8 @@ class HtmlParser(TypeScriptParser):
         in ``.js`` files. Two kinds of call that share their name with a page
         function get no edge: a method call, because ``form.reset()`` is far
         more common than ``utils.reset()`` with ``utils = { reset }``, and a
-        call made by a minified library's top-level code.
-        Methods written in an object of the page (``App.reset()``) are linked
-        first.
+        call made by a minified library's top-level code. Methods written in an
+        object of the page (``App.reset()``) are linked first.
         """
         own = {node.name: node.id for node in nodes if not node.parent_class}
         linked: list[Edge] = []

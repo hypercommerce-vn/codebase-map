@@ -909,3 +909,30 @@ function start() {
             ("index.html.start", "index.html.App.save"),
         }
         assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.App.init"]
+
+    def test_object_of_another_file(self, project: Path) -> None:
+        """A script that imports App does not mean the App of the other script."""
+        graph = _page(
+            project,
+            """<script>
+var App = {
+  save() {},
+};
+</script>
+<script type="module">
+import { App } from "./app.js";
+function go() { App.save(); }
+</script>
+""",
+        )
+        assert _calls(graph) == set()
+
+    def test_values_in_a_minified_library(self, project: Path) -> None:
+        """Its functions stay out of the graph, however they are written."""
+        library = "var a=function(t){return t},b={run:function(){return a(1)}};" * 200
+        graph = _page(
+            project,
+            f"<script>\n{library}\nvar b={{go:function(){{}}}};{library}\n"
+            "const App = {\n  init: function () {},\n};\n</script>\n",
+        )
+        assert set(_spans(graph)) == {"index.html.App.init"}

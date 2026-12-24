@@ -98,6 +98,13 @@ _EXPORT_LIST = re.compile(
 )
 # STACK-102: `this[name]()` can call any method of the class
 _CALL_BY_NAME = re.compile(r"\bthis\[(?![\"'] *[\"']\])[^\]\n]+\]\s*(?:\?\.)?\(")
+# The same for an object: `this[name]`, `Object.values(this)`, `const self = this`.
+# `this.save` names the method, and `.bind(this)` gives nothing away.
+_THIS_AS_VALUE = re.compile(r"(?<!\bbind\()\bthis\b(?!\s*\??\.\s*[A-Za-z_$])")
+_EXPORTED_VARIABLE = re.compile(
+    r"^[ \t]*export\s+(?:const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)", re.MULTILINE
+)
+_VARIABLE_KEYWORD = re.compile(r"\b(?:const|let|var)\s+$")
 # STACK-102: what makes a file a module; without it its functions are global
 _MODULE_SYNTAX = re.compile(
     r"^[ \t]*(?:import|export)\b|\bexports\b|\brequire\(|\bdefine\(", re.MULTILINE
@@ -229,7 +236,7 @@ _ARROW_VALUE = re.compile(
 # In an object: `name: <value>` and `async *name(`, `get name(`
 _PROPERTY = re.compile(rf"(?P<name>{_NAME})\s*:\s*")
 _SHORT_METHOD = re.compile(
-    r"(?:async\b\s*)?\*?\s*(?:(?:get|set)\s+)?"
+    r"(?:async\b\s*)?\*?\s*(?:(?:get|(?P<setter>set))\s+)?"
     rf"(?P<name>{_NAME})\s*(?:<[^()]*>\s*)?\("
 )
 # `function () { ... }()` and `function f() {}.name` are not functions;
@@ -383,6 +390,7 @@ class _FunctionValue(NamedTuple):
     start: int
     body: int  # after the "(" of the parameters, or after the arrow of `x => ...`
     end: int
+    setter: bool = False
 
 
 class _Segment(NamedTuple):
@@ -404,10 +412,11 @@ def _function_values(code: str) -> list[_FunctionValue]:
     values: list[_FunctionValue] = []
     for match in _ASSIGNMENT.finditer(code):
         name = match["name"]
-        if code.startswith("{", match.end()):
-            values.extend(_object_methods(code, name, match.end()))
-            continue
         on_window = match["window"] is not None
+        if code.startswith("{", match.end()):
+            for method in _object_methods(code, name, match.end()):
+                values.append(method._replace(on_window=on_window))
+            continue
         if not on_window and not _FUNCTION_VALUE.match(code, match.end()):
             continue
         span = _function_span(code, match.end(), in_object=False)
@@ -436,7 +445,8 @@ def _object_methods(code: str, owner: str, opening: int) -> Iterator[_FunctionVa
             span = (method.end(), end) if end > 0 else None
         found = prop or method
         if found and span:
-            yield _FunctionValue(found["name"], owner, False, start, *span)
+            setter = method is not None and method["setter"] is not None
+            yield _FunctionValue(found["name"], owner, False, start, *span, setter)
             position = span[1]
         position = _closing(code, position, ",")
 
@@ -703,6 +713,9 @@ class TypeScriptParser(BaseParser):
         values = _function_values("\n".join(code_lines))
         segments = _segments(cleaned, values)
         segment_offsets = [segment.offset for segment in segments]
+        line_offsets = [0]  # where each line starts in the file's code
+        for text in code_lines:
+            line_offsets.append(line_offsets[-1] + len(text) + 1)
 
         # State
         class_stack: list[tuple[Node, int]] = []  # [(class node, brace depth before)]
@@ -770,9 +783,19 @@ class TypeScriptParser(BaseParser):
                 fnode = new_node(value.name, NodeType.FUNCTION, idx)
             if value.owner or value.on_window:
                 fnode.metadata["object"] = value.owner or "window"
+            if value.setter:
+                fnode.metadata["setter"] = True
+            if value.owner and value.on_window:  # `window.App = { ... }`
+                fnode.metadata["object_shared"] = True
             link_to_outer_function(fnode)
             last = bisect_left(segment_offsets, value.end) - 1
             fnode.line_end = segments[last].line_number
+            before = lines[idx - 1][: value.start - line_offsets[idx - 1]]
+            after = lines[fnode.line_end - 1][
+                value.end - line_offsets[fnode.line_end - 1] :
+            ]
+            if self._names_function(f"{before} {after}", value.name):
+                fnode.metadata["named_beside"] = True
             open_funcs.append(_OpenFunction(fnode, depth_before, True, False, last))
 
         def declare_function(
@@ -1012,6 +1035,7 @@ class TypeScriptParser(BaseParser):
             if node.name in default_names and not node.parent_class:
                 node.metadata["export_default"] = True
         self._mark_exported(nodes, code_lines)
+        self._mark_objects(nodes, [calls for _, calls in cleaned], default_names)
         hashes = named_hashes(lines, [(n.id, n.line_start, n.line_end) for n in nodes])
         for node in nodes:
             node.metadata["body_hash"] = hashes[node.id]
@@ -1090,6 +1114,66 @@ class TypeScriptParser(BaseParser):
                 or code_lines[node.line_start - 1].lstrip().startswith("export")
             ):
                 node.metadata["exported"] = True
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _mark_objects(
+        self, nodes: list[Node], call_lines: list[str], exported: set[str]
+    ) -> None:
+        """Set ``metadata["object_shared"]`` on methods of an object used whole.
+
+        `register(App)`, `export { App }` and `Object.values(this)` give every
+        method to code that never says its name. Only `App.save` does. As in
+        ``_mark_exported``, a plain script shares all it has.
+        """
+        methods: dict[str, list[Node]] = {}
+        setters: set[str] = set()
+        for node in nodes:
+            if "setter" in node.metadata:
+                setters.add(node.id)
+            if "object" in node.metadata and node.parent_class:
+                methods.setdefault(node.metadata["object"], []).append(node)
+        if not methods:
+            return
+        code = "\n".join(call_lines)
+        if self.member_suffix:
+            code = code.replace(self.member_suffix, "")
+            call_lines = code.split("\n")
+        shared = {match["name"] for match in _EXPORTED_VARIABLE.finditer(code)}
+        shared |= exported
+        for match in _EXPORT_LIST.finditer(code):
+            shared.update(_IDENTIFIER.findall(match["list"] or match["one"]))
+        names = "|".join(map(re.escape, methods))
+        for match in re.finditer(
+            rf"(?:(?<![\w$.])|(?<=\.\.\.))(?P<name>{names})(?![\w$])"
+            r"(?!\s*\??\.\s*[A-Za-z_$])",
+            code,
+        ):
+            before = code[max(0, match.start() - 16) : match.start()]
+            if not _VARIABLE_KEYWORD.search(before):
+                shared.add(match["name"])
+        is_script = not _MODULE_SYNTAX.search(code)
+        for name, held in methods.items():
+            is_shared = (
+                is_script
+                or name in shared
+                or any(
+                    _THIS_AS_VALUE.search(
+                        "\n".join(call_lines[node.line_start - 1 : node.line_end])
+                    )
+                    for node in held
+                )
+            )
+            for node in held:
+                if is_shared:
+                    node.metadata["object_shared"] = True
+                if node.id in setters:  # a getter of the same name has the same id
+                    node.metadata["setter"] = True
+
+    def _names_function(self, text: str, name: str) -> bool:
+        """True when ``text``, the rest of a function's line, has its name too."""
+        if self.member_suffix:
+            text = text.replace(self.member_suffix, "")
+        return bool(re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text))
 
     # ─────────────────────────────────────────────────────────────────
     # Scope tracking (VIBE-102)

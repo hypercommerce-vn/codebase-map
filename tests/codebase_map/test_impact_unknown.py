@@ -1035,6 +1035,145 @@ class TestGlobalScripts:
         assert places(report) == ["a.ts:2"]
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestFunctionsWrittenAsValues:
+    """`const f = function`, `window.f = ...` and methods in an object (CBM-JSFN).
+
+    Every case is asked twice: in a script that another file imports, and in a
+    `<script type="module">` of a page.
+    """
+
+    LIB = "export function used() {}\nexport function other() {}\n"
+    HEAD = 'import { used } from "./lib.js";\nused();\n'  # two lines
+
+    def _ask(self, root: Path, kind: str, code: str, name: str) -> ImpactReport:
+        code = f"{self.HEAD}{code}\n"
+        if kind == "script":
+            files = {
+                "app.js": f"{code}export function run() {{}}\n",
+                "main.js": 'import { run } from "./app.js";\nrun();\n',
+            }
+        else:
+            files = {"app.html": f'<script type="module">\n{code}</script>\n'}
+        write(root, {"lib.js": self.LIB, **files})
+        config = Config(
+            project="values",
+            sources=[
+                SourceConfig(path=".", language=language)
+                for language in ("typescript", "html")
+            ],
+            project_root=root,
+        )
+        report = QueryEngine(GraphBuilder(config, use_cache=False).build())
+        return report.impact_report(name)
+
+    UNUSED = {
+        "function expression": "const f = async function () {};",
+        "typed": "const f: Handler = function () {};",
+        "assigned again": "let f = function () {};\nf = null;",
+        "calls itself": "const f = function () { f(); };",
+        "method": "const App = { f() {}, go() {} };\nApp.go();",
+        "property": "const App = {\n  f: function () {},\n  go: () => 1,\n};\nApp.go()",
+        "method that calls itself": "const App = {\n  f() {\n    App.f();\n  },\n};",
+        "getter and setter": "const App = {\n  get f() {},\n  set f(v) {},\n};",
+        "named in a comment": "const App = {\n  f() {},\n}; // App.f() and App",
+        "bound method": (
+            "const App = {\n  f() {},\n  go() { later(this.go.bind(this)); },\n"
+            "};\nApp.go();"
+        ),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", UNUSED)
+    def test_the_declaration_is_not_a_use(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.UNUSED[case], "f")
+        assert (report.status, codes(report)) == ("none_found", set())
+
+    # code after the import, and the places that are listed (lines count from it)
+    USED = {
+        "passed on": ("const f = function () {};\nlater(f);", [2]),
+        "passed on, same line": ("const f = function () {}; later(f);", [1]),
+        "method passed on": ("const App = {\n  f() {},\n};\nlater(App.f);", [4]),
+        "method, same line": ("const App = { f() {}, go: () => later(App.f) };", [1]),
+        "in a string": (
+            "const App = {\n  f() {},\n};\nadd('<b onclick=\"App.f()\">');",
+            [4],
+        ),
+        "setter": ("const App = {\n  set f(v) {},\n};\nApp.f = 1;", [4]),
+        "getter": ("const App = {\n  get f() {},\n};\nlog(App.f);", [4]),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", USED)
+    def test_a_use_without_a_call(self, tmp_path, kind, case) -> None:
+        code, lines = self.USED[case]
+        report = self._ask(tmp_path, kind, code, "f")
+        assert_not_reassuring(report)
+        assert codes(report) == {"mentioned"}
+        first = 2 if kind == "script" else 3
+        file = "app.js" if kind == "script" else "app.html"
+        assert places(report) == [f"{file}:{first + line}" for line in lines]
+
+    WHOLE = {
+        "passed on": "const App = {\n  f() {},\n};\nregister(App);",
+        "exported": "export const App = {\n  f() {},\n};",
+        "in an export list": "const App = {\n  f() {},\n};\nexport { App as Main };",
+        "default export": "const App = {\n  f() {},\n};\nexport default App;",
+        "spread": "const App = {\n  f() {},\n};\nconst all = { ...App };",
+        "by a computed name": "const App = {\n  f() {},\n};\nApp[name]();",
+        "in a template": "const App = {\n  f() {},\n};\nlog(`${App}`);",
+        "through this": (
+            "const App = {\n  f() {},\n  go(name) { this[name](); },\n};\nApp.go();"
+        ),
+        "copied to window": "const App = {\n  f() {},\n};\nwindow.App = App;",
+        "made on window": "window.App = {\n  f() {},\n};",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", WHOLE)
+    def test_the_object_is_used_as_a_whole(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.WHOLE[case], "f")
+        assert_not_reassuring(report)
+        assert codes(report) == {"object_shared"}
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "window.onload = function () { used(); };",
+            "window.onload = () => used();",
+            "(window as any).onload = async () => used();",
+        ],
+    )
+    def test_the_browser_may_call_it(self, tmp_path, kind, line) -> None:
+        report = self._ask(tmp_path, kind, line, "onload")
+        assert_not_reassuring(report)
+        assert codes(report) == {"on_window"}
+        [used] = self._ask(tmp_path, kind, line, "used").matches
+        assert [end["from_outside"] for end in used.open_ends] == [True]
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "code", ["function go() { App.save(); save(); }\ngo();", "App.save(); save();"]
+    )
+    def test_a_method_does_not_hide_another_function(
+        self, tmp_path, kind, code
+    ) -> None:
+        """`save` comes from a path CBM cannot follow, next to a linked App.save."""
+        write(
+            tmp_path,
+            {
+                "api.js": "export function save() {}\nexport function ping() {}\n",
+                "user.js": 'import { ping } from "./api.js";\nping();\n',
+            },
+        )
+        head = 'import { save } from "@x/y";\nconst App = {\n  save() {},\n};\n'
+        report = self._ask(tmp_path, kind, head + code, "save")
+        status = {match.node.id: match.status for match in report.matches}
+        assert status.pop("api.save") == "unknown"
+        assert list(status.values()) == ["affected"]
+
+
 class TestCalledFromOutside:
     """No caller and nobody names it, but something outside may call it."""
 
