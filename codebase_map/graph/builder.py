@@ -409,13 +409,10 @@ class GraphBuilder:
                 kept.append(edge)
             elif edge.target in self.graph.nodes:
                 calls.setdefault(path, set()).add(edge.target)
-            elif path in self._texts and (
-                # in a page, also a name that one of its scripts imports
-                "." in edge.target
-                or path.endswith(HTML_EXTENSIONS)
-            ):
-                # `presets.zero.make()`: STACK-102 must not take another call to
-                # a function named `make` for this one
+            elif path in self._texts:
+                # `presets.zero.make()`, or `make()` that is imported from a file
+                # CBM did not find: STACK-102 must not take another call to a
+                # function named `make` for this one
                 self._texts[path].missed.add(edge.target.rpartition(".")[2])
         self.graph.edges = kept
         for path, targets in calls.items():
