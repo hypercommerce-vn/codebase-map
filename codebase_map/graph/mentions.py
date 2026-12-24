@@ -359,9 +359,10 @@ _TYPE_OF = re.compile(r"[:|&]\s*[\w.]*$")
 _KEY = re.compile(r"\??:")
 # The object a member is read from: `json` in `json.decoder.` before a name
 _OWNER = re.compile(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\.$")
-# What makes a name a call or an element; `<Name` is seen from what is before it
+# What makes a name a call or an element; `<Name` is seen from what is before it.
+# The parser links no call whose "(" is on the next line.
 _CALLED = re.compile(
-    r"\s*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>\s*)?(?:\?\.)?\("
+    r"[^\S\n]*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>[^\S\n]*)?(?:\?\.)?\("
 )
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
@@ -517,7 +518,6 @@ class _FileIndex:
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
-        self.declared = set(self._starts)  # the lines where one of them starts
 
     def _around(self, line: int) -> list[Node]:
         last = bisect_right(self._starts, line)
@@ -637,7 +637,7 @@ def _names_in(
         if python or not script:
             return called
         if read is None:
-            read = ScriptText(source.text, in_file.declared)
+            read = ScriptText(source.text)
         column = start - lines[line - 1] - 1
         if called and read.is_searched(line, column):
             return True

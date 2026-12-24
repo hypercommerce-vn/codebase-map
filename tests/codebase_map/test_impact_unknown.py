@@ -574,7 +574,8 @@ class TestSeveralFunctionsWithOneName:
             "function go(cb = { a: put }) {\n  save();\n}\n",
             # other text that the parser does not search for calls
             "import('./x.js').then(() => put(1)); save();\n",
-            "function Go() {\n  save();\n  return <p>http://a.vn {put(1)}</p>;\n}\n",
+            "function Go() {\n  save();\n  return <p>it's {put(1)}, isn't it</p>;\n}\n",
+            "function go() {\n  save();\n  return put\n    (1);\n}\n",
         ],
     )
     def test_a_call_in_a_signature(self, tmp_path, code) -> None:
@@ -589,6 +590,61 @@ class TestSeveralFunctionsWithOneName:
         assert_not_reassuring(report)
         line = 3 + code[: code.index("put")].count("\n")
         assert places(report) == [f"main.jsx:{line}"]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize("last", [".js", ".tsx"])
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const go = function (cb = put(1)) {\n  save();\n};\n",
+            "const go = async function* (\n  a,\n  cb = put(1)) {\n  save();\n};\n",
+            "window.go = function (cb = put(1)) {\n  save();\n};\n",
+            "window.go = (cb = put(1)) => {\n  save();\n};\n",
+            "const App = {\n  run(cb = put(1)) {\n    save();\n  },\n};\n",
+            "const App = {\n  run: function (cb = put(1)) { save(); },\n};\n",
+            "const App = { a() { save(); }, get b() { return put(1); } };\n",
+            "function go() {\n  const f = function (cb = put(1)) {};\n  save(f);\n}\n",
+            # an address in JSX text is no comment
+            "function Go() {\n  save();\n  return <p>http://a.vn {put(1)}</p>;\n}\n",
+        ],
+    )
+    def test_a_call_that_the_parser_reads(self, tmp_path, last, code) -> None:
+        """In a function written as a value it reads the parameters as well."""
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main" + last: 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        graph = build(write(tmp_path, files))
+        assert "api.save" in {edge.target for edge in graph.edges}
+        report = QueryEngine(graph).impact_report("api.save")
+        assert report.status == "affected"
+        assert codes(report) == set() and places(report) == []
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # after a signature with types; `put` is no part of one
+            "window.go = function (a: Row): Row { save(); return put; };\n",
+            "const App = { a() {}, get b(): Row { save(); return put; } };\n",
+            "const go = (a: Row) => save(); [put];\n",
+            # the graph keeps only the last of two functions with one name
+            "function all() {\n  function go(cb = put(1)) {}\n"
+            "  function go() {}\n  save(go);\n}\n",
+        ],
+    )
+    def test_a_use_beside_the_types_of_a_declaration(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main.ts": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("put")].count("\n")
+        assert places(report) == [f"main.ts:{line}"]
 
     @pytest.mark.parametrize("value", ["GET(1)", "GET", "{ a: GET }"])
     def test_a_default_value_under_its_own_name(self, tmp_path, value) -> None:
@@ -642,6 +698,9 @@ class TestSeveralFunctionsWithOneName:
             "class A {\n  @Input() user: User;\n  a = new User();\n}\n",
             "const go = (\n  id: string,\n): Promise<User> => {\n"
             "  return new User();\n};\n",
+            "const go = function (a: User) {\n  return new User();\n};\n",
+            "window.go = async (a = 1): Promise<User> => {\n  return new User();\n};\n",
+            "const App = {\n  get user(): User {\n    return new User();\n  },\n};\n",
         ],
     )
     def test_a_type_in_a_declaration_is_no_use(self, tmp_path, code) -> None:
