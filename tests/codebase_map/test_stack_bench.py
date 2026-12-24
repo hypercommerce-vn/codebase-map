@@ -46,12 +46,23 @@ def test_impact_follows_callers_three_steps() -> None:
         )
     for caller, callee in ("ba", "cb", "dc", "ed"):
         graph.add_edge(Edge(caller, callee, EdgeType.CALLS))
-    assert scoring.affected_by(QueryEngine(graph), "a") == {"b", "c", "d"}
+    report = scoring.ask_impact(QueryEngine(graph), "a")
+    assert scoring.affected_by(report.matches[0]) == {"b", "c", "d"}
 
 
 def test_impact_command_asks_for_three_steps_by_default() -> None:
     assert cli.build_parser().parse_args(["impact", "x"]).depth == 3
     assert signature(QueryEngine.impact).parameters["depth"].default == 3
+    assert signature(QueryEngine.impact_report).parameters["depth"].default == 3
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+@pytest.mark.parametrize("app", APPS)
+def test_impact_never_says_none_found_for_a_function_that_has_a_caller(
+    app: str,
+) -> None:
+    # Not a matter for the baseline: this list has to stay empty (STACK-102).
+    assert scoring.score_app(app).lists["false_safe"] == []
 
 
 def test_baseline_lists_exactly_the_sample_apps() -> None:

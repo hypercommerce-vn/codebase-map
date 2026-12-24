@@ -708,11 +708,18 @@ def compute_impact(store: FeatureStore, baseline: Graph, current: Graph) -> dict
         if not after.owners_of_file(change.path)
     ]
 
+    unread = _unread_changes(baseline, current)
     return {
         "baseline": _snapshot_label(baseline),
         "current": _snapshot_label(current),
         "features": features,
         "unowned_changes": unowned,
+        # null: a snapshot is too old to say which files it could not read
+        "unread_changes": (
+            None
+            if unread is None
+            else [{**e, "owners": after.owners_of_file(e["path"])} for e in unread]
+        ),
         "summary": {
             "files_changed": len(diff.files_changed),
             "touched_direct": direct_ids,
@@ -720,6 +727,37 @@ def compute_impact(store: FeatureStore, baseline: Graph, current: Graph) -> dict
             "criteria_to_recheck": recheck,
         },
     }
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# STACK-102: a page in a language CBM cannot read belongs to no function, so an
+# edit to it would go unseen above and read as "nothing else was touched".
+def _unread_changes(baseline: Graph, current: Graph) -> Optional[list[dict[str, str]]]:
+    """Files CBM did not read that were added, modified or removed.
+
+    A file that is read in one snapshot and not in the other counts too when
+    its content differs. ``None`` when a snapshot does not record unread files.
+    """
+    tables = []
+    for graph in (baseline, current):
+        unread = graph.metadata.get("unread")
+        if not isinstance(unread, dict):
+            return None
+        tables.append((unread, {**graph.metadata.get("files", {}), **unread}))
+    (unread_before, before), (unread_after, after) = tables
+
+    changes: list[dict[str, str]] = []
+    for path in sorted({*unread_before, *unread_after}):
+        old, new = before.get(path), after.get(path)
+        if old and new:
+            if old["hash"] == new["hash"]:
+                continue
+            change = "modified"
+        else:
+            change = "added" if new else "removed"
+        reason = (unread_after.get(path) or unread_before[path])["reason"]
+        changes.append({"path": path, "change": change, "reason": reason})
+    return changes
 
 
 def _node_changes(diff: DiffResult) -> list[dict[str, str]]:
@@ -820,6 +858,20 @@ def format_impact_text(data: dict[str, Any]) -> str:
         lines.append(
             f"Changed, in no feature: {item['path']}  ({item['change']}{note}; "
             f"used by: {used})"
+        )
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    unread = data["unread_changes"]
+    if unread is None:
+        lines.append(
+            "Unknown: a snapshot does not record the files it could not read. Take "
+            "both snapshots again to compare them."
+        )
+    for item in unread or ():
+        owners = ", ".join(item["owners"])
+        note = f"; in: {owners}" if owners else ""
+        lines.append(
+            f"Changed, not read: {item['path']}  ({item['change']}{note}; what it "
+            "affects is unknown)"
         )
     summary = data["summary"]
     lines.append(f"Criteria to recheck: {summary['criteria_to_recheck']}")

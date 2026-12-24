@@ -19,6 +19,12 @@ from codebase_map import __version__
 from codebase_map.config import Config, SourceConfig
 from codebase_map.fingerprint import HASH_LENGTH, module_level_hash
 from codebase_map.graph.cache import BuildCache, CacheStats
+from codebase_map.graph.mentions import (
+    SourceText,
+    find_mentions,
+    find_unread,
+    open_files,
+)
 from codebase_map.graph.models import Edge, EdgeType, Graph, Node
 from codebase_map.parsers.base import BaseParser, decode_source
 from codebase_map.parsers.python_parser import PythonParser
@@ -57,6 +63,11 @@ class GraphBuilder:
         self._files: dict[str, dict[str, Any]] = {}
         # VIBE-103: {module id: posix path} of the Python files, to resolve imports
         self._python_modules: dict[str, str] = {}
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # STACK-102: what is needed to find uses that have no edge, by posix path
+        self._texts: dict[str, SourceText] = {}
+        self._failures: dict[str, str] = {}  # files a parser could not read
+        self._ts_names: _TsNames | None = None
 
     @property
     def cache_stats(self) -> CacheStats:
@@ -85,6 +96,7 @@ class GraphBuilder:
         self._resolve_file_imports()
         self._collect_module_level_calls()
         self._deduplicate_edges()
+        unread, mentions = self._collect_unknowns()
         # HC-AI | ticket: FDD-TOOL-CODEMAP
         # CM-S3-04: Apply YAML-defined business flow patterns
         self._apply_flow_patterns()
@@ -133,6 +145,9 @@ class GraphBuilder:
             },
             # VIBE-102: content fingerprints, compared by `snapshot-diff`
             "files": dict(sorted(self._files.items())),
+            # STACK-102: what the graph does not cover, used by `impact`
+            "unread": unread,
+            "mentions": mentions,
         }
 
         return self.graph
@@ -168,10 +183,12 @@ class GraphBuilder:
             # HC-AI | ticket: FDD-TOOL-CODEMAP
             # VIBE-102: read each file once. The hash drives the cache and is
             # stored in the snapshot so two snapshots can be compared by content.
+            # The hash is empty when the file could not be opened (STACK-102).
             file_hash, lines = _read_source(file_path)
 
             # CM-S2-02: Check cache before parsing
-            if self.use_cache and not self._cache.is_changed(rel_path, file_hash):
+            cache_key = f"{_PARSE_REVISION}:{file_hash}"
+            if self.use_cache and not self._cache.is_changed(rel_path, cache_key):
                 cached = self._cache.get_cached(rel_path)
                 if cached is not None:
                     cached_nodes, cached_edges = cached
@@ -186,6 +203,8 @@ class GraphBuilder:
             # Cache miss or no cache — parse file. The project-relative path is
             # passed so node ids do not depend on where the project sits on disk.
             nodes, edges = parser.parse_file(file_path, source.base_module, rel)
+            if parser.failure:
+                self._failures[rel.as_posix()] = parser.failure
 
             for node in nodes:
                 # Override file_path to be relative
@@ -195,10 +214,11 @@ class GraphBuilder:
             for edge in edges:
                 self.graph.add_edge(edge)
 
-            # Update cache with fresh parse results
-            if self.use_cache:
+            # Update cache with fresh parse results. A file that failed is not
+            # cached, or the next build would take it for an empty one.
+            if self.use_cache and not parser.failure:
                 # Nodes already have rel_path set
-                self._cache.update(rel_path, file_hash, nodes, edges)
+                self._cache.update(rel_path, cache_key, nodes, edges)
 
             self._cache_stats.parsed_files += 1
             self._record_file(rel, file_hash, lines, nodes, parser)
@@ -224,6 +244,7 @@ class GraphBuilder:
             "hash": file_hash[:HASH_LENGTH],
             "module_hash": module_level_hash(lines, covered, parser.indent_matters),
         }
+        self._texts[rel.as_posix()] = SourceText(rel.as_posix(), "\n".join(lines))
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # VIBE-101: walk with directory pruning instead of rglob-then-filter, so a
@@ -283,76 +304,7 @@ class GraphBuilder:
         if not resolver:
             return
 
-        # functions and classes by (file, name); methods are reached by name
-        # only through their class, so they are left out
-        declared: dict[tuple[str, str], str] = {}
-        default_export: dict[str, str] = {}  # file -> node id
-        for node in self.graph.nodes.values():
-            if node.metadata.get("language") != "typescript" or node.parent_class:
-                continue
-            path = _posix(node.file_path)
-            declared.setdefault((path, node.name), node.id)
-            if node.metadata.get("export_default"):
-                default_export[path] = node.id
-
-        # What each file imports by name, and what it passes on (re-exports)
-        imports: dict[str, dict[str, tuple[str, str]]] = {}
-        reexports: dict[str, list[tuple[str, dict[str, str] | None]]] = {}
-        for edge in self.graph.edges:
-            importer = edge.metadata.get("file")
-            if edge.edge_type is not EdgeType.IMPORTS or not importer:
-                continue
-            names = edge.metadata.get("names")
-            if edge.metadata.get("reexport"):
-                if edge.metadata.get("star"):
-                    reexports.setdefault(importer, []).append((edge.target, None))
-                elif isinstance(names, dict):
-                    reexports.setdefault(importer, []).append((edge.target, names))
-            elif isinstance(names, dict):
-                table = imports.setdefault(importer, {})
-                for local, exported in names.items():
-                    table[local] = (edge.target, exported)
-
-        def find_export(path: str, name: str, depth: int = 0) -> str | None:
-            """What a file exports as ``name``, followed through re-exports."""
-            if name == "default":
-                found = default_export.get(path)
-            else:
-                found = declared.get((path, name))
-            if found or depth >= _MAX_REEXPORT_DEPTH:
-                return found
-            hops: list[tuple[str, str]] = []
-            for source, names in reexports.get(path, []):
-                if names is None:
-                    hops.append((source, name))
-                elif name in names:
-                    hops.append((source, names[name]))
-            # imported here and exported again without `from`
-            if name in imports.get(path, {}):
-                hops.append(imports[path][name])
-            for source, original in hops:
-                target = resolver.resolve(source, path)
-                if target and target != path:
-                    found = find_export(target, original, depth + 1)
-                    if found:
-                        return found
-            return None
-
-        def resolve_name(path: str, name: str) -> str | None:
-            imported = imports.get(path, {}).get(name)
-            if not imported:
-                return declared.get((path, name))
-            source, exported = imported
-            target = resolver.resolve(source, path)
-            if target is None:
-                return None
-            found = find_export(target, exported)
-            if not found and exported == "default":
-                # `export default memo(...)` of something the parser did not
-                # mark: fall back to a declaration with the imported name
-                found = find_export(target, name)
-            return found
-
+        names = self._ts_names = _TsNames(self.graph, resolver)
         for edge in self.graph.edges:
             if edge.edge_type not in (EdgeType.CALLS, EdgeType.INHERITS):
                 continue
@@ -366,7 +318,7 @@ class GraphBuilder:
                 path = _posix(caller.file_path)
             elif not path.endswith(_TS_EXTENSIONS):
                 continue
-            resolved = resolve_name(path, edge.target)
+            resolved = names.resolve(path, edge.target)
             if resolved:
                 edge.target = resolved
 
@@ -407,6 +359,8 @@ class GraphBuilder:
     def _resolve_file_imports(self) -> None:
         resolver = self._ts_resolver()
         imported: dict[str, set[str]] = {}
+        importers: dict[str, list[tuple[str, str]]] = {}
+        packages = {part for name in self._python_modules for part in name.split(".")}
         for edge in self.graph.edges:
             importer = edge.metadata.get("file")
             if edge.edge_type is not EdgeType.IMPORTS or not importer:
@@ -415,12 +369,21 @@ class GraphBuilder:
                 continue
             if importer.endswith(_PY_EXTENSION):
                 target = self._python_import_file(edge.target, importer)
+                self._note_python_module(edge, importer, target)
             else:
                 target = resolver.resolve(edge.target, importer)
             if target and target != importer:
                 imported.setdefault(importer, set()).add(target)
+                how = _import_kind(edge)
+                importers.setdefault(target, []).append((importer, how))
+            elif target is None and edge.target.split(".")[0] not in packages:
+                self._texts[importer].external.add(edge.target)
         for path, targets in imported.items():
             self._files[path]["imports"] = sorted(targets)
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # STACK-102: files whose exports may be used by something CBM cannot see
+        for path, reason in open_files(self._files, importers).items():
+            self._files[path]["open"] = reason
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # VIBE-103: calls made by a file's top-level code — an inline route
@@ -436,25 +399,116 @@ class GraphBuilder:
                 kept.append(edge)
             elif edge.target in self.graph.nodes:
                 calls.setdefault(path, set()).add(edge.target)
+            elif path in self._texts and "." in edge.target:
+                # `presets.zero.make()`: STACK-102 must not take another call to
+                # a function named `make` for this one
+                self._texts[path].missed.add(edge.target.rpartition(".")[2])
         self.graph.edges = kept
         for path, targets in calls.items():
             if path in self._files:
                 self._files[path]["calls"] = sorted(targets)
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: the parts of the project the graph says nothing about
+    def _collect_unknowns(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """``(unread files, names used without an edge)`` for the metadata."""
+        unread, others = find_unread(self.config, self._files, self._failures)
+        for path in self._failures:
+            self._texts[path].parsed = False
+        self._link_script_imports(others)
+        self.graph.metadata["files"] = self._files  # calls of top-level code
+        texts = sorted([*self._texts.values(), *others], key=lambda text: text.path)
+        self._texts = {}
+        mentions, values = find_mentions(self.graph, texts)
+        self._mark_open(values, "used_as_value")
+        return unread, mentions
+
+    def _link_script_imports(self, others: list[SourceText]) -> None:
+        """Tell each script which functions and modules its imports stand for."""
+        names = self._ts_names
+        if names is None:
+            return
+        parser = TypeScriptParser()
+        for text in others:
+            if not text.path.endswith(_PY_EXTENSION):
+                names.add_imports(parser.imports_of(text.text, text.path))
+        texts = {**self._texts, **{text.path: text for text in others}}
+        for path, table in names.imports.items():
+            text = texts.get(path)
+            if text is None:
+                continue
+            for local, (source, exported) in table.items():
+                node_id = names.resolve(path, local)
+                if node_id:
+                    name = self.graph.nodes[node_id].name
+                    if name != local:
+                        text.aliases[local] = name
+                    continue
+                target = names.resolver.resolve(source, path)
+                if target is None:
+                    # Reached by an alias CBM does not know. Under its own name a
+                    # function is found in the text, a default export is not.
+                    if exported in ("default", "*"):
+                        for file in names.resolver.similar(source):
+                            self._files[file].setdefault("default_used_in", path)
+                elif exported == "*" or (
+                    exported == "default" and "module.exports" in texts[target].text
+                ):
+                    text.modules[local] = target
+        loaded: set[str] = set()
+        for path, source in names.loaded:
+            target = names.resolver.resolve(source, path)
+            loaded.update([target] if target else names.resolver.similar(source))
+        for text in texts.values():
+            if text.path.endswith(_PY_EXTENSION):
+                continue
+            if not any(hint in text.text for hint in _LOADED_HINTS):
+                continue
+            for match in _LOADED_FOLDER.finditer(text.text):
+                pattern = next(filter(None, match.groups()))
+                loaded.update(names.resolver.under(pattern, text.path))
+        self._mark_open(loaded, "loaded_whole")
+
+    def _note_python_module(self, edge: Edge, path: str, target: str | None) -> None:
+        """Remember which name of the file ``path`` stands for a whole module."""
+        name = edge.target.rpartition(".")[2]
+        if target is None:
+            return
+        if _strip_extension(target).replace("/__init__", "").endswith(name):
+            if self._python_import_file(edge.target, path, whole=True) == target:
+                self._texts[path].modules[edge.metadata.get("as", name)] = target
+
+    def _mark_open(self, paths: set[str], state: str) -> None:
+        """Set why the functions of these files may have users CBM cannot see.
+
+        What an index file passes on is reached with it.
+        """
+        queue = sorted(paths)
+        for path in queue:  # grows while it is read
+            if self._files[path].get("open") == state:
+                continue
+            self._files[path]["open"] = state
+            if posixpath.basename(path).startswith(("__init__.", "index.")):
+                queue.extend(self._files[path].get("imports", ()))
+
     def _ts_resolver(self) -> "_TsImportResolver":
         return _TsImportResolver(self.config.project_root, self._files)
 
-    def _python_import_file(self, target: str, importer: str) -> str | None:
+    def _python_import_file(
+        self, target: str, importer: str, whole: bool = False
+    ) -> str | None:
         """The project file a dotted import target lives in, if any.
 
         Tries the target and its parents as module ids, then the same below
-        the importing file's packages (relative imports, ``src`` layouts).
+        the importing file's packages (relative imports, ``src`` layouts). With
+        ``whole`` the target has to be a module itself, not a name inside one.
         """
         parts = target.split(".")
+        last = len(parts) - 1 if whole else 0
         importer_parts = _strip_extension(importer).split("/")[:-1]
         for cut in range(len(importer_parts), -1, -1):
             prefix = importer_parts[:cut]
-            for end in range(len(parts), 0, -1):
+            for end in range(len(parts), last, -1):
                 module = ".".join(prefix + parts[:end])
                 for candidate in (module, f"{module}.__init__"):
                     path = self._python_modules.get(candidate)
@@ -463,7 +517,7 @@ class GraphBuilder:
             if cut == 0:
                 break
         # the same search with the absolute form last, for ids trimmed by base_module
-        for end in range(len(parts), 0, -1):
+        for end in range(len(parts), last, -1):
             module = ".".join(parts[:end])
             for candidate in (module, f"{module}.__init__"):
                 path = self._python_modules.get(candidate)
@@ -521,11 +575,25 @@ class GraphBuilder:
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
+# STACK-102: part of every cache key. Raise it when the parsers record something
+# new, so that results an older version left in the cache are parsed again. Here
+# that is: exports, base classes, names of imports, and files that failed (stored
+# as empty before).
+_PARSE_REVISION = "3"
+
 # VIBE-102: helpers for content fingerprints and TypeScript import resolution
 _TS_EXTENSIONS = (".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts")
 _PY_EXTENSION = ".py"
 # `export * from` chains longer than this are not followed
 _MAX_REEXPORT_DEPTH = 5
+# STACK-102: a folder loaded by pattern: import.meta.glob("./pages/*.tsx"),
+# require.context("./pages"), import(`./pages/${name}`)
+_LOADED_FOLDER = re.compile(
+    r"\bimport\.meta\.glob\w*(?:<[^>()]*>)?\(\s*\[?\s*['\"`]([^'\"`\n]+)"
+    r"|\brequire\.context\(\s*['\"`]([^'\"`\n]+)"
+    r"|\b(?:import|require)\(\s*`([^'\"`\n]*\$\{)"
+)
+_LOADED_HINTS = ("import.meta.glob", "require.context", "import(`", "require(`")
 
 
 def _read_source(file_path: Path) -> tuple[str, list[str]]:
@@ -539,6 +607,18 @@ def _read_source(file_path: Path) -> tuple[str, list[str]]:
     except UnicodeDecodeError:
         text = raw.decode("utf-8", errors="replace")
     return hashlib.sha256(raw).hexdigest(), text.splitlines()
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _import_kind(edge: Edge) -> str:
+    """How an IMPORTS edge uses the file: see ``mentions.open_files``."""
+    if edge.metadata.get("star"):
+        return "star"
+    if edge.metadata.get("file", "").endswith(_PY_EXTENSION):
+        return "names"
+    if "names" in edge.metadata or edge.metadata.get("side_effect"):
+        return "names"
+    return "whole"
 
 
 def _posix(path: str) -> str:
@@ -589,6 +669,101 @@ def _strip_json_comments(text: str) -> str:
     return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# VIBE-102: which function a name in a TypeScript/JavaScript file stands for.
+# STACK-102 made it a class: files that are not parsed are asked about as well.
+class _TsNames:
+    """Follow the imports and re-exports of every file to a function."""
+
+    def __init__(self, graph: Graph, resolver: "_TsImportResolver") -> None:
+        self.resolver = resolver
+        # functions and classes by (file, name); methods are reached by name
+        # only through their class, so they are left out
+        self._declared: dict[tuple[str, str], str] = {}
+        self._default: dict[str, str] = {}  # file -> node id
+        self._whole: dict[str, str] = {}  # the same, for `module.exports = name`
+        for node in graph.nodes.values():
+            if node.metadata.get("language") != "typescript" or node.parent_class:
+                continue
+            path = _posix(node.file_path)
+            self._declared.setdefault((path, node.name), node.id)
+            if node.metadata.get("export_default"):
+                self._default[path] = node.id
+                if node.metadata["export_default"] == "module.exports":
+                    self._whole[path] = node.id
+        # What each file imports by name, and what it passes on (re-exports)
+        self.imports: dict[str, dict[str, tuple[str, str]]] = {}
+        self._reexports: dict[str, list[tuple[str, dict[str, str] | None]]] = {}
+        # (file, what it loads) for `import("./x")`, which names no function
+        self.loaded: list[tuple[str, str]] = []
+        self.add_imports(graph.edges)
+
+    def add_imports(self, edges: list[Edge]) -> None:
+        for edge in edges:
+            importer = edge.metadata.get("file")
+            if edge.edge_type is not EdgeType.IMPORTS or not importer:
+                continue
+            if edge.metadata.get("type_only"):
+                continue
+            names = edge.metadata.get("names")
+            if edge.metadata.get("reexport"):
+                passed = self._reexports.setdefault(importer, [])
+                if edge.metadata.get("star"):
+                    passed.append((edge.target, None))
+                elif isinstance(names, dict):
+                    passed.append((edge.target, names))
+            elif isinstance(names, dict):
+                table = self.imports.setdefault(importer, {})
+                for local, exported in names.items():
+                    table[local] = (edge.target, exported)
+            elif _import_kind(edge) == "whole":
+                self.loaded.append((importer, edge.target))
+
+    def resolve(self, path: str, name: str) -> str | None:
+        """The id of the function called ``name`` in the file ``path``."""
+        imported = self.imports.get(path, {}).get(name)
+        if not imported:
+            return self._declared.get((path, name))
+        source, exported = imported
+        target = self.resolver.resolve(source, path)
+        if target is None:
+            return None
+        if exported == "*":
+            # `const auth = require("./auth")`, where that is one function
+            return self._whole.get(target)
+        found = self._find_export(target, exported)
+        if not found and exported == "default":
+            # `export default memo(...)` of something the parser did not
+            # mark: fall back to a declaration with the imported name
+            found = self._find_export(target, name)
+        return found
+
+    def _find_export(self, path: str, name: str, depth: int = 0) -> str | None:
+        """What a file exports as ``name``, followed through re-exports."""
+        if name == "default":
+            found = self._default.get(path)
+        else:
+            found = self._declared.get((path, name))
+        if found or depth >= _MAX_REEXPORT_DEPTH:
+            return found
+        hops: list[tuple[str, str]] = []
+        for source, names in self._reexports.get(path, []):
+            if names is None:
+                hops.append((source, name))
+            elif name in names:
+                hops.append((source, names[name]))
+        # imported here and exported again without `from`
+        if name in self.imports.get(path, {}):
+            hops.append(self.imports[path][name])
+        for source, original in hops:
+            target = self.resolver.resolve(source, path)
+            if target and target != path:
+                found = self._find_export(target, original, depth + 1)
+                if found:
+                    return found
+        return None
+
+
 class _TsImportResolver:
     """Find the project file a TypeScript/JavaScript import refers to.
 
@@ -618,6 +793,38 @@ class _TsImportResolver:
             if path:
                 return path
         return None
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: files an import may mean when it does not name one exactly
+    def similar(self, source: str) -> list[str]:
+        """Files named like an aliased import that fits none: `@lib/auth`."""
+        if source.startswith(".") or "/" not in source:
+            return []
+        name = posixpath.basename(_strip_extension(source.rstrip("/")))
+        ends = (name, f"{name}/index")
+        return [
+            path
+            for stem, path in self._stems.items()
+            if stem in ends or stem.endswith(tuple(f"/{end}" for end in ends))
+        ]
+
+    def under(self, pattern: str, importer: str) -> set[str]:
+        """Files a pattern can load: `./pages/*.tsx`, `./pages/${name}`."""
+        fixed = re.split(r"[*{$\[(]", pattern, maxsplit=1)[0]
+        if fixed == pattern:
+            fixed = f"{pattern.rstrip('/')}/"  # a folder, given as such
+        folder, _, start = fixed.rpartition("/")
+        if fixed.startswith("."):
+            joined = posixpath.join(posixpath.dirname(importer), folder)
+            folders = [posixpath.normpath(joined)]
+        else:
+            folders = self._candidates(folder.lstrip("/"), posixpath.dirname(importer))
+        for found in folders if folder else ():
+            prefix = "" if found in ("", ".") else f"{found}/"
+            files = {p for p in self._stems.values() if p.startswith(prefix + start)}
+            if files:
+                return files
+        return set()
 
     def _candidates(self, source: str, folder: str) -> list[str]:
         if source.startswith("."):
