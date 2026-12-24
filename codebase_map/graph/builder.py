@@ -409,7 +409,11 @@ class GraphBuilder:
                 kept.append(edge)
             elif edge.target in self.graph.nodes:
                 calls.setdefault(path, set()).add(edge.target)
-            elif path in self._texts and "." in edge.target:
+            elif path in self._texts and (
+                # in a page, also a name that one of its scripts imports
+                "." in edge.target
+                or path.endswith(HTML_EXTENSIONS)
+            ):
                 # `presets.zero.make()`: STACK-102 must not take another call to
                 # a function named `make` for this one
                 self._texts[path].missed.add(edge.target.rpartition(".")[2])
@@ -446,7 +450,7 @@ class GraphBuilder:
             if text.parsed and text.path.endswith(HTML_EXTENSIONS):
                 # scripts the page parser leaves out: `type="text/typescript"`
                 markup = split_page(text.text)[1]
-                names.add_imports(parser.imports_of(markup, text.path))
+                names.add_imports(parser.imports_of(markup, text.path), known=True)
         texts = {**self._texts, **{text.path: text for text in others}}
         for path, table in names.imports.items():
             text = texts.get(path)
@@ -713,7 +717,8 @@ class _TsNames:
         self.loaded: list[tuple[str, str]] = []
         self.add_imports(graph.edges)
 
-    def add_imports(self, edges: list[Edge]) -> None:
+    def add_imports(self, edges: list[Edge], known: bool = False) -> None:
+        """Record what the files import. With ``known``, keep the names they have."""
         for edge in edges:
             importer = edge.metadata.get("file")
             if edge.edge_type is not EdgeType.IMPORTS or not importer:
@@ -730,7 +735,8 @@ class _TsNames:
             elif isinstance(names, dict):
                 table = self.imports.setdefault(importer, {})
                 for local, exported in names.items():
-                    table[local] = (edge.target, exported)
+                    if not (known and local in table):
+                        table[local] = (edge.target, exported)
             elif _import_kind(edge) == "whole":
                 self.loaded.append((importer, edge.target))
 

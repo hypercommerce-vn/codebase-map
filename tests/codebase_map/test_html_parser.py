@@ -455,6 +455,61 @@ class TestImpact:
         [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
         assert (match.status, match.mentions["at"]) == ("unknown", ["a.html:1"])
 
+    # The page's own save() is called; the line also uses, or may use, another one
+    OTHER_USES = {
+        "two scripts on one line": (
+            "<script>function save() {}</script>"
+            "<script>button.onclick = api.save;</script>"
+        ),
+        "template in a script": (
+            "<script>\nfunction save() {}\n</script>\n"
+            "<script>save({{ save(row) }});</script>"
+        ),
+        "markup in a string": (
+            "<script>\nfunction save() {}\n</script>\n"
+            """<script>save(); add('<b onclick="api.save()">');</script>"""
+        ),
+        "import that leads nowhere": (
+            "<script>\nfunction save() {}\nsave();\n</script>\n"
+            '<script type="module">\nimport { save } from "/x/api.js";\nsave();</script>'
+        ),
+        "renamed import passed on": (
+            "<script>\nfunction save() {}\nsave();\n</script>\n"
+            '<script type="module">\nimport { save as put } from "./api.js";\n'
+            "later(put);</script>"
+        ),
+    }
+
+    @pytest.mark.parametrize("case", OTHER_USES)
+    def test_page_may_use_another_function(self, project: Path, case: str) -> None:
+        files = {
+            "api.js": self.API,
+            "main.js": 'import { other } from "./api.js";\n',
+            "a.html": self.OTHER_USES[case],
+        }
+        analyzer = self._analyzer(project, files)
+
+        [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
+        last_line = files["a.html"].count("\n") + 1
+        assert match.status == "unknown"
+        assert f"a.html:{last_line}" in match.mentions["at"]
+
+    def test_import_shown_in_the_text_of_a_page(self, project: Path) -> None:
+        page = (
+            '<pre>\nimport Form from "./old.js";\n</pre>\n'
+            '<script type="module">\n'
+            'import Form, { other } from "./form.js";\n'
+            "later(Form);\n"
+            "</script>\n"
+        )
+        form = "export default function CustomerForm() {}\nexport function other() {}\n"
+        old = "export default function OldForm() {}\n"
+        files = {"form.js": form, "old.js": old, "a.html": page}
+        analyzer = self._analyzer(project, files)
+
+        [match] = analyzer.report("CustomerForm").matches
+        assert (match.status, match.mentions["at"][-1]) == ("unknown", "a.html:6")
+
     def test_scripts_of_one_page(self, project: Path) -> None:
         page = (
             "<script>\nfunction save() {}\nfunction init() {}\n</script>\n"
