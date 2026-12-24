@@ -13,7 +13,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from codebase_map import __version__
 from codebase_map.config import Config, SourceConfig
@@ -25,9 +25,15 @@ from codebase_map.graph.mentions import (
     find_unread,
     open_files,
 )
-from codebase_map.graph.models import Edge, EdgeType, Graph, Node
+from codebase_map.graph.models import Edge, EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import BaseParser, decode_source
-from codebase_map.parsers.python_parser import PythonParser
+from codebase_map.parsers.python_parser import (
+    IN_CLASS,
+    IN_MODULE,
+    STDLIB,
+    PythonFile,
+    PythonParser,
+)
 from codebase_map.parsers.typescript_parser import TypeScriptParser
 
 logger = logging.getLogger(__name__)
@@ -68,6 +74,12 @@ class GraphBuilder:
         self._texts: dict[str, SourceText] = {}
         self._failures: dict[str, str] = {}  # files a parser could not read
         self._ts_names: _TsNames | None = None
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # STACK-103: (posix path, edge) of the names Python files hand on, and one
+        # record per file of what its names stand for. They are not in the graph.
+        self._values: list[tuple[str, Edge]] = []
+        self._shared_ids: set[str] = set()  # module ids that several files have
+        self._kept: _Kept | None = None  # where functions are kept
 
     @property
     def cache_stats(self) -> CacheStats:
@@ -93,6 +105,7 @@ class GraphBuilder:
         self._resolve_self_references()
         self._resolve_typescript_calls()
         self._resolve_python_calls()
+        self._link_python_values()
         self._resolve_file_imports()
         self._collect_module_level_calls()
         self._deduplicate_edges()
@@ -178,7 +191,9 @@ class GraphBuilder:
             self._cache_stats.total_files += 1
             if rel.suffix == ".py":
                 module = parser.module_id(rel, source.base_module)
-                self._python_modules.setdefault(module, rel.as_posix())
+                path = self._python_modules.setdefault(module, rel.as_posix())
+                if path != rel.as_posix():
+                    self._shared_ids.add(module)
 
             # HC-AI | ticket: FDD-TOOL-CODEMAP
             # VIBE-102: read each file once. The hash drives the cache and is
@@ -194,8 +209,7 @@ class GraphBuilder:
                     cached_nodes, cached_edges = cached
                     for node in cached_nodes:
                         self.graph.add_node(node)
-                    for edge in cached_edges:
-                        self.graph.add_edge(edge)
+                    self._add_edges(rel, cached_edges)
                     self._cache_stats.cached_files += 1
                     self._record_file(rel, file_hash, lines, cached_nodes, parser)
                     continue
@@ -211,8 +225,7 @@ class GraphBuilder:
                 node.file_path = rel_path
                 self.graph.add_node(node)
 
-            for edge in edges:
-                self.graph.add_edge(edge)
+            self._add_edges(rel, edges)
 
             # Update cache with fresh parse results. A file that failed is not
             # cached, or the next build would take it for an empty one.
@@ -222,6 +235,13 @@ class GraphBuilder:
 
             self._cache_stats.parsed_files += 1
             self._record_file(rel, file_hash, lines, nodes, parser)
+
+    def _add_edges(self, rel: Path, edges: list[Edge]) -> None:
+        for edge in edges:
+            if edge.metadata.get("via") in ("value", "names"):
+                self._values.append((rel.as_posix(), edge))
+            else:
+                self.graph.add_edge(edge)
 
     def _record_file(
         self,
@@ -352,6 +372,70 @@ class GraphBuilder:
                 edge.target = resolved
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-103: a function that is handed on (`Depends(get_db)`, `{"a": on_a}`) is
+    # used by the code that does so, and a call to `load = cache(_load)` runs
+    # `_load`. Only names that surely mean one function of the project are linked;
+    # the others stay "mentions".
+    def _link_python_values(self) -> None:
+        values = [item for item in self._values if item[1].metadata["via"] == "value"]
+        if not values:
+            return
+        names = _PythonNames(
+            self.graph,
+            self._python_modules,
+            self._shared_ids,
+            self._values,
+            self._texts,
+        )
+        nodes = self.graph.nodes
+        store = _Kept(names, self.graph, self._texts)
+        known: set[tuple[str, str]] = set()
+        kept: list[Edge] = []
+        through: list[Edge] = []
+        for edge in self.graph.edges:
+            if edge.edge_type is EdgeType.IMPORTS or edge.target in nodes:
+                kept.append(edge)
+                if edge.edge_type is not EdgeType.IMPORTS:
+                    known.add((edge.source, edge.target))
+            elif edge.target.rpartition(".")[2] in names.given:
+                through.append(edge)
+            else:
+                kept.append(edge)
+        for edge in through:
+            path = edge.metadata.get("module_level", "")
+            caller = nodes.get(edge.source)
+            if caller and not path:
+                path = _posix(caller.file_path)
+            target = names.called(path, edge, caller)
+            if target:
+                edge.target, edge.edge_type = target, EdgeType.CALLS
+                edge.metadata = {**edge.metadata, "via": "value"}
+                if (edge.source, target) in known:
+                    continue
+                known.add((edge.source, target))
+            kept.append(edge)
+        for path, edge in values:
+            info = edge.metadata
+            target = names.find(edge.target, path, *info["is"])
+            if not target or not (info.get("module") or edge.source in nodes):
+                continue
+            places = {tuple(place) for place in info["at"]}
+            self._texts[path].linked.update(places)
+            if not _is_property(nodes[target]):  # its value is handed on instead
+                if not store.add(nodes[target].name, path, edge.source, info):
+                    self._texts[path].open.update(places)
+            if edge.source == target or (edge.source, target) in known:
+                continue
+            known.add((edge.source, target))
+            metadata = {"via": "value"}
+            if info.get("module"):
+                metadata["module_level"] = path
+            kept.append(Edge(edge.source, target, EdgeType.CALLS, metadata))
+        self.graph.edges = kept
+        store.finish()
+        self._kept = store
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
     # VIBE-103: which project files each file imports at runtime. Stored per
     # file as ``imports`` in the snapshot metadata, so a change to a constant
     # in one file can be traced to the code that uses it. Type-only imports
@@ -418,6 +502,9 @@ class GraphBuilder:
         self._link_script_imports(others)
         self.graph.metadata["files"] = self._files  # calls of top-level code
         texts = sorted([*self._texts.values(), *others], key=lambda text: text.path)
+        for text in texts if self._kept else ():
+            if text.path.endswith(_PY_EXTENSION):
+                text.kept = self._kept.seen_from(text)
         self._texts = {}
         mentions, values = find_mentions(self.graph, texts)
         self._mark_open(values, "used_as_value")
@@ -892,6 +979,506 @@ class _TsImportResolver:
             }
             return ("" if base == "." else base), cleaned
         return None
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# STACK-103: which function a name in a Python file stands for. `_resolve_python_calls`
+# matches by the end of an id; this follows the import, because a wrong link would
+# be taken for a fact.
+class _PythonNames:
+    """Follow imports, re-exports and `load = cache(_load)` to one function."""
+
+    def __init__(
+        self,
+        graph: Graph,
+        modules: dict[str, str],
+        shared_ids: set[str],
+        found: list[tuple[str, Edge]],
+        texts: dict[str, SourceText],
+    ) -> None:
+        self._texts = texts
+        self._modules = {k: v for k, v in modules.items() if k not in shared_ids}
+        self._words = {word for name in modules for word in name.split(".")}
+        self._paths = set(modules.values())
+        self._by_stem: dict[str, list[str]] = {}
+        for path in sorted(self._paths):
+            stem = _module_stem(path)
+            self._by_stem.setdefault(posixpath.basename(stem), []).append(path)
+        self._located: dict[tuple[str, str, bool], str | None] = {}
+        self.records: dict[str, dict[str, Any]] = {}
+        self._ids: dict[str, str] = {}  # path -> module id
+        self._imports: dict[str, dict[str, tuple[bool, int]]] = {}
+        self._hidden: set[tuple[str, str]] = set()
+        # (path, name) -> what one assignment makes it of: [(target, is, how)]
+        self._given: dict[tuple[str, str], list[tuple[str, list[Any], str]]] = {}
+        self._unsure: set[tuple[str, str]] = set()
+        for path, edge in found:
+            info = edge.metadata
+            if info["via"] == "names":
+                self.records[path] = info
+                self._ids[path] = edge.source
+                self._hidden.update(map(tuple, info["hidden"]))
+                self._unsure.update((path, name) for name in info["unsure"])
+            elif "as" in info:
+                made_of = (edge.target, info["is"], info["how"])
+                self._given.setdefault((path, info["as"]), []).append(made_of)
+        self.given = {name.rpartition(".")[2] for _, name in self._given}
+        self._declared: dict[tuple[str, str], str] = {}
+        for node in graph.nodes.values():
+            path = _posix(node.file_path)
+            owner = node.parent_class.rpartition(".")[2]
+            name = f"{owner}.{node.name}" if owner else node.name
+            if (path, name) not in self._unsure and (path, owner) not in self._unsure:
+                self._declared[path, name] = node.id
+
+    def find(
+        self,
+        target: str,
+        path: str,
+        exact: bool,
+        known: int,
+        called: bool = False,
+        depth: int = 0,
+    ) -> str | None:
+        """The function that ``target``, as written in the file ``path``, is.
+
+        ``exact`` says that it starts with a module id, ``known`` how many of its
+        words surely name a module. With ``called`` a name for a wrapped function
+        counts as that function: `load()` runs `_load`, but `load` itself is
+        another object.
+        """
+        home = self.home(target, path, exact, known)
+        if not home or not home[1]:
+            return None
+        return self._member(*home, called, depth)
+
+    def home(
+        self, target: str, path: str, exact: bool, known: int
+    ) -> tuple[str, list[str]] | None:
+        """The file that ``target`` leads to and what is left of it there.
+
+        `bus` in `from shop import bus` is a name of `shop/__init__.py` when that
+        file gives it a value, and only else the file `shop/bus.py`.
+        """
+        parts = target.split(".")
+        for end in range(len(parts), 0, -1):
+            found = self._locate(".".join(parts[:end]), path, exact)
+            if not found:
+                continue
+            folders = _module_stem(found).split("/")
+            for at in range(max(known, 1), end):
+                package = "/".join([*folders[: at - end], "__init__.py"])
+                if package != path and self._binds(package, parts[at]):
+                    return package, parts[at:]
+            return found, parts[end:]
+        return None
+
+    def _binds(self, path: str, name: str, seen: frozenset[str] = frozenset()) -> bool:
+        """True when a file gives ``name`` a value, or may do so.
+
+        A module `__getattr__` makes the names it knows, which stand in the file as
+        strings.
+        """
+        record = self.records.get(path)
+        if record is None or path in seen:
+            return False
+        if name in record["imports"] or name in record["variables"]:
+            return True
+        if (path, name) in self._declared or (path, name) in self._unsure:
+            return True
+        text = self._texts[path].text if (path, "__getattr__") in self._declared else ""
+        if f'"{name}"' in text or f"'{name}'" in text:
+            return True
+        for star in record["stars"]:
+            home = self.home(star[0], path, *star[1:])
+            if not home or home[1]:
+                return True
+            if self._exports(home[0], name):
+                if self._binds(home[0], name, seen | {path}):
+                    return True
+        return False
+
+    def _exports(self, path: str, name: str) -> bool:
+        """True when `import *` takes ``name`` from a file, if it is there."""
+        listed = self.records.get(path, {}).get("exports")
+        return listed is None or name in listed
+
+    def id_of(self, path: str) -> str:
+        return self._ids.get(path) or _strip_extension(path).replace("/", ".")
+
+    def may_be_ours(self, target: str, exact: bool) -> bool:
+        """False for `flask.g`: no module of the project has a name like that.
+
+        `backend.app.TABLE` may be `app.py` of a map that starts inside `backend`.
+        """
+        words = target.split(".")
+        ours = words[0] in self._words or len(words) > 2 and words[-2] in self._words
+        return exact or (ours and words[0] not in STDLIB)
+
+    def same(
+        self, start: Iterable[tuple[str, str]]
+    ) -> tuple[list[tuple[str, str]], set[str]]:
+        """Follow variables, each as ``(path, name)``, through imports.
+
+        Returns every ``(path, name)`` that may be the same object, and the names
+        whose file is not known.
+        """
+        found = list(dict.fromkeys(start))
+        lost: set[str] = set()
+        seen = set(found)
+        for path, name in found:  # grows while it is read
+            record = self.records.get(path)
+            if record is None:
+                lost.add(name)
+                continue
+            bound = name in record["variables"] or (path, name) in self._declared
+            targets = [record["imports"].get(name), *record["maybe"].get(name, ())]
+            for target in targets:
+                if target:
+                    bound = bound or target is targets[0]
+                    self._lead(path, target, found, seen, lost)
+            for star in record["stars"] if not bound or name in record["maybe"] else ():
+                home = self.home(star[0], path, *star[1:])
+                if not home or home[1] or self._exports(home[0], name):
+                    target = [f"{star[0]}.{name}", star[1], star[2]]
+                    self._lead(path, target, found, seen, lost)
+        return found, lost
+
+    def _lead(
+        self,
+        path: str,
+        target: Any,
+        found: list[tuple[str, str]],
+        seen: set[tuple[str, str]],
+        lost: set[str],
+    ) -> None:
+        home = self.home(target[0], path, *target[1:])
+        if home and len(home[1]) == 1:
+            if (home[0], home[1][0]) not in seen:
+                seen.add((home[0], home[1][0]))
+                found.append((home[0], home[1][0]))
+        elif not home and self.may_be_ours(target[0], target[1]):
+            lost.add(target[0].rpartition(".")[2])
+
+    def called(self, path: str, edge: Edge, caller: Node | None) -> str | None:
+        """The function behind a call that `_resolve_python_calls` left open."""
+        if path not in self.records or (edge.source, edge.target) in self._hidden:
+            return None
+        root, _, rest = edge.target.partition(".")
+        if root in ("self", "cls"):
+            owner = caller.parent_class.rpartition(".")[2] if caller else ""
+            return self._made_of(path, f"{owner}.{rest}", True, 0)
+        if path not in self._imports:
+            record = self.records[path]
+            self._imports[path] = {
+                target: (exact, known)
+                for table in (record["inner"], record["imports"])
+                for target, exact, known in table.values()
+            }
+        imports, start = self._imports[path], edge.target
+        while start:
+            if start in imports:
+                return self.find(edge.target, path, *imports[start], called=True)
+            start = start.rpartition(".")[0]
+        own = f"{self._ids[path]}."
+        name = edge.target[len(own) :] if edge.target.startswith(own) else edge.target
+        return self._made_of(path, name, True, 0)
+
+    def _member(
+        self, path: str, rest: list[str], called: bool, depth: int
+    ) -> str | None:
+        name = ".".join(rest)
+        found = self._declared.get((path, name))
+        if found or depth >= _MAX_REEXPORT_DEPTH:
+            return found
+        if (path, name) in self._given:
+            return self._made_of(path, name, called, depth)
+        imported = self.records.get(path, {}).get("imports", {}).get(rest[0])
+        if not imported:
+            return None
+        target = ".".join([imported[0], *rest[1:]])
+        return self.find(target, path, *imported[1:], called, depth + 1)
+
+    def _made_of(self, path: str, name: str, called: bool, depth: int) -> str | None:
+        """The one function that a name is given, by itself or in a wrapper."""
+        if depth >= _MAX_REEXPORT_DEPTH:
+            return None
+        allowed = ("same", "call") if called else ("same",)
+        found: dict[str, bool] = {}
+        for target, start, how in self._given.get((path, name), ()):
+            through = called or how != "same"
+            function = self.find(target, path, *start, through, depth + 1)
+            if function:
+                found[function] = how in allowed or found.get(function, False)
+        return next(iter(found)) if list(found.values()) == [True] else None
+
+    def _locate(self, module: str, importer: str, exact: bool) -> str | None:
+        """The file of a module, None when there is none or more than one."""
+        folder = posixpath.dirname(importer)
+        key = (module, "" if exact else folder, exact)
+        if key not in self._located:
+            if exact:
+                both = (module, f"{module}.__init__")
+                found = {self._modules[i] for i in both if i in self._modules}
+            else:
+                found = self._search(module, folder)
+            self._located[key] = found.pop() if len(found) == 1 else None
+        return self._located[key]
+
+    def _search(self, module: str, folder: str) -> set[str]:
+        """Files that an absolute import can mean.
+
+        Python looks in folders of its search path, and none of those is itself a
+        package. That is why `import json` in a package with a `json.py` does not
+        mean that file.
+        """
+        top, _, rest = module.partition(".")
+        if top in STDLIB:
+            return set()
+        stem = module.replace(".", "/")
+        near = {f"{base}/{stem}".lstrip("/") for base in _ancestors(folder)}
+        found: set[str] = set()
+        others: set[str] = set()
+        for path in self._by_stem.get(posixpath.basename(stem), ()):
+            own = _module_stem(path)
+            if own != stem and not own.endswith(f"/{stem}"):
+                continue
+            root = own[: -len(stem)]
+            if f"{root}__init__.py" in self._paths:
+                continue
+            if not rest and self._stands_in(path, top):
+                continue
+            (found if own in near else others).add(path)
+        # `src/app/db.py` for `app.db` in a test; one word alone says too little
+        return found or (others if rest else set())
+
+    def _stands_in(self, path: str, package: str) -> bool:
+        """True for a `redis.py` that itself imports the package `redis`."""
+        record = self.records.get(path)
+        if record is None:
+            return False
+        names = {*record["imports"], *record["variables"]}
+        inner = [what for name, what in record["inner"].items() if name not in names]
+        return any(
+            not exact and target.split(".")[0] == package
+            for target, exact, _known in (*record["imports"].values(), *inner)
+        )
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# STACK-103: an edge says who puts a function in a table or an attribute. Who takes
+# it out again is not known, so every place that may read the table is reported.
+class _Kept:
+    """The variables and attributes that hold functions of the project."""
+
+    def __init__(
+        self, names: _PythonNames, graph: Graph, texts: dict[str, SourceText]
+    ) -> None:
+        self._names = names
+        self._texts = texts
+        self._nodes = graph.nodes
+        self._variables: dict[tuple[str, str], set[str]] = {}  # (path, name)
+        self._attributes: dict[str, set[str]] = {}
+        self._lost: dict[str, set[str]] = {}  # variables of a file not known
+        self._in_class: dict[str, set[str]] = {}  # path -> names in class bodies
+        self._functions = {
+            node.name
+            for node in graph.nodes.values()
+            if node.file_path.endswith(_PY_EXTENSION)
+        }
+        self._views: dict[str, set[str]] | None = None
+        self.members: dict[str, set[str]] = {}
+
+    # ── where the functions go ───────────────────────────────────────
+    def add(self, function: str, path: str, owner: str, info: dict[str, Any]) -> bool:
+        """Note where a function is kept. False when its readers cannot be found."""
+        for key in info.get("into", ()):
+            self._keep(function, path, owner, key)
+        calls = info.get("handed", ())
+        return not info.get("open") and not any(self._is_ours(path, c) for c in calls)
+
+    def _is_ours(self, path: str, call: list[Any]) -> bool:
+        """True when code of the project may be given the function by this call."""
+        name, target, exact, known = call
+        if target:
+            home = self._names.home(target, path, exact, known)
+            if home and len(home[1]) < 2:
+                return True  # a function, a class or a variable that is called
+            if not home and not self._names.may_be_ours(target, exact):
+                return False
+        return name in self._functions
+
+    def finish(self) -> None:
+        """All functions are known: make the table of the attributes."""
+        every = [
+            *((name, functions) for (_, name), functions in self._variables.items()),
+            *self._lost.items(),
+        ]
+        for name, functions in every:
+            self.members.setdefault(name, set()).update(functions)
+        self.members = {
+            name: self.members.get(name, set()) | self._attributes.get(name, set())
+            for name in {*self.members, *self._attributes}
+        }
+
+    def _keep(self, function: str, path: str, owner: str, key: Any) -> None:
+        if isinstance(key, str) and key.startswith("."):
+            self._attributes.setdefault(key[1:], set()).add(function)
+            node = self._nodes.get(owner)
+            if node and node.node_type in (NodeType.CLASS, NodeType.MODEL):
+                self._in_class.setdefault(path, set()).add(key[1:])
+            return
+        if isinstance(key, str):
+            start = [(path, key)]
+        else:
+            home = self._names.home(key[0], path, *key[1:])
+            if not home and self._names.may_be_ours(key[0], key[1]):
+                name = key[0].rpartition(".")[2]
+                self._lost.setdefault(name, set()).add(function)
+            start = [(home[0], home[1][0])] if home and len(home[1]) == 1 else []
+        found, lost = self._names.same(start)
+        for variable in found:
+            self._variables.setdefault(variable, set()).add(function)
+        for name in lost:
+            self._lost.setdefault(name, set()).add(function)
+
+    # ── who reads them ───────────────────────────────────────────────
+    def seen_from(self, text: SourceText) -> "_KeptIn | None":
+        """What a file can reach, None when nothing is kept."""
+        if not self.members:
+            return None
+        if self._views is None:
+            self._views = self._reachable()
+        path = text.path
+        if path not in self._names.records:
+            # Not in the sources: its imports are read when it has one of the words
+            self._texts.setdefault(path, text)
+            words = {*self.members, *self._renamed}
+            words.intersection_update(re.findall(r"\w+", text.text))
+            file = self._file(path) if words else None
+            if file:
+                self._names.records[path] = record = file.names
+                for local, last in _renamed(record):
+                    words.update([local] if last in words else ())
+                words = self._names_of(path, words)
+            self._views[path] = words
+        return _KeptIn(self, path, self._views.get(path, set()))
+
+    def _reachable(self) -> dict[str, set[str]]:
+        """``{path: names of the file that lead to something kept}``."""
+        words = {name for _, name in self._variables} | set(self._lost)
+        records = self._names.records
+        renamed = [pair for record in records.values() for pair in _renamed(record)]
+        more = True
+        while more:
+            found = {local for local, last in renamed if last in words} - words
+            words |= found
+            more = bool(found)
+        self._renamed = words
+        return {path: self._names_of(path, words) for path in records}
+
+    def _names_of(self, path: str, words: set[str]) -> set[str]:
+        record = self._names.records[path]
+        names = {*record["imports"], *record["inner"], *record["variables"]}
+        found = names & words if not record["stars"] else words
+        return {
+            name
+            for name in found
+            if name in record["inner"] or self.functions(path, name, IN_MODULE)
+        } | self._in_class.get(path, set())
+
+    def functions(self, path: str, name: str, what: Any) -> set[str]:
+        """What a bare name of a file gives access to."""
+        if what == IN_CLASS:
+            return self._attributes.get(name, set())
+        if what != IN_MODULE:  # imported inside a function
+            home = self._names.home(what[0], path, *what[1:])
+            if not home:
+                if not self._names.may_be_ours(what[0], what[1]):
+                    return set()
+                return self.members.get(what[0].rpartition(".")[2], set())
+            path, name = home[0], ".".join(home[1])
+        found, lost = self._names.same([(path, name)])
+        result: set[str] = set()
+        for variable in found:
+            result |= self._variables.get(variable, set())
+            if variable[0] in self._names.records:
+                record = self._names.records[variable[0]]
+                if variable[1] in record["variables"]:
+                    result |= self._lost.get(variable[1], set())
+        for name in lost:
+            result |= self.members.get(name, set())
+        return result
+
+    def member(self, path: str, owner: str, name: str) -> tuple[set[str], set[str]]:
+        """``(functions in owner.name, more if owner is a variable of a function)``."""
+        every = self.members.get(name, set())
+        root, _, rest = owner.partition(".")
+        if root in ("self", "cls") and not rest:
+            return self._attributes.get(name, set()), set()
+        record = self._names.records.get(path)
+        if not record or not root:
+            return every, set()
+        imported = record["imports"].get(root) or record["inner"].get(root)
+        if not imported:
+            return every, set()
+        target = f"{imported[0]}.{rest}" if rest else imported[0]
+        home = self._names.home(target, path, *imported[1:])
+        if not home or home[1]:
+            return every, set()
+        here = self.functions(home[0], name, IN_MODULE)
+        return here, every - here
+
+    def reads(self, path: str, wanted: set[str], lines: set[int]) -> list[Any]:
+        file = self._file(path)
+        if file:
+            return file.reads(wanted, lines)
+        # A file that cannot be parsed: any of the words may be a use
+        return [(name, line, IN_MODULE, True) for name in wanted for line in lines]
+
+    def _file(self, path: str) -> PythonFile | None:
+        try:
+            return PythonFile(self._texts[path].text, self._names.id_of(path))
+        except (SyntaxError, ValueError):
+            return None
+
+
+class _KeptIn:
+    """``_Kept`` as one file sees it, for ``find_mentions``."""
+
+    def __init__(self, store: _Kept, path: str, names: set[str]) -> None:
+        self._store = store
+        self._path = path
+        self.names = names  # words that may be one of the variables
+        self.members = store.members  # {attribute: functions}
+
+    def functions(self, name: str, what: Any) -> set[str]:
+        return self._store.functions(self._path, name, what)
+
+    def member(self, owner: str, name: str) -> tuple[set[str], set[str]]:
+        return self._store.member(self._path, owner, name)
+
+    def reads(self, wanted: set[str], lines: set[int]) -> list[Any]:
+        return self._store.reads(self._path, wanted, lines)
+
+
+def _renamed(record: dict[str, Any]) -> list[tuple[str, str]]:
+    """``(name, name in its own file)`` of what a file imports with `as`."""
+    every = [*record["imports"].items(), *record["inner"].items()]
+    every += [(name, item) for name, found in record["maybe"].items() for item in found]
+    pairs = [(name, item[0].rpartition(".")[2]) for name, item in every]
+    return [(name, last) for name, last in pairs if name != last]
+
+
+def _is_property(node: Node) -> bool:
+    kinds = ("property", ".getter", ".setter", ".deleter")
+    return any(name.endswith(kinds) for name in node.decorators)
+
+
+def _module_stem(path: str) -> str:
+    """``a/b`` for ``a/b.py`` and ``a/b/__init__.py``."""
+    stem = _strip_extension(path)
+    return stem[: -len("/__init__")] if stem.endswith("/__init__") else stem
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
