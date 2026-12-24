@@ -144,6 +144,10 @@ _RUNTIME_START = re.compile(
     r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?"
     r"(?:const|let|var|function|class|import|if|for|while|return)\b"
 )
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# What has a meaning in the text of a template literal and in the code of `${...}`
+_IN_TEMPLATE_TEXT = re.compile(r"[`\\]|\$\{")
+_IN_TEMPLATE_CODE = re.compile(r"[`{}\"'/]")
 _REGEX_MAY_FOLLOW = set("(,=:[!&|?{};+-*%~^")
 _REGEX_KEYWORDS = ("return", "typeof", "case", "throw", "await", "yield", "void")
 
@@ -219,12 +223,14 @@ class _CodeLines:
       a call inside ``${...}`` is still seen.
 
     Template literals and block comments may span lines; that state is kept
-    between calls.
+    between calls. The code in a ``${...}`` can hold template literals of its own.
     """
 
     def __init__(self) -> None:
         self.in_block_comment = False
-        self.in_template = False
+        # The open template literals, the innermost last. Each has the number of
+        # "{" open in its `${...}`: 0 in the text of the literal.
+        self.templates: list[int] = []
 
     def clean(self, line: str) -> tuple[str, str]:
         code: list[str] = []
@@ -246,19 +252,14 @@ class _CodeLines:
                     emit(" ")
                 self.in_block_comment = end < 0
                 index = stop
-            elif self.in_template:
-                if char == "\\" and index + 1 < length:
-                    emit(char, True)
-                    emit(line[index + 1], True)
-                    index += 2
-                    continue
-                if char == "`":
-                    self.in_template = False
-                    code.append(char)
-                    calls.append(char)
-                else:
-                    emit(char, True)
-                index += 1
+            elif self.templates:
+                stop = self._template_step(line, index)
+                closed = not self.templates  # the "`" that ends the outermost one
+                for position in range(index, stop):
+                    emit(line[position], True)
+                if closed:
+                    code[-1] = char
+                index = stop
             elif quote:
                 if char == "\\" and index + 1 < length:
                     emit(" ")
@@ -292,7 +293,7 @@ class _CodeLines:
                 calls.append(char)
                 index += 1
             elif char == "`":
-                self.in_template = True
+                self.templates.append(0)
                 code.append(char)
                 calls.append(char)
                 index += 1
@@ -301,6 +302,51 @@ class _CodeLines:
                 calls.append(char)
                 index += 1
         return "".join(code), "".join(calls)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _template_step(self, line: str, index: int) -> int:
+        """Read one piece of a template literal; returns where the next starts."""
+        in_text = not self.templates[-1]
+        marks = _IN_TEMPLATE_TEXT if in_text else _IN_TEMPLATE_CODE
+        mark = marks.search(line, index)
+        if mark is None:
+            return len(line)
+        if mark.start() > index:
+            return mark.start()
+        char = mark.group()
+        if in_text:
+            if char == "\\":
+                return min(index + 2, len(line))
+            if char == "`":
+                self.templates.pop()
+            else:
+                self.templates[-1] = 1
+        elif char == "`":
+            self.templates.append(0)
+        elif char == "{":
+            self.templates[-1] += 1
+        elif char == "}":
+            self.templates[-1] -= 1
+        elif char != "/":
+            return self._string_end(line, index) + 1 or mark.end()
+        elif line.startswith("//", index):
+            return len(line)
+        elif line.startswith("/*", index):
+            self.in_block_comment = True
+            return index
+        elif self._regex_starts(list(line[max(0, index - 60) : index]), line, index):
+            return self._regex_end(line, index) + 1
+        return mark.end()
+
+    @staticmethod
+    def _string_end(line: str, index: int) -> int:
+        """Index of the quote that closes the string opened at ``index``, or -1."""
+        position = index + 1
+        while position < len(line):
+            if line[position] == line[index]:
+                return position
+            position += 2 if line[position] == "\\" else 1
+        return -1
 
     @staticmethod
     def _regex_starts(code: list[str], line: str, index: int) -> bool:
@@ -670,7 +716,7 @@ class TypeScriptParser(BaseParser):
 
             # Method inside class. Control-flow lines such as `if (x) {` also
             # match the method pattern; they are handled as ordinary lines.
-            m_match = _METHOD_DECL.match(line) if class_stack else None
+            m_match = self._method_declaration(line) if class_stack else None
             mname = m_match.group("name") if m_match else ""
             if m_match and (mname not in _CALL_BLOCKLIST or mname == "constructor"):
                 cls_node, _ = class_stack[-1]
@@ -894,6 +940,20 @@ class TypeScriptParser(BaseParser):
         if stripped.endswith(_CONTINUATION_ENDINGS):
             return False
         return not next_text.startswith(_CONTINUATION_STARTS)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @staticmethod
+    def _method_declaration(line: str) -> re.Match[str] | None:
+        """The match for `run(row) {`, but not for `save(row, function (err) {`.
+
+        In a declaration the list of parameters ends before the body opens.
+        """
+        match = _METHOD_DECL.match(line)
+        if match is None:
+            return None
+        end = TypeScriptParser._closing_paren(line[match.end("name") :], 0)
+        rest = line[match.end("name") + end :]
+        return match if end > 0 and _SIGNATURE_END.match(rest) else None
 
     @staticmethod
     def _closing_paren(text: str, open_count: int) -> int:

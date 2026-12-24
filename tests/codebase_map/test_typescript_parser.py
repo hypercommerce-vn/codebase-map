@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
-from codebase_map.parsers.typescript_parser import TypeScriptParser
+from codebase_map.parsers.typescript_parser import TypeScriptParser, _CodeLines
 
 
 def _parse(
@@ -506,3 +508,121 @@ class TestSkipNotCrash:
     def test_unbalanced_braces_still_return_the_functions(self, tmp_path: Path) -> None:
         nodes, _ = _parse(tmp_path, "export function a() {\n  if (x) {\n}\n")
         assert _span(nodes["a"]) == (1, 3)
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestNestedTemplates:
+    """A template literal inside the `${...}` of another one."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "<b>${x ? `http://a.vn` : ''}</b>",
+            "<b>${x ? `it's` : ''}</b>",
+            "<b>${x ? `{` : ''}</b>",
+            "<b>${x ? `/* ` : ''}</b>",
+            "<b>${x ? `a` : `it's // {`}</b>",
+            "${xs.map((x) => `<i>${x ? `it's // {` : ''}</i>`).join('')}",
+            "${xs.map((x) => `\n  it's {\n  ${put(x)}`)}",
+            "${put({ a: `x's` })} it's // {",
+            "${put('`')} it's // {",
+            "${x.replace(/[`'}]/g, '')} it's // {",
+            "${x /* ` } */} it's // {",
+            "${\n  x // it's `\n} it's // {",
+            "it's \\${x} \\` // { $ {",
+        ],
+    )
+    def test_the_functions_below_are_found(self, tmp_path: Path, text: str) -> None:
+        source = f"function a() {{\n  return `{text}\n  <i></i>`;\n}}\n"
+        last = source.count("\n")
+        source += "function b() {}\nfunction c() {}\n"
+        nodes, _ = _parse(tmp_path, source, "src/sample.js")
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "a": (1, last),
+            "b": (last + 1, last + 1),
+            "c": (last + 2, last + 2),
+        }
+
+    def test_calls_in_every_level_are_seen(self, tmp_path: Path) -> None:
+        source = (
+            "function a() {\n"
+            "  return `${one(x ? `${two(`${three()}`)}` : four())}\n"
+            "  ${five()}` + six();\n"
+            "}\n"
+        )
+        _, edges = _parse(tmp_path, source, "src/sample.js")
+        assert {target for _, target in _calls(edges)} == {
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+        }
+
+    def test_both_views_keep_the_length_of_the_line(self) -> None:
+        line = "f(`a ${b ? `c's ${d({ e: '}' })}` : /`/.test(g)} h`, 'i') // j"
+        code, calls = _CodeLines().clean(line)
+        assert code == "f(`" + " " * (line.rindex("`") - 3) + "`, ' ') "
+        assert calls == line[: line.index("'i'")] + "' ') "
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestCallsThatTakeAFunction:
+    """`save(row, function (err) {` in a method is a call, not a method."""
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            "save(this.row, function (err) {",
+            "save(function () {",
+            "save(async function named(err) {",
+            "save(this.row, function (err): void {",
+            "save(pick(this.row), function (err) {",
+            "save({ a: 1, done() {",
+        ],
+    )
+    def test_no_method_and_the_call_is_kept(self, tmp_path: Path, call: str) -> None:
+        source = (
+            "class A {\n  run() {\n"
+            f"    {call}\n      done();\n    }}{' }' if '{ a' in call else ''});\n"
+            "    after();\n  }\n  end() {}\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "A": (1, 9),
+            "run": (2, 7),
+            "end": (8, 8),
+        }
+        run = nodes["run"].id
+        assert {(run, "save"), (run, "done"), (run, "after")} <= _calls(edges)
+
+    def test_a_call_with_the_function_on_one_line(self, tmp_path: Path) -> None:
+        source = "class A {\n  run() {\n    save({ a() { done(); } });\n  }\n}\n"
+        nodes, edges = _parse(tmp_path, source)
+        assert set(nodes) == {"A", "run"}
+        run = nodes["run"].id
+        assert {(run, "save"), (run, "done")} <= _calls(edges)
+
+    @pytest.mark.parametrize(
+        "head",
+        [
+            "run() {",
+            "async run(a, b) {",
+            "private static run(a: Row): void {",
+            "run(cb = () => {}) {",
+            "run(cb = function (a) {}) {",
+            "run({ a = 1 } = {}) {",
+            "run(cb: (row: Row) => void, b = pick(1)): Promise<Row> {",
+            "run(a: Row): Promise<{ id: string }> {",
+            "run(a = ')'): Map<string, (Row)> {",
+            "constructor(@Inject(Api) private run: Api) {",
+        ],
+    )
+    def test_methods_are_still_found(self, tmp_path: Path, head: str) -> None:
+        source = f"class A {{\n  {head}\n    done();\n  }}\n}}\n"
+        nodes, edges = _parse(tmp_path, source)
+        name = "constructor" if head.startswith("constructor") else "run"
+        assert set(nodes) == {"A", name}
+        assert _span(nodes[name]) == (2, 4)
+        assert (nodes[name].id, "done") in _calls(edges)
