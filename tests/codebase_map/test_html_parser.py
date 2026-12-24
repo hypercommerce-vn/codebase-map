@@ -927,6 +927,22 @@ function go() { App.save(); }
         )
         assert _calls(graph) == set()
 
+    def test_a_wrapper_in_another_script(self, project: Path) -> None:
+        graph = _page(
+            project,
+            """<script>
+window.save = () => save(1);
+</script>
+<script>
+function save(a) {
+  go();
+}
+</script>
+""",
+        )
+        assert _spans(graph) == {"index.html.save": (5, 7)}
+        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.save"]
+
     def test_values_in_a_minified_library(self, project: Path) -> None:
         """Its functions stay out of the graph, however they are written."""
         library = "var a=function(t){return t},b={run:function(){return a(1)}};" * 200

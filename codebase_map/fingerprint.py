@@ -78,18 +78,18 @@ def exclusive_hashes(
     function or class that contains it — so editing a method changes the
     method's fingerprint and not its class's. The result is in input order.
     """
-    hashes: list[str] = []
-    for index, (start, end) in enumerate(ranges):
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # A minified line can hold thousands of functions, all with the same range
+    distinct = sorted(set(ranges))
+    hashes: dict[tuple[int, int], str] = {}
+    for start, end in distinct:
         holes = [
-            (other_start, other_end)
-            for other, (other_start, other_end) in enumerate(ranges)
-            if other != index
-            and (other_start, other_end) != (start, end)
-            and start <= other_start
-            and other_end <= end
+            other
+            for other in distinct
+            if other != (start, end) and start <= other[0] and other[1] <= end
         ]
-        hashes.append(lines_hash_excluding(lines, start, end, holes, keep_indent))
-    return hashes
+        hashes[start, end] = lines_hash_excluding(lines, start, end, holes, keep_indent)
+    return [hashes[start, end] for start, end in ranges]
 
 
 def named_hashes(

@@ -8,7 +8,10 @@ edges, and ids do not depend on where the project sits on disk.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
+
+import pytest
 
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 from codebase_map.parsers.typescript_parser import TypeScriptParser
@@ -759,9 +762,177 @@ class Chart {
             ("app.Chart.clear", "wipe"),
         }
 
-    def test_unclosed_object_does_not_crash(self, tmp_path: Path) -> None:
-        spans, _ = _functions(tmp_path, "const App = {\n  init() {\n    a();\n")
-        assert spans == {"app.App.init": (2, 3)}
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const App = {\n  init() {\n    a();\n",
+            # init() has no "}", so its end and all that follows cannot be told
+            "const App = {\n  init() {\n    if (x) { a(); },\n  b() {},\n};\n",
+        ],
+    )
+    def test_functions_of_an_unclosed_object_are_left_out(
+        self, tmp_path: Path, code: str
+    ) -> None:
+        spans, _ = _functions(tmp_path, code + "function run() { b(); }\n")
+        assert set(spans) <= {"app.run"}
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestWhereAValueEnds:
+    """A function that swallows its neighbour hides it, and answers for it."""
+
+    # each is the value of `a`, written before `b() { after(); }`
+    ONE_LINE = {
+        "regular expression after an arrow": r"(s) => /\(/.test(s)",
+        "regular expression with a brace": r"(s) => /[{]/.test(s)",
+        "lone bracket in JSX text": "(r) => (<b>{r.name} :(</b>)",
+        "numbered JSX text": "() => <p>1) first, then</p>",
+        "comma and bracket in nested JSX": "() => <a><b x={1}>(,</b> ), <br/></a>",
+        "address in JSX text": "() => <p>a / b, http://x.vn (</p>",
+        "fragment": "() => <>:( , {x}</>",
+        "type arguments": "() => http<Req, Res>('/x')",
+        "nested type arguments": "() => http<Map<A, B>, C[]>('/x')",
+        "type arguments of a cast": "(x) => x as Map<string, number>",
+        "comparison": "(x, y) => x < y",
+        "generic arrow": "<T,>(x: T) => wrap(x)",
+        "generic arrow without a comma": "<T>(x: T) => wrap(x)",
+        "return type with a brace": "function (x): x is { b: 1 } { go(); }",
+    }
+
+    @pytest.mark.parametrize("case", ONE_LINE)
+    def test_the_next_method_is_still_there(self, tmp_path: Path, case: str) -> None:
+        spans, calls = _functions(
+            tmp_path,
+            f"const App = {{\n  a: {self.ONE_LINE[case]},\n  b() {{ after(); }},\n}};\n"
+            "function last() {}\n",
+        )
+        assert spans == {"app.App.a": (2, 2), "app.App.b": (3, 3), "app.last": (5, 5)}
+        assert ("app.App.b", "after") in calls
+
+    def test_type_arguments_on_several_lines(self, tmp_path: Path) -> None:
+        spans, _ = _functions(
+            tmp_path,
+            "const App = {\n  a: (x) => x as Map<\n    string,\n    number\n  >,\n"
+            "  b: () => get<\n    A,\n    B\n  >(),\n};\n",
+        )
+        assert spans == {"app.App.a": (2, 5), "app.App.b": (6, 9)}
+
+    def test_two_comparisons_are_no_type_arguments(self, tmp_path: Path) -> None:
+        spans, _ = _functions(
+            tmp_path,
+            "const by = {\n  up: (x, y) => x < y,\n  down: (x, y) => x > y,\n"
+            "  low: (x) => x<min,\n  high: x => max>x,\n};\n",
+        )
+        assert spans == {
+            "app.by.up": (2, 2),
+            "app.by.down": (3, 3),
+            "app.by.low": (4, 4),
+            "app.by.high": (5, 5),
+        }
+
+    def test_calls_behind_type_arguments_belong_to_the_method(
+        self, tmp_path: Path
+    ) -> None:
+        _, calls = _functions(
+            tmp_path,
+            "export const api = {\n  list: () => http<Req, Res>('/x'),\n"
+            "  one: function (x): x is { b: 1 } { go(); },\n};\n",
+        )
+        assert calls == {("app.api.list", "http"), ("app.api.one", "go")}
+
+    def test_a_line_that_ends_with_a_regular_expression(self, tmp_path: Path) -> None:
+        spans, _ = _functions(tmp_path, "window.f = () => /[(]/\nfunction last() {}\n")
+        assert spans == {"app.f": (1, 1), "app.last": (2, 2)}
+
+    def test_an_arrow_that_goes_on_after_an_empty_line(self, tmp_path: Path) -> None:
+        spans, calls = _functions(
+            tmp_path, "window.f = (x) => a(x) +\n\n  b(x)\nwindow.g = () => c()\n"
+        )
+        assert spans == {"app.f": (1, 3), "app.g": (4, 4)}
+        assert ("app.f", "b") in calls
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const App={" + ",".join(f"m{i}(){{a{i}()}}" for i in range(3000)) + "}",
+            "\n".join(f"const a{i} = {{ f: ( ," for i in range(3000)),
+            "const I = {\n" + "  n: <svg w='1'><path d='M1'/></svg>,\n" * 3000 + "};",
+            "const s = {\n" + "  n: a < b, m: get<A, " * 3000 + "\n};",
+        ],
+        ids=["one line", "never closed", "icons", "less than"],
+    )
+    def test_time_grows_with_the_size_only(self, tmp_path: Path, code: str) -> None:
+        """Each took 4 to 17 seconds when every method was searched on its own."""
+        started = time.perf_counter()
+        _functions(tmp_path, code)
+        assert time.perf_counter() - started < 3
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestWhichFunctionIsMeant:
+    WRAPPED = {
+        "function": "function save(a) {\n  go();\n}",
+        "arrow": "const save = (a) => {\n  go();\n};",
+        "function value": "const save = function (a) {\n  go();\n};",
+        "in a function of its own": "(function () {\nfunction save(a) { go(); }",
+    }
+
+    @pytest.mark.parametrize("target", ["window", "(window as any)", "globalThis"])
+    @pytest.mark.parametrize("case", WRAPPED)
+    def test_a_wrapper_on_window_does_not_replace_the_function(
+        self, tmp_path: Path, case: str, target: str
+    ) -> None:
+        code = self.WRAPPED[case]
+        spans, calls = _functions(tmp_path, f"{code}\n{target}.save = () => save(1);\n")
+        first = 2 if case == "in a function of its own" else 1
+        assert spans == {"app.save": (first, code.count("\n") + 1)}
+        assert calls == {("app.save", "go"), ("app", "save")}
+
+    def test_a_wrapper_object_on_window(self, tmp_path: Path) -> None:
+        spans, calls = _functions(
+            tmp_path,
+            "const Cart = {\n  add() { go(); },\n};\n"
+            "window.Cart = { add: () => Cart.add(), more: () => more() };\n",
+        )
+        assert spans == {"app.Cart.add": (2, 2), "app.Cart.more": (4, 4)}
+        assert ("app", "app.Cart.add") in calls
+
+    def test_this_of_an_arrow_function_is_not_the_object(self, tmp_path: Path) -> None:
+        _, calls = _functions(
+            tmp_path,
+            """\
+class Svc {
+  api() {
+    const api = {
+      save: () => this.save(),
+      load: () => this.save(),
+      both() { this.save(); },
+    };
+  }
+}
+""",
+        )
+        assert {pair for pair in calls if pair[1].endswith("save")} == {
+            ("app.api.save", "save"),
+            ("app.api.load", "save"),
+            ("app.api.both", "app.api.save"),
+        }
+
+    def test_an_object_is_known_only_where_it_is_declared(self, tmp_path: Path) -> None:
+        _, calls = _functions(
+            tmp_path,
+            """\
+function a() {
+  const api = {
+    get() {},
+  };
+  const inner = () => api.get();
+}
+function b(api) { api.get(); }
+""",
+        )
+        assert ("app.inner", "app.api.get") in calls
+        assert ("app.b", "get") in calls
 
 
 class TestNotFunctions:

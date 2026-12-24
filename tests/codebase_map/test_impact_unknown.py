@@ -20,7 +20,7 @@ from codebase_map.cli import main
 from codebase_map.config import Config, SourceConfig
 from codebase_map.features import FeatureStore, compute_impact, format_impact_text
 from codebase_map.graph.builder import GraphBuilder
-from codebase_map.graph.impact import ImpactReport
+from codebase_map.graph.impact import ImpactReport, NodeImpact
 from codebase_map.graph.mentions import MAX_PLACES
 from codebase_map.graph.models import Graph
 from codebase_map.graph.query import QueryEngine
@@ -44,6 +44,10 @@ def build(root: Path, use_cache: bool = False) -> Graph:
 
 def ask(root: Path, files: dict[str, str], query: str) -> ImpactReport:
     return QueryEngine(build(write(root, files))).impact_report(query)
+
+
+def codes_of(match: NodeImpact) -> set[str]:
+    return {reason.code for reason in match.reasons}
 
 
 def codes(report: ImpactReport) -> set[str]:
@@ -1125,6 +1129,16 @@ class TestFunctionsWrittenAsValues:
         "through this": (
             "const App = {\n  f() {},\n  go(name) { this[name](); },\n};\nApp.go();"
         ),
+        "through this in a wrapped function": (
+            "const App = {\n  f() {},\n  go: debounce(function (k) { this[k](); }),\n"
+            "  start() { App.go(x); },\n};\nApp.start();"
+        ),
+        "through this in a quoted name": (
+            "const App = {\n  f() {},\n  'key-press'(k) { this[k](); },\n};"
+        ),
+        "through this in a computed name": (
+            "const App = {\n  f() {},\n  [event](k) { this[k](); },\n};"
+        ),
         "copied to window": "const App = {\n  f() {},\n};\nwindow.App = App;",
         "made on window": "window.App = {\n  f() {},\n};",
     }
@@ -1152,6 +1166,49 @@ class TestFunctionsWrittenAsValues:
         [used] = self._ask(tmp_path, kind, line, "used").matches
         assert [end["from_outside"] for end in used.open_ends] == [True]
 
+    # `f` is used by the function written after it
+    NEIGHBOURS = {
+        "regular expression": r"(s) => /\(/.test(s)",
+        "JSX text": "(r) => (<b>{r.name} :(</b>)",
+        "missing brace": "function () { if (x) { go(); }",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", NEIGHBOURS)
+    def test_a_use_in_the_next_method(self, tmp_path, kind, case) -> None:
+        code = f"const App = {{\n  f: {self.NEIGHBOURS[case]},\n  go: () => run(App.f),"
+        report = self._ask(tmp_path, kind, f"{code}\n}};\nApp.go();", "f")
+        assert_not_reassuring(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_a_wrapper_on_window_uses_the_function(self, tmp_path, kind) -> None:
+        code = "function save(a) {\n  used();\n}\nwindow.save = () => save(1);"
+        report = self._ask(tmp_path, kind, code, "save")
+        [save] = report.matches
+        assert (save.status, save.node.line_start) == (
+            "affected",
+            3 if kind == "script" else 4,
+        )
+
+    def test_a_plain_script_that_loads_amd_modules_shares_its_objects(
+        self, tmp_path
+    ) -> None:
+        load = "require(['x'], function () { App.boot(); });"
+        app = "const App = {\n  boot() {},\n  undo() {},\n};"
+        page = f"<script>\n{load}\n{app}\n</script>\n<script>App[k]()</script>\n"
+        report = ask(tmp_path, {"index.html": page}, "undo")
+        assert_not_reassuring(report)
+        assert "object_shared" in codes(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_this_of_an_arrow_function_may_be_anything(self, tmp_path, kind) -> None:
+        code = (
+            "class Svc {\n  save() {}\n  api() {\n"
+            "    const api = { save: () => this.save() };\n    return api;\n  }\n}"
+        )
+        [method] = self._ask(tmp_path, kind, code, "Svc.save").matches
+        assert (method.status, codes_of(method)) == ("unknown", {"mentioned"})
+
     @pytest.mark.parametrize("kind", ["script", "page"])
     @pytest.mark.parametrize(
         "code", ["function go() { App.save(); save(); }\ngo();", "App.save(); save();"]
@@ -1172,6 +1229,15 @@ class TestFunctionsWrittenAsValues:
         status = {match.node.id: match.status for match in report.matches}
         assert status.pop("api.save") == "unknown"
         assert list(status.values()) == ["affected"]
+
+    def test_the_call_next_to_a_linked_method_is_listed(self, tmp_path) -> None:
+        write(tmp_path, {"api.js": "export function save() {}\n"})
+        code = (
+            "const App = {\n  save() {},\n};\n"
+            "function go() {\n  App.save();\n  save();\n}\ngo();"
+        )
+        report = self._ask(tmp_path, "script", code, "api.save")
+        assert "app.js:8" in places(report)
 
 
 class TestCalledFromOutside:

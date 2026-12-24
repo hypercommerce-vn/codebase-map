@@ -1149,6 +1149,12 @@ function buildDomainTree() {{
   return tree;
 }}
 
+// HC-AI | ticket: FDD-TOOL-CODEMAP
+// Without a class row above it, `save` of two objects would look the same.
+function standaloneName(n) {{
+  return n.parent_class ? `${{n.parent_class.split('.').pop()}}.${{n.name}}` : n.name;
+}}
+
 // CM-S1-01: Render domain tree
 const domainTreeEl = document.getElementById('domain-tree');
 const searchBox = document.getElementById('search-box');
@@ -1249,7 +1255,7 @@ function renderDomainTree(filter = '') {{
       const iconColor = TYPE_COLORS[n.type] || '#484f58';
       html += `<div class="node-item" data-id="${{n.id}}" onclick="selectNodeById('${{n.id}}')">`;
       html += `<span class="type-icon" style="color:${{iconColor}}">${{icon}}</span>`;
-      html += `<span class="node-name">${{n.name}}</span>`;
+      html += `<span class="node-name">${{standaloneName(n)}}</span>`;
       html += `<span class="node-layer">${{n.layer}}</span>`;
       html += `</div>`;
     }});

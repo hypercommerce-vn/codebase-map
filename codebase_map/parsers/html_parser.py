@@ -136,11 +136,14 @@ class HtmlParser(TypeScriptParser):
         imported: list[Edge] = []  # calls of what the script itself imports
         minified: dict[str, int] = {}
         code, code_line = "", 1  # the page's scripts, each on its own lines
+        parsed: list[tuple[list[Node], list[Edge]]] = []
         for first_line, body in _inline_scripts(source):
             code += "\n" * (first_line - code_line) + body
             code_line = first_line + body.count("\n")
             padded = "\n" * (first_line - 1) + _prepare(body)
-            found = super()._parse_source(padded, file_path, base_module)
+            parsed.append(super()._parse_source(padded, file_path, base_module))
+        self._leave_out_wrappers(parsed, file_path, base_module)
+        for found in parsed:
             for node in found[0]:
                 if _MINIFIED_SUFFIX in node.id:
                     minified[node.id] = node.line_start
@@ -165,6 +168,32 @@ class HtmlParser(TypeScriptParser):
             node.metadata["body_hash"] = hashes[node.id]
         # The builder follows imports to their file, before the page's functions
         return nodes, imported + self._link_page_calls(nodes, edges)
+
+    def _leave_out_wrappers(
+        self,
+        parsed: list[tuple[list[Node], list[Edge]]],
+        file_path: Path,
+        base_module: str,
+    ) -> None:
+        """`window.save = () => save()` of one script, when another has `save`.
+
+        Within one script the TS/JS parser does it (``_without_wrappers``).
+        """
+        everyone = [node for nodes, _ in parsed for node in nodes]
+        declared = {n.id for n in everyone if n.metadata.get("object") != "window"}
+        for nodes, edges in parsed:
+            wrappers = {
+                node.id
+                for node in nodes
+                if node.metadata.get("object") == "window" and node.id in declared
+            }
+            if not wrappers:
+                continue
+            nodes[:] = [node for node in nodes if node.id not in wrappers]
+            for edge in edges:
+                if edge.source in wrappers:
+                    edge.source = self._module_id(file_path, base_module)
+                    edge.metadata["module_level"] = file_path.as_posix()
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
         """Imports of the page's scripts; its markup counts as runtime code.
