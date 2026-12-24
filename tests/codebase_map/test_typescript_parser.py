@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
-from codebase_map.parsers.typescript_parser import TypeScriptParser
+from codebase_map.parsers.typescript_parser import TypeScriptParser, _CodeLines
 
 
 def _parse(
@@ -1009,3 +1009,265 @@ request({ onSuccess() { n(); }, onError: () => o() });
         assert spans == {}
         # the file still depends on everything they call
         assert {target for _, target in calls} >= set("abcdefghijklmno")
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestNestedTemplates:
+    """A template literal inside the `${...}` of another one."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "<b>${x ? `http://a.vn` : ''}</b>",
+            "<b>${x ? `it's` : ''}</b>",
+            "<b>${x ? `{` : ''}</b>",
+            "<b>${x ? `/* ` : ''}</b>",
+            "<b>${x ? `a` : `it's // {`}</b>",
+            "${xs.map((x) => `<i>${x ? `it's // {` : ''}</i>`).join('')}",
+            "${xs.map((x) => `\n  it's {\n  ${put(x)}`)}",
+            "${put({ a: `x's` })} it's // {",
+            "${put('`')} it's // {",
+            "${x.replace(/[`'}]/g, '')} it's // {",
+            "${x /* ` } */} it's // {",
+            "${\n  x // it's `\n} it's // {",
+            "it's \\${x} \\` // { $ {",
+            # a regular expression
+            "${xs.filter((x) => /^https?:\\/\\//.test(x))} it's // {",
+            "${xs.filter((x) => /[`'{]/.test(x))} it's // {",
+            "${xs.map((x) => { if (x) /[`'{]/.test(x); })} it's // {",
+            "${xs.map((x) => { return !/[`'{]/.test(x); })} it's // {",
+            "${x || />'/.test(x)} it's // {",
+            # a division, with another "/" on the line
+            "${total! / 2} a/b {",
+            "${i++ / 2} a/b {",
+            "${showcase / 2} a/b {",
+            "${row.yield / 2} a/b {",
+            "${t\u1ed5ng / 2} a/b {",
+            "${(a + b) / 2} a/b ${c[0] / 2} {",
+            "${`${x}` / 2} a/b {",
+            "${total\n / 2} a/b {",
+            "${aaa" + " " * 70 + "/ 2} a/b {",
+            # JSX
+            "${show(<b>don't</b>)} it's // {",
+            "${show(<b>see http://a.vn</b>)} it's // {",
+            "${show(<b a={x} />)} a/b {",
+            "${show(<b>a // b</b>)} it's // {",
+            "${show(<b>{x} // <i>b</i></b>)} it's // {",
+            "${show(<b\n>\nws://a.vn</b>)} it's // {",
+            "${xs.map((x) => {\n  // `<li>\n  // { it's </li>`;\n  return x;\n})}",
+            "${xs.map((x) => {\n  // src/*.html hold the </li>\n  return x;\n})}",
+            "${xs.map((x) => {\n  go(x); // `{ it's </li>\n})}",
+            "${f(async () => { for await (const y of x) /[`'{]/.test(y); })} it's {",
+        ],
+    )
+    def test_the_functions_below_are_found(self, tmp_path: Path, text: str) -> None:
+        source = f"function a() {{\n  return `{text}\n  <i></i>`;\n}}\n"
+        last = source.count("\n")
+        source += "function b() {}\nfunction c() {}\n"
+        nodes, _ = _parse(tmp_path, source, "src/sample.js")
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "a": (1, last),
+            "b": (last + 1, last + 1),
+            "c": (last + 2, last + 2),
+        }
+
+    def test_a_misread_template_does_not_hide_the_rest(self, tmp_path: Path) -> None:
+        """A regular expression after ">" is not known as one, so "{" opens a block."""
+        source = "function a() {\n  return `${x > /{/}`;\n}\nfunction b() {}\n"
+        cleaner = _CodeLines()
+        for line in source.splitlines():
+            cleaner.clean(line)
+        assert cleaner.templates  # it is misread
+        nodes, _ = _parse(tmp_path, source, "src/sample.js")
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "a": (1, 3),
+            "b": (4, 4),
+        }
+
+    def test_functions_between_two_templates_are_found(self, tmp_path: Path) -> None:
+        source = (
+            "function a() {\n  return `${show(<b>a // b</b>)}`;\n}\n"
+            "function b() {\n  c();\n}\n"
+            "function d() {\n  return `${show(<b>c // d</b>)}`;\n}\n"
+        )
+        nodes, _ = _parse(tmp_path, source, "src/sample.jsx")
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "a": (1, 3),
+            "b": (4, 6),
+            "d": (7, 9),
+        }
+
+    @pytest.mark.parametrize("piece", ["\\'", "(/[", "a / b + ", "${`", "`${", "'"])
+    def test_time_grows_with_the_size_only(self, piece: str) -> None:
+        started = time.perf_counter()
+        _CodeLines().clean("x = `${" + piece * 20000 + "}`")
+        assert time.perf_counter() - started < 2
+
+    def test_time_with_divisions_on_a_minified_line(self) -> None:
+        started = time.perf_counter()
+        _CodeLines().clean("var a=e/2,b=`x${c?`y${d}`:''}`,f=g/h;" * 10000)
+        assert time.perf_counter() - started < 3
+
+    def test_time_with_a_closing_tag_on_the_line(self) -> None:
+        text = "<b>" + "// " * 20000 + "</b>" + " y" * 80000
+        started = time.perf_counter()
+        _CodeLines().clean("x = `${" + text + "}`")
+        assert time.perf_counter() - started < 2
+
+    def test_calls_in_every_level_are_seen(self, tmp_path: Path) -> None:
+        source = (
+            "function a() {\n"
+            "  return `${one(x ? `${two(`${three()}`)}` : four())}\n"
+            "  ${five()}` + six();\n"
+            "}\n"
+        )
+        _, edges = _parse(tmp_path, source, "src/sample.js")
+        assert {target for _, target in _calls(edges)} == {
+            "one",
+            "two",
+            "three",
+            "four",
+            "five",
+            "six",
+        }
+
+    def test_both_views_keep_the_length_of_the_line(self) -> None:
+        line = "f(`a ${b ? `c's ${d({ e: '}' })}` : /`/.test(g)} h`, 'i') // j"
+        code, calls = _CodeLines().clean(line)
+        assert code == "f(`" + " " * (line.rindex("`") - 3) + "`, ' ') "
+        assert calls == line[: line.index("'i'")] + "' ') "
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestCallsThatTakeAFunction:
+    """`save(row, function (err) {` in a method is a call, not a method."""
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            "save(this.row, function (err) {",
+            "save(function () {",
+            "save(async function named(err) {",
+            "save(this.row, function (err): void {",
+            "save(pick(this.row), function (err) {",
+            "save({ a: 1, done() {",
+            "save(this.a ? this.b : function (err) {",
+            "save(this.a ? [a] : function (err) {",
+            "save((row) => pick(row), function (err) {",
+            "save(a === b, function (err) {",
+            "save({ a: () => { b = 1, c = function () {",
+            "save({ a() { b = 1; }, done() {",
+        ],
+    )
+    def test_no_method_and_the_call_is_kept(self, tmp_path: Path, call: str) -> None:
+        close = "}" * (call.count("{") - call.count("}"))
+        source = (
+            "class A {\n  run() {\n"
+            f"    {call}\n      done();\n    {close});\n"
+            "    after();\n  }\n  end() {}\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "A": (1, 9),
+            "run": (2, 7),
+            "end": (8, 8),
+        }
+        run = nodes["run"].id
+        assert {(run, "save"), (run, "done"), (run, "after")} <= _calls(edges)
+
+    def test_a_call_with_the_function_on_one_line(self, tmp_path: Path) -> None:
+        source = "class A {\n  run() {\n    save({ a() { done(); } });\n  }\n}\n"
+        nodes, edges = _parse(tmp_path, source)
+        assert set(nodes) == {"A", "run"}
+        run = nodes["run"].id
+        assert {(run, "save"), (run, "done")} <= _calls(edges)
+
+    @pytest.mark.parametrize(
+        "head",
+        [
+            "run() {",
+            "async run(a, b) {",
+            "private static run(a: Row): void {",
+            "run(cb = () => {}) {",
+            "run(cb = function (a) {}) {",
+            "run({ a = 1 } = {}) {",
+            "run(cb: (row: Row) => void, b = pick(1)): Promise<Row> {",
+            "run(a: Row): Promise<{ id: string }> {",
+            "run(a = ')'): Map<string, (Row)> {",
+            "run(cb: Cb): (() => void) {",
+            "run(a: string): ((row: Row) => void) {",
+            "run(): (new () => Row) {",
+            "constructor(@Inject(Api) private run: Api) {",
+        ],
+    )
+    def test_methods_are_still_found(self, tmp_path: Path, head: str) -> None:
+        source = f"class A {{\n  {head}\n    done();\n  }}\n}}\n"
+        nodes, edges = _parse(tmp_path, source)
+        name = "constructor" if head.startswith("constructor") else "run"
+        assert set(nodes) == {"A", name}
+        assert _span(nodes[name]) == (2, 4)
+        assert (nodes[name].id, "done") in _calls(edges)
+
+    @pytest.mark.parametrize(
+        "head",
+        [
+            "run(@Body() {",
+            "async run(@Req() req, @Query(new Pipe()) {",
+            "run(opt: { go(a): { b: string }",
+            "run({ id }: Row, @Query() {",
+            "run(a, opt: { go(a): { b: string }",
+            "run(a, cb = function (x) {",
+            "private run(cb = pick(function () {",
+        ],
+    )
+    def test_parameters_that_go_on_after_the_line(
+        self, tmp_path: Path, head: str
+    ) -> None:
+        source = (
+            f"class A {{\n  @Post()\n  {head}\n    name,\n  }}: Dto) {{\n"
+            "    done();\n  }\n  end() {}\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "A": (1, 9),
+            "run": (3, 7),
+            "end": (8, 8),
+        }
+        assert (nodes["run"].id, "done") in _calls(edges)
+
+    def test_the_parameters_of_a_constructor_go_on(self, tmp_path: Path) -> None:
+        source = (
+            "class A {\n  constructor(@Inject(OPT) {\n    name,\n  }: Dto) {\n"
+            "    done();\n  }\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert _span(nodes["constructor"]) == (2, 6)
+        assert (nodes["constructor"].id, "done") in _calls(edges)
+
+    @pytest.mark.parametrize(
+        ("head", "end"),
+        [
+            ("run({ onDone = function () {", "}, b } = {}"),
+            ("run(id, { a, onDone = pick(function () {", "}) } = {}"),
+            ("run({ done: onDone = function () {", "} }"),
+            ("run({ api = { get() {", "} } }"),
+            ("run({ a, b: { c = function () {", "} } }"),
+            ("run({ a, b: [{ c = function () {", "} }] }"),
+            ("run([a, cb = function () {", "}]"),
+            ("run(...[a, cb = function () {", "}]"),
+        ],
+    )
+    def test_a_default_value_inside_a_pattern(
+        self, tmp_path: Path, head: str, end: str
+    ) -> None:
+        source = (
+            f"class A {{\n  {head}\n    log();\n  {end}) {{\n"
+            "    done();\n  }\n  end() {}\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "A": (1, 8),
+            "run": (2, 6),
+            "end": (7, 7),
+        }
+        assert (nodes["run"].id, "done") in _calls(edges)

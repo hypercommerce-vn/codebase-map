@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -1646,9 +1647,11 @@ class TestFunctionsWrittenAsValues:
 
     @pytest.mark.parametrize("kind", ["script", "page"])
     @pytest.mark.parametrize("case", USED)
-    def test_a_use_without_a_call(self, tmp_path, kind, case) -> None:
+    @pytest.mark.parametrize("name", ["f", "save_all"])
+    def test_a_use_without_a_call(self, tmp_path, kind, case, name) -> None:
         code, lines = self.USED[case]
-        report = self._ask(tmp_path, kind, code, "f")
+        code = re.sub(r"\bf\b", name, code)
+        report = self._ask(tmp_path, kind, code, name)
         assert_not_reassuring(report)
         assert codes(report) == {"mentioned"}
         first = 2 if kind == "script" else 3
@@ -2346,3 +2349,56 @@ def test_the_commands_rate_only_a_list_that_was_found(path) -> None:
     assert "only for `[AFFECTED]`" in text
     assert "Safe local change" not in text
     assert "≤ 10" not in text
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestTemplateLiteralInAnother:
+    """The text of an inner literal opens no comment and no string."""
+
+    TEXTS = ["a", "it's", 'say " a', "{ // a", "/* a", "a // b", "} it's"]
+    USES = {
+        "after it": "later(`<i>${x ? `%s` : ''}</i>`, save);",
+        "after it, with a string": "later(`${x ? `%s` : ''}`, save, 'a', \"b\");",
+        "on the next line": "later(`${x ? `%s` : ''}\n`);\nlater(save, 'a');",
+        "in its code": "later(`${x ? `%s` : pick(save, 'a')}`);",
+        "after a comment with a backtick": (
+            "later(`${x /* a ` b */ ? `%s` : ''}`, save, `c`);"
+        ),
+        "in the code of the inner one": "later(`${x ? `%s ${pick(save)}` : ''}`);",
+    }
+
+    def _status(self, root: Path, code: str, name: str = "save") -> str:
+        files = {
+            "main.js": 'import { go } from "./app.js";\ngo();\n',
+            "lib.js": "export function run() {}\n",
+            "app.js": (
+                'import * as lib from "./lib.js";\n'
+                f"export function go(x) {{\n{code}\n}}"
+                "\n/* it's */\nfunction save() {\n  return 1;\n}\n"
+            ),
+        }
+        return ask(root, files, name).status
+
+    @pytest.mark.parametrize("text", TEXTS)
+    @pytest.mark.parametrize("use", USES)
+    def test_a_use_is_seen(self, tmp_path: Path, use: str, text: str) -> None:
+        assert self._status(tmp_path, self.USES[use] % text) == "unknown"
+
+    @pytest.mark.parametrize("text", TEXTS)
+    @pytest.mark.parametrize(
+        "after", ["", " // save", " /* save */", " log('save it');"]
+    )
+    def test_no_use_is_made_up(self, tmp_path: Path, text: str, after: str) -> None:
+        code = f"later(`<i>${{x ? `{text}` : ''}}</i>`);{after}"
+        assert self._status(tmp_path, code) == "none_found"
+
+    def test_an_escaped_backtick_opens_nothing(self, tmp_path: Path) -> None:
+        code = "log(`\\`npm x\\` may save time`, `${x}`);"
+        assert self._status(tmp_path, code) == "none_found"
+        code = "later(`${x ? `it's \\\\` : ''}`, save, 'a');"
+        assert self._status(tmp_path, code) == "unknown"
+
+    @pytest.mark.parametrize("text", TEXTS)
+    def test_a_file_used_as_a_value(self, tmp_path: Path, text: str) -> None:
+        code = f"later(`${{x ? `{text} ${{pick(lib)}}` : ''}}`);"
+        assert self._status(tmp_path, code, "run") == "unknown"
