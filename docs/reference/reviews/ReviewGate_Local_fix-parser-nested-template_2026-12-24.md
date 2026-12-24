@@ -3,7 +3,7 @@
 
 - Ngày: 2026-12-24 · ba vòng rà soát độc lập trước khi mở PR · 71% → 83% → **87%**
 - Phạm vi: `codebase_map/parsers/typescript_parser.py`, `codebase_map/graph/cache.py` và test. Không đổi HTML hay D3.js nên không có tầng Designer.
-- `/review-gate PR #187` (Mode 2) chưa chạy.
+- `/review-gate PR #187` (Mode 2) đã chạy sau đó, trên bản gộp với `main` có PR #178: `ReviewGate_PR187_Round{1,2,3}_2026-12-24.md`.
 
 ## Hai lỗi được sửa
 
@@ -35,7 +35,7 @@ Cả hai làm `codebase-map impact` có thể trả `none_found` sai.
 
 - `foo(b) : bar(c, function (e) {` khi dòng trước kết thúc bằng `?`, và `save(cb = function () {`.
 - Trong `${...}`: regex đứng sau `}` hoặc `<`, và chuỗi nối dòng bằng dấu gạch chéo ngược.
-- Regex có dấu nháy ngược sau `=>` ở ngoài template. PR #178 sửa lỗi này.
+- Regex có dấu nháy ngược sau `=>` ở ngoài template. PR #178 đã sửa lỗi này và đã vào `main`.
 
 ## Impact Analysis
 
