@@ -30,6 +30,7 @@ from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
 from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
+from codebase_map.parsers.typescript_parser import INNER, mark_inner_templates
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -589,7 +590,14 @@ def _names_in(
     else:
         markup = source.path.endswith(_MARKUP)
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
-    spans = [s for s in tokens.finditer(_closed(text)) if s.lastgroup != "regex"]
+    searched = _closed(mark_inner_templates(text) if script else text)
+    # A template literal with others in it holds code, strings and text, all of
+    # which count as code: a name in there is rather seen too often than missed.
+    spans = [
+        span
+        for span in tokens.finditer(searched)
+        if span.lastgroup != "regex" and INNER not in span.group()
+    ]
     starts = [span.start() for span in spans]
     definitions = in_file.definitions  # each is skipped once, in any part of a page
     # In Python a bare name is a variable of its own unless the file defines or
