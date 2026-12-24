@@ -27,6 +27,12 @@ from codebase_map.graph.mentions import (
 )
 from codebase_map.graph.models import Edge, EdgeType, Graph, Node
 from codebase_map.parsers.base import BaseParser, decode_source
+from codebase_map.parsers.html_parser import (
+    HTML_EXTENSIONS,
+    HtmlParser,
+    is_codebase_map_export,
+    split_page,
+)
 from codebase_map.parsers.python_parser import PythonParser
 from codebase_map.parsers.typescript_parser import TypeScriptParser
 
@@ -42,6 +48,7 @@ class GraphBuilder:
         "python": PythonParser,
         "typescript": TypeScriptParser,
         "javascript": TypeScriptParser,
+        "html": HtmlParser,
     }
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -170,6 +177,9 @@ class GraphBuilder:
         files = self._collect_files(
             source_path, extensions, source.exclude, source.exclude_dirs
         )
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # The map this tool wrote on the last run is not project code
+        files = [f for f in files if not is_codebase_map_export(f)]
 
         for file_path in sorted(files):
             rel = file_path.relative_to(self.config.project_root)
@@ -316,7 +326,7 @@ class GraphBuilder:
                 if caller is None or caller.metadata.get("language") != "typescript":
                     continue
                 path = _posix(caller.file_path)
-            elif not path.endswith(_TS_EXTENSIONS):
+            elif path.endswith(_PY_EXTENSION):
                 continue
             resolved = names.resolve(path, edge.target)
             if resolved:
@@ -399,7 +409,11 @@ class GraphBuilder:
                 kept.append(edge)
             elif edge.target in self.graph.nodes:
                 calls.setdefault(path, set()).add(edge.target)
-            elif path in self._texts and "." in edge.target:
+            elif path in self._texts and (
+                # in a page, also a name that one of its scripts imports
+                "." in edge.target
+                or path.endswith(HTML_EXTENSIONS)
+            ):
                 # `presets.zero.make()`: STACK-102 must not take another call to
                 # a function named `make` for this one
                 self._texts[path].missed.add(edge.target.rpartition(".")[2])
@@ -432,6 +446,11 @@ class GraphBuilder:
         for text in others:
             if not text.path.endswith(_PY_EXTENSION):
                 names.add_imports(parser.imports_of(text.text, text.path))
+        for text in self._texts.values():
+            if text.parsed and text.path.endswith(HTML_EXTENSIONS):
+                # scripts the page parser leaves out: `type="text/typescript"`
+                markup = split_page(text.text)[1]
+                names.add_imports(parser.imports_of(markup, text.path), known=True)
         texts = {**self._texts, **{text.path: text for text in others}}
         for path, table in names.imports.items():
             text = texts.get(path)
@@ -698,7 +717,8 @@ class _TsNames:
         self.loaded: list[tuple[str, str]] = []
         self.add_imports(graph.edges)
 
-    def add_imports(self, edges: list[Edge]) -> None:
+    def add_imports(self, edges: list[Edge], known: bool = False) -> None:
+        """Record what the files import. With ``known``, keep the names they have."""
         for edge in edges:
             importer = edge.metadata.get("file")
             if edge.edge_type is not EdgeType.IMPORTS or not importer:
@@ -715,7 +735,8 @@ class _TsNames:
             elif isinstance(names, dict):
                 table = self.imports.setdefault(importer, {})
                 for local, exported in names.items():
-                    table[local] = (edge.target, exported)
+                    if not (known and local in table):
+                        table[local] = (edge.target, exported)
             elif _import_kind(edge) == "whole":
                 self.loaded.append((importer, edge.target))
 

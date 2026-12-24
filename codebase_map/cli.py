@@ -452,7 +452,7 @@ _DEFAULT_CONFIG_NAMES = ("codebase-map.yaml", "codebase-map.json")
 
 def _load_generate_config(config_arg: str | None):
     """Return the Config for ``generate``, or None after printing an error."""
-    from codebase_map.config import Config
+    from codebase_map.config import Config, has_unmapped_pages, pages_config_text
 
     candidates = [config_arg] if config_arg else list(_DEFAULT_CONFIG_NAMES)
     for candidate in candidates:
@@ -470,11 +470,15 @@ def _load_generate_config(config_arg: str | None):
 
     config = Config.auto_detect(Path("."))
     if not config.sources:
-        print("[ERROR] No config file and no Python or TypeScript/JavaScript")
+        print("[ERROR] No config file and no Python, TypeScript/JavaScript or HTML")
         print(f"        source files found in {Path.cwd()}.")
         return None
     languages = ", ".join(source.language for source in config.sources)
     print(f"[AUTO] No config file found. Auto-detected sources: {languages}.")
+    if has_unmapped_pages(config):
+        print("[AUTO] Scripts inside .html files are not in this map. To add them,")
+        print("       save these lines as codebase-map.json and run generate again:")
+        print(f"\n{pages_config_text(config)}\n")
     return config
 
 

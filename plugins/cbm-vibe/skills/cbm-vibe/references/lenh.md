@@ -170,8 +170,9 @@ Nói rõ với người dùng khi những điểm này có thể ảnh hưởng 
   file của điểm nhận dữ liệu phải được ghi vào cùng tính năng với màn hình.
 - Hai tính năng cùng đọc, ghi một bảng dữ liệu. Sửa cách một bên ghi có thể
   ảnh hưởng bên kia mà công cụ không báo.
-- File thuộc loại công cụ không đọc được (`.html`, `.vue`, `.svelte`,
-  `.php`, `.dart`…) và file đang lỗi cú pháp. `features impact` liệt kê những
+- File thuộc loại công cụ không đọc được (`.vue`, `.svelte`, `.php`,
+  `.dart`…), trang `.html` khi cấu hình chưa có nguồn `html`, và file đang
+  lỗi cú pháp. `features impact` liệt kê những
   file này trong `unread_changes` khi chúng thay đổi.
 - Lời gọi qua một đối tượng (`repo.save()`), và một đoạn xử lý được truyền
   đi bằng tên mà không gọi. Lệnh `impact` chỉ ra những chỗ đó trong
