@@ -22,6 +22,15 @@ the source of the app, never from what CBM returns:
 The expected impact of a function is its callers up to three steps away,
 following ``calls`` and ``links``.
 
+``impact`` is asked by name, as a user types it (STACK-102). It is a *false
+safe* when it answers ``none_found`` for a function that has a caller: the one
+mistake that tells someone to go ahead when they should not. ``unknown`` is not
+a mistake but has a price, so both kinds are listed: ``impact_unknown`` for
+functions that have a caller, ``needless_unknown`` for those that have none.
+``silent_partial`` is the list that leaves out a caller and does not say that it
+may be incomplete; ``impact_wrong`` names the functions whose real callers are
+all left out.
+
 Every number in the baseline is a list of names (what is missing or wrong), so
 trading one mistake for another is seen. Everything runs in this process and
 nothing is written into the app folder.
@@ -36,6 +45,13 @@ from pathlib import Path
 from codebase_map.config import Config
 from codebase_map.graph.api_catalog import APICatalog
 from codebase_map.graph.builder import GraphBuilder
+from codebase_map.graph.impact import (
+    AFFECTED,
+    NONE_FOUND,
+    UNKNOWN,
+    ImpactReport,
+    NodeImpact,
+)
 from codebase_map.graph.query import QueryEngine
 from codebase_map.parsers.python_parser import PythonParser
 from codebase_map.parsers.typescript_parser import TypeScriptParser
@@ -58,12 +74,18 @@ LISTS = (
     "impact_missing",  # "function <- caller impact does not report"
     "impact_extra",  # "function <- caller impact reports but should not"
     "impact_no_node",
-    "name_lookup_differs",  # ``impact <name>`` answers unlike ``impact <id>``
+    "impact_unknown",  # has a caller, and ``impact`` says it cannot tell
+    "impact_wrong",  # ``impact`` lists something, but no caller it should
+    "silent_partial",  # leaves out a caller without a warning
+    "false_safe",  # has a caller, and ``impact`` says none was found
+    "needless_unknown",  # has no caller, and ``impact`` says it cannot tell
+    "name_lookup_differs",  # ``impact <name>`` leaves out or replaces it
     "fp_nodes",
     "fp_edges",
 )
 
-IMPACT_STATES = ("full", "partial", "false_safe", "no_node")
+# "wrong" is an answer of only wrong callers, or about another function
+IMPACT_STATES = ("full", "partial", "wrong", "unknown", "false_safe")
 
 _SYMBOL_EDGES = ("calls", "instantiates", "inherits")
 _ANSWER_DEPTH = 3  # how far the answers follow callers
@@ -98,13 +120,15 @@ def load_baseline() -> dict[str, dict]:
     return json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
 
 
-def affected_by(engine: QueryEngine, query: str) -> set[str]:
-    """Return the ids ``impact`` reports for a node id or a name.
+def ask_impact(engine: QueryEngine, query: str) -> ImpactReport:
+    """What the ``impact`` command answers for a node id or a name."""
+    return engine.impact_report(query, depth=_IMPACT_DEPTH)
 
-    The only place that reads the result of ``impact``: change it here when the
-    answer gets another shape (STACK-102).
-    """
-    return set(engine.impact(query, depth=_IMPACT_DEPTH))
+
+def affected_by(match: NodeImpact) -> set[str]:
+    """The ids of the affected functions, and the paths of files whose
+    top-level code is affected."""
+    return {*match.affected, *match.module_level}
 
 
 def split_call(text: str) -> list[str]:
@@ -230,31 +254,55 @@ def score_app(name: str) -> Score:
 
     engine = QueryEngine(graph)
     ids = {key: node_id for node_id, key in keys.items()}
+    callers = {**ends, **{path: (path, "@module") for path, _ in modules.values()}}
     relations = calls | link_relations
     measured = sorted({b for _, b in relations if b[1] != "@module"})
     impact = dict.fromkeys(IMPACT_STATES, 0)
+    unknown: list[str] = []
+    false_safe: list[str] = []
+    wrong: list[str] = []
+    silent: list[str] = []
     impact_missing: list[str] = []
     impact_extra: list[str] = []
     no_node: list[str] = []
     name_differs: list[str] = []
     for callee in measured:
         want = _callers(callee, relations)
-        raw = affected_by(engine, ids[callee]) if callee in ids else set()
-        got = {ends.get(i, ("?", i)) for i in raw}
+        by_name = ask_impact(engine, callee[1])
+        # The part of the answer that is about this function, when there is one
+        match = next((m for m in by_name.matches if m.node.id == ids.get(callee)), None)
+        raw = affected_by(match) if match else set()
+        got = {callers.get(i, ("?", i)) for i in raw}
         missing = want - got
         impact_missing += [f"{_label(callee)} <- {_label(c)}" for c in missing]
         extra = got - want - {callee}
         impact_extra += [f"{_label(callee)} <- {_label(c)}" for c in extra]
-        # What a user gets by typing the name, as the ``impact`` command does.
-        if affected_by(engine, callee[1]) != raw:
-            name_differs.append(_label(callee))
         if callee not in ids:
             no_node.append(_label(callee))
-            impact["no_node"] += 1
+        if by_name.matches if callee not in ids else match is None:
+            name_differs.append(_label(callee))
+        # With several functions of that name the answer is read one by one, so
+        # a "none found" next to an "affected" is a false safe as well.
+        if NONE_FOUND in (by_name.status, match.status if match else UNKNOWN):
+            false_safe.append(_label(callee))
+            impact["false_safe"] += 1
+        elif by_name.status == UNKNOWN or (match and match.status == UNKNOWN):
+            unknown.append(_label(callee))
+            impact["unknown"] += 1
         elif not missing:
             impact["full"] += 1
         else:
-            impact["partial" if want & got else "false_safe"] += 1
+            impact["partial" if want & got else "wrong"] += 1
+            if not want & got:
+                wrong.append(_label(callee))
+            if not by_name.may_be_incomplete:
+                silent.append(_label(callee))
+    uncalled = sorted(functions - set(measured))
+    needless = [
+        _label(key)
+        for key in uncalled
+        if ask_impact(engine, key[1]).status not in (AFFECTED, NONE_FOUND)
+    ]
 
     # Nested functions are linked to their parent on purpose.
     nested = {
@@ -280,6 +328,11 @@ def score_app(name: str) -> Score:
         "impact_missing": impact_missing,
         "impact_extra": impact_extra,
         "impact_no_node": no_node,
+        "impact_unknown": unknown,
+        "impact_wrong": wrong,
+        "silent_partial": silent,
+        "false_safe": false_safe,
+        "needless_unknown": needless,
         "name_lookup_differs": name_differs,
         "fp_nodes": map(_label, found - functions),
         "fp_edges": map(_arrow, node_pairs - calls - nested - link_pairs),
@@ -292,6 +345,7 @@ def score_app(name: str) -> Score:
         "links": len(expected["links"]),
         "tables": len(expected["tables"]),
         "impact": len(measured),
+        "uncalled": len(uncalled),
     }
     return Score(totals, {k: sorted(lists[k]) for k in LISTS}, impact)
 

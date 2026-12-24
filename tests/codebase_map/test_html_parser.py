@@ -12,6 +12,7 @@ from codebase_map.cli import main
 from codebase_map.config import Config, SourceConfig, detect_languages
 from codebase_map.exporters import html_exporter
 from codebase_map.graph.builder import GraphBuilder
+from codebase_map.graph.impact import ImpactAnalyzer
 from codebase_map.graph.models import Graph
 
 TWO_FUNCTIONS = """<!DOCTYPE html>
@@ -194,12 +195,19 @@ export const render = () => {
             "/" * 60 + " don`t " + "/" * 60,
             "let n = 1; " + "/" * 60 + " don`t",
             "// " + "https://example.com/ " * 30 + " don`t",
+            "let n = 1//" + "=" * 110 + " don`t",
             "let u = [" + "'https://example.com', " * 30 + "]; // don`t",
         ],
     )
     def test_long_comment_stays_a_comment(self, project: Path, comment: str) -> None:
         graph = _page(project, f"<script>\n{comment}\nfunction a() {{\n}}\n</script>")
         assert _lines(graph) == {"index.html.a": 3}
+
+    @pytest.mark.parametrize("line_end", ["\n", "\r\n", "\r"])
+    def test_line_endings(self, project: Path, line_end: str) -> None:
+        page = "<p>x</p>\n<script>\nlet n;\nfunction a() {\n}\n</script>\n"
+        (project / "index.html").write_bytes(page.replace("\n", line_end).encode())
+        assert _lines(_build()) == {"index.html.a": 4}
 
     def test_upper_case_extension(self, project: Path) -> None:
         graph = _page(project, "<script>function a() {\n}</script>", "OLD.HTM")
@@ -266,6 +274,12 @@ document.addEventListener("DOMContentLoaded", init);
 
         before, after = build("ab12" * 100 + "A"), build("ab12" * 100 + "B")
         assert _changed(before, after) == {"index.html.logo"}
+
+    def test_edit_beside_a_script_on_the_same_line(self, project: Path) -> None:
+        page = "<p>{}</p><script>function a() {{ return 1; }}</script><p>{}</p>"
+        before = _page(project, page.format("x", "y"))
+        after = _page(project, page.format("changed", "changed"))
+        assert _changed(before, after) == set()
 
     def test_edit_to_a_name_used_by_two_scripts(self, project: Path) -> None:
         script = (
@@ -334,6 +348,224 @@ function clearAll() {
         script = _build("javascript")
         assert _lines(page) == {"index.html.run": 3}
         assert _lines(script) == {"index.run": 1}
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestImpact:
+    """`impact` on the functions of a page, and on what a page uses."""
+
+    MODULE = "export function start() {}\nexport function stop() {}\n"
+    MODULE += "export function never() {}\n"
+
+    @staticmethod
+    def _analyzer(project: Path, files: dict[str, str]) -> ImpactAnalyzer:
+        for name, text in files.items():
+            (project / name).write_text(text, encoding="utf-8")
+        config = Config(
+            project="page",
+            sources=[
+                SourceConfig(path=".", language=language)
+                for language in ("typescript", "html")
+            ],
+            project_root=Path("."),
+        )
+        return ImpactAnalyzer(GraphBuilder(config, use_cache=False).build())
+
+    def test_page_that_imports_a_module(self, project: Path) -> None:
+        page = (
+            '<script type="module">\n'
+            'import { start, stop as halt } from "./app.js";\n'
+            "start();\n"
+            "function end() { halt(); }\n"
+            "</script>\n"
+        )
+        analyzer = self._analyzer(project, {"app.js": self.MODULE, "a.html": page})
+
+        [start] = analyzer.report("start").matches
+        assert (start.status, start.module_level) == ("affected", ["a.html"])
+        [stop] = analyzer.report("stop").matches
+        assert stop.affected == ["a.html.end"]
+        assert [match.mentions["total"] for match in (start, stop)] == [0, 0]
+        assert analyzer.report("never").status == "none_found"
+
+    # Each has a use of `save` from api.js next to a `save` of its own, or hides it
+    API = "export function save() {}\nexport function other() {}\n"
+    SAME_ANSWER = {
+        "method of an object": (
+            'import { other } from "./api.js";\n'
+            "function save() {}\n"
+            "function submit() { save(); api.save(); }\n",
+            "unknown",
+        ),
+        "method outside functions": (
+            'import * as api from "./api.js";\n'
+            "function save() {}\n"
+            "save();\n"
+            "api.save();\n",
+            "unknown",
+        ),
+        "nested function of the same name": (
+            'import { save } from "./api.js";\n'
+            "function dialog() {\n"
+            "  function save() {}\n"
+            "}\n"
+            "save();\n",
+            "affected",
+        ),
+        "comment opener in a string": (
+            'import * as api from "./api.js";\n'
+            'text.replace("<!--", "");\n'
+            "button.onclick = api.save;\n"
+            'text.replace("-->", "");\n',
+            "unknown",
+        ),
+        "no use": (
+            'import { other } from "./api.js";\n'
+            "const row = { save: 1 }; // save it\n",
+            "none_found",
+        ),
+    }
+
+    @pytest.mark.parametrize("case", SAME_ANSWER)
+    def test_same_answer_as_for_a_script(self, project: Path, case: str) -> None:
+        code, status = self.SAME_ANSWER[case]
+        answers = []
+        for name, text in (
+            ("main.js", code),
+            ("main.html", f'<script type="module">{code}</script>'),
+        ):
+            analyzer = self._analyzer(project, {"api.js": self.API, name: text})
+            [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
+            places = [place.split(":")[1] for place in match.mentions["at"]]
+            answers.append((match.status, len(match.module_level), places))
+            (project / name).unlink()
+        assert answers[0] == answers[1]
+        assert answers[1][0] == status
+
+    @pytest.mark.parametrize(
+        "markup", ['<button onclick="api.save()">', "<b>{{ save(row) }}</b>"]
+    )
+    def test_markup_may_mean_another_function(self, project: Path, markup: str) -> None:
+        page = (
+            f"{markup}\n"
+            '<script type="module">\n'
+            'import { other } from "./api.js";\n'
+            "function save() {}\n"
+            "save();\n"
+            "</script>\n"
+        )
+        analyzer = self._analyzer(project, {"api.js": self.API, "a.html": page})
+
+        [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
+        assert (match.status, match.mentions["at"]) == ("unknown", ["a.html:1"])
+
+    # The page's own save() is called; the line also uses, or may use, another one
+    OTHER_USES = {
+        "two scripts on one line": (
+            "<script>function save() {}</script>"
+            "<script>button.onclick = api.save;</script>"
+        ),
+        "template in a script": (
+            "<script>\nfunction save() {}\n</script>\n"
+            "<script>save({{ save(row) }});</script>"
+        ),
+        "markup in a string": (
+            "<script>\nfunction save() {}\n</script>\n"
+            """<script>save(); add('<b onclick="api.save()">');</script>"""
+        ),
+        "import that leads nowhere": (
+            "<script>\nfunction save() {}\nsave();\n</script>\n"
+            '<script type="module">\nimport { save } from "/x/api.js";\nsave();</script>'
+        ),
+        "renamed import passed on": (
+            "<script>\nfunction save() {}\nsave();\n</script>\n"
+            '<script type="module">\nimport { save as put } from "./api.js";\n'
+            "later(put);</script>"
+        ),
+    }
+
+    @pytest.mark.parametrize("case", OTHER_USES)
+    def test_page_may_use_another_function(self, project: Path, case: str) -> None:
+        files = {
+            "api.js": self.API,
+            "main.js": 'import { other } from "./api.js";\n',
+            "a.html": self.OTHER_USES[case],
+        }
+        analyzer = self._analyzer(project, files)
+
+        [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
+        last_line = files["a.html"].count("\n") + 1
+        assert match.status == "unknown"
+        assert f"a.html:{last_line}" in match.mentions["at"]
+
+    def test_import_shown_in_the_text_of_a_page(self, project: Path) -> None:
+        page = (
+            '<pre>\nimport Form from "./old.js";\n</pre>\n'
+            '<script type="module">\n'
+            'import Form, { other } from "./form.js";\n'
+            "later(Form);\n"
+            "</script>\n"
+        )
+        form = "export default function CustomerForm() {}\nexport function other() {}\n"
+        old = "export default function OldForm() {}\n"
+        files = {"form.js": form, "old.js": old, "a.html": page}
+        analyzer = self._analyzer(project, files)
+
+        [match] = analyzer.report("CustomerForm").matches
+        assert (match.status, match.mentions["at"][-1]) == ("unknown", "a.html:6")
+
+    def test_scripts_of_one_page(self, project: Path) -> None:
+        page = (
+            "<script>\nfunction save() {}\nfunction init() {}\n</script>\n"
+            '<script type="module">\n'
+            'import { save } from "./api.js";\n'
+            "function init() {}\n"
+            "function start() { init(); }\n"
+            "save();\n"
+            "</script>\n"
+        )
+        analyzer = self._analyzer(project, {"api.js": self.API, "a.html": page})
+
+        found = {m.node.id: m.module_level for m in analyzer.report("save").matches}
+        assert found == {"api.save": ["a.html"], "a.html.save": []}
+        [init] = analyzer.report("init").matches
+        assert (init.affected, init.mentions["total"]) == (["a.html.start"], 0)
+
+    def test_import_in_a_script_that_is_not_read(self, project: Path) -> None:
+        page = (
+            '<script type="text/typescript">\n'
+            'import Form from "./form.js";\n'
+            "Form();\n"
+            "</script>\n"
+            '<script type="module">\nimport { other } from "./form.js";\n</script>\n'
+        )
+        form = "export default function CustomerForm() {}\nexport function other() {}\n"
+        analyzer = self._analyzer(project, {"form.js": form, "a.html": page})
+
+        assert analyzer.report("CustomerForm").status == "unknown"
+
+    def test_same_name_in_two_pages(self, project: Path) -> None:
+        page = "<script>\nfunction draw() {}\ndraw();\n</script>\n"
+        analyzer = self._analyzer(project, {"a.html": page, "b.html": page})
+
+        matches = analyzer.report("draw").matches
+        assert [match.module_level for match in matches] == [["a.html"], ["b.html"]]
+        assert not any(match.may_be_incomplete for match in matches)
+
+    def test_attribute_counts_as_a_use(self, project: Path) -> None:
+        analyzer = self._analyzer(project, {"index.html": TWO_FUNCTIONS})
+
+        [match] = analyzer.report("addRow").matches
+        assert match.status == "unknown"
+        assert match.mentions["at"] == ["index.html:4"]
+
+    def test_exported_map_uses_nothing(self, project: Path) -> None:
+        graph = _page(project, TWO_FUNCTIONS)
+        html_exporter.export_html(graph, project / "map.html")
+
+        after = _build()
+        assert "map.html" not in after.metadata["unread"]
+        assert after.metadata["mentions"] == graph.metadata["mentions"]
 
 
 class TestGeneratedCode:
@@ -416,7 +648,9 @@ class TestGeneratedCode:
             *cards,
         }
         assert {("index.html.open", "index.html.save")} | {
-            (f"index.html.card{i}", f"index.html.card{i + 1}") for i in range(12)
+            (f"index.html.card{i}", f"index.html.{name}")
+            for i in range(12)
+            for name in (f"card{i + 1}", "ve")
         } <= _calls(graph)
         assert graph.nodes["index.html.open"].line_end == 4
         assert _changed(graph, edited) == {"index.html.card3"}
@@ -424,14 +658,20 @@ class TestGeneratedCode:
     def test_library_and_page_code_in_one_script(self, project: Path) -> None:
         """The library's `ve()` is not the page's `ve()`."""
         library = "!function(t){function ve(n){return n}t.x=ve(ve(1))}(this);" * 200
+        cells = "<td class='cell'>x</td>" * 20
+        page = (
+            "\nfunction ve(id) {\n}\nfunction draw() {\n"
+            f"  ve('list').innerHTML = `<tr>{cells}</tr>`;\n}}\n</script>\n"
+        )
         graph = _page(
             project,
-            f"<script>\n{library}\nfunction ve() {{\n  draw();\n}}\n"
-            "function draw() {\n}\n</script>\n",
+            f"<script>\n{library}{page}",
         )
-        assert _lines(graph) == {"index.html.ve": 3, "index.html.draw": 6}
-        assert _calls(graph) == {("index.html.ve", "index.html.draw")}
+        assert _lines(graph) == {"index.html.ve": 3, "index.html.draw": 5}
+        assert _calls(graph) == {("index.html.draw", "index.html.ve")}
         assert not graph.metadata["files"]["index.html"].get("calls")
+        # Pasting the library in changes none of the page's functions
+        assert _changed(_page(project, f"<script>\n{page}"), graph) == set()
 
     def test_long_sum_keeps_its_call(self, project: Path) -> None:
         total = "+".join(["price"] * 30)
@@ -562,8 +802,8 @@ class TestWithoutConfig:
         ids, out = self._generate(capsys)
         assert ids == {"app.run"}
         # The advice works as printed, and keeps the functions of app.js
-        advice = out[out.index("project: ") :].split("\n\n")[0]
-        (project / "codebase-map.yaml").write_text(advice, encoding="utf-8")
+        advice = out[out.index('{"project": ') :].split("\n\n")[0]
+        (project / "codebase-map.json").write_text(advice, encoding="utf-8")
         ids, out = self._generate(capsys)
         assert ids == {"app.run", "index.html.addRow", "index.html.sumRows"}
 

@@ -21,13 +21,20 @@ Show the blast radius of changing `$ARGUMENTS` so the user can size the refactor
    codebase-map impact "$ARGUMENTS" -f docs/function-map/graph.json --depth 2
    ```
 
-4. **Not-found handling.** If CBM prints a "nearest match" / "did you mean" line, surface it verbatim and offer to re-run against the suggested name. Do not silently swap the input — let the user confirm.
+4. **Read the status first.** The output starts with one of three:
 
-5. **Parse the output.** Extract the affected node count. Count rules:
+   - `[AFFECTED]`: CBM found users. If places marked `??` follow, the list may be incomplete; open those places and say so.
+   - `[NONE FOUND]`: CBM searched the project and did not recognise any use. Say "no caller seen", not "safe".
+   - `[UNKNOWN]`: CBM cannot tell. Give the reason it prints, check the `??` places yourself, and never report it as no impact.
+
+   If CBM prints "Nothing is named exactly" or "Close names", surface it verbatim and offer to re-run against the suggested name. Do not silently swap the input — let the user confirm.
+
+5. **Size the zone, only for `[AFFECTED]`.** Extract the affected node count. Count rules:
 
    | Zone size | Signal | Message |
    |-----------|--------|---------|
-   | ≤ 10 | Low | "Safe local change. One PR is fine." |
+   | 1–10, no `??` places | Low | "Small, local change. One PR is fine." |
+   | 1–10, with `??` places | Not rated | "At least N places. Check the `??` places before sizing this." |
    | 11–50 | Medium | "Medium blast radius — keep this PR focused, add targeted tests." |
    | **> 50** | **High** | **"High-risk refactor. Split into smaller PRs: introduce the new API first, migrate callers incrementally, remove the old surface last."** |
 

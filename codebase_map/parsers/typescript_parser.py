@@ -90,6 +90,18 @@ _REEXPORT_STMT = re.compile(
     r"['\"](?P<src>[^'\"]+)['\"]",
     re.MULTILINE,
 )
+# STACK-102: `export { a, b }`, `module.exports = { a, b }`, `exports.x = a`
+_EXPORT_LIST = re.compile(
+    r"^[ \t]*(?:export\s*|module\.exports\s*=\s*)(?P<list>\{[^{}]*\})"
+    r"|^[ \t]*(?:module\.)?exports(?P<key>\.[\w$]+)?\s*=\s*(?P<one>[\w$]+)\s*;?\s*$",
+    re.MULTILINE,
+)
+# STACK-102: `this[name]()` can call any method of the class
+_CALL_BY_NAME = re.compile(r"\bthis\[(?![\"'] *[\"']\])[^\]\n]+\]\s*(?:\?\.)?\(")
+# STACK-102: what makes a file a module; without it its functions are global
+_MODULE_SYNTAX = re.compile(
+    r"^[ \t]*(?:import|export)\b|\bexports\b|\brequire\(|\bdefine\(", re.MULTILINE
+)
 # VIBE-103: a top-level declaration that exists only for the type checker
 _TYPE_DECL = re.compile(
     r"^(?:export\s+)?(?:declare\s+\S|type\s+[A-Za-z_$]|interface\s+[A-Za-z_$])"
@@ -648,9 +660,11 @@ class TypeScriptParser(BaseParser):
     def parse_file(
         self, file_path: Path, base_module: str = "", rel_path: Path | None = None
     ) -> tuple[list[Node], list[Edge]]:
+        self.failure = ""
         try:
             source = decode_source(file_path.read_bytes())
         except (OSError, UnicodeDecodeError) as exc:
+            self.failure = "unreadable"
             print(f"[WARN] TS parser: cannot read {file_path}: {exc}")
             return [], []
 
@@ -662,6 +676,7 @@ class TypeScriptParser(BaseParser):
             nodes, edges = self._parse_source(source, id_path, base_module)
             return nodes, self._link_calls(nodes, edges)
         except Exception as exc:  # noqa: BLE001 — graceful skip per AC
+            self.failure = "syntax_error"
             print(f"[WARN] TS parser: failed on {file_path}: {exc}")
             return [], []
 
@@ -880,6 +895,7 @@ class TypeScriptParser(BaseParser):
                 )
                 base = cls_match.group("base")
                 if base:
+                    cnode.metadata["bases"] = [base]
                     edges.append(
                         Edge(
                             source=cnode.id,
@@ -995,6 +1011,7 @@ class TypeScriptParser(BaseParser):
             node.line_end = node.line_end or node.line_start
             if node.name in default_names and not node.parent_class:
                 node.metadata["export_default"] = True
+        self._mark_exported(nodes, code_lines)
         hashes = named_hashes(lines, [(n.id, n.line_start, n.line_end) for n in nodes])
         for node in nodes:
             node.metadata["body_hash"] = hashes[node.id]
@@ -1036,6 +1053,43 @@ class TypeScriptParser(BaseParser):
             if owner and method in by_id:
                 edge.target = method
         return edges
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: an exported function can be used by something outside the
+    # files CBM reads (a framework, a URL), so the graph records which ones are.
+    @staticmethod
+    def _mark_exported(nodes: list[Node], code_lines: list[str]) -> None:
+        """Set ``metadata["exported"]`` on what the file exports by name.
+
+        A plain script exports nothing and shares everything: a page, or the host
+        that runs it, reaches its functions by name. They count as exported.
+        `module.exports = name` is the default export of a CommonJS file.
+        """
+        code = "\n".join(code_lines)
+        is_script = not _MODULE_SYNTAX.search(code)
+        listed: set[str] = set()
+        whole = ""
+        for match in _EXPORT_LIST.finditer(code):
+            text = match.group("list") or match.group("one")
+            listed.update(_IDENTIFIER.findall(text))
+            if match.group("one") and not match.group("key"):
+                whole = text
+        for node in nodes:
+            if node.parent_class or "nested_in" in node.metadata:
+                continue
+            if node.node_type is not NodeType.FUNCTION and _CALL_BY_NAME.search(
+                "\n".join(code_lines[node.line_start - 1 : node.line_end])
+            ):
+                node.metadata["calls_by_name"] = True
+            if node.name == whole:
+                node.metadata["export_default"] = "module.exports"
+            if (
+                is_script
+                or node.name in listed
+                or "export_default" in node.metadata
+                or code_lines[node.line_start - 1].lstrip().startswith("export")
+            ):
+                node.metadata["exported"] = True
 
     # ─────────────────────────────────────────────────────────────────
     # Scope tracking (VIBE-102)
@@ -1227,6 +1281,16 @@ class TypeScriptParser(BaseParser):
     # ─────────────────────────────────────────────────────────────────
     # Imports (VIBE-102)
     # ─────────────────────────────────────────────────────────────────
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: .vue, .svelte and .html files are not parsed, but what they
+    # import tells which functions they use under another name.
+    def imports_of(self, text: str, path: str) -> list[Edge]:
+        """The IMPORTS edges of the scripts in a file this parser cannot read."""
+        if "import" not in text and "require" not in text:
+            return []
+        lines = re.sub(r"(<script\b[^>]*>)", r"\1\n", text).split("\n")
+        return self._import_edges(lines, lines, "", path)
+
     def _import_edges(
         self, lines: list[str], code_lines: list[str], rel_module: str, importer: str
     ) -> list[Edge]:
@@ -1253,6 +1317,8 @@ class TypeScriptParser(BaseParser):
             src = match.group("src") or match.group("bare")
             edge = Edge(source=rel_module, target=src, edge_type=EdgeType.IMPORTS)
             edge.metadata["file"] = importer
+            if match.group("bare"):
+                edge.metadata["side_effect"] = True  # nothing is used by name
             if match.group("src"):
                 names: dict[str, str] = {}
                 if not match.group("type"):

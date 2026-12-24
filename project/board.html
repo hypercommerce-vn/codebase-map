@@ -765,8 +765,8 @@ a:hover { text-decoration: underline; }
         <span class="badge active">🚀 CEO duyệt 23/12/2026 · Đợt 1</span>
       </div>
       <p>Đo 950 repo GitHub có dấu vết AI (12/2026) và chạy CBM trên 17 app mẫu. Kết luận: sửa độ đúng trước, rồi nối màn hình → API → bảng dữ liệu, chưa thêm ngôn ngữ mới. <a href="../docs/active/cbm-top-stacks/De_Xuat_Top10_Combo_2026-12.md" target="_blank">Đọc đề xuất</a></p>
-      <div class="progress-bar"><div class="progress-fill" style="width:0%;background:#f59e0b"></div></div>
-      <div class="progress-label">0/31 SP đã nhập · STACK-101 (2 SP) đang chờ merge · 14 PR · Đợt 1: không báo an toàn sai (9 SP) · Đợt 2: nối web TypeScript + Supabase (16 SP) · Đợt 3: Python web + desktop (6 SP)</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:6%;background:#f59e0b"></div></div>
+      <div class="progress-label">2/31 SP · 1/14 PR · Đợt 1: không báo an toàn sai (9 SP) · Đợt 2: nối web TypeScript + Supabase (16 SP) · Đợt 3: Python web + desktop (6 SP)</div>
       <div style="margin-top:10px; padding:8px 10px; background:var(--bg-muted); border-radius:6px; font-size:11px; color:var(--text-muted);">
         <strong style="color:var(--text);">Số đo xuất phát (14 app mẫu, trước → sau PR #151):</strong> báo an toàn sai 89/97 → 58/97 · nối đúng lời gọi giữa hai hàm 6/79 → 40/79 · đúng địa chỉ API 0/21 → 0/21. Đính chính 23/12: số cũ 61/69 → 31/69 tính bằng đáp án thiếu
         <ul style="margin:4px 0 0 16px; padding:0;">
@@ -774,8 +774,9 @@ a:hover { text-decoration: underline; }
           <li>✅ QĐ-2: PR #151 đã nhập <code>main</code> 23/12 (<code>a065193</code>), CEO xác nhận. Năm PR con #145, #146, #147, #149, #150 tự đóng ở trạng thái Merged</li>
           <li>✅ QĐ-3: thay CBM-LANG-P1 (JS + Java) bằng CBM-STACK, bỏ Java</li>
           <li>✅ QĐ-4: dừng sau đợt 2 để chờ 5 người dùng thử</li>
-          <li>⏳ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 · rà soát độc lập 2 vòng · chờ CEO merge</li>
-          <li>⬜ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · STACK-103 (3 SP) · STACK-104 (2 SP)</li>
+          <li>✅ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 merged 23/12 (<code>02c9341</code>) · rà soát độc lập 2 vòng</li>
+          <li>⏳ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · PR #183 · báo an toàn sai trên 17 app mẫu 73/129 → 0/129 · trên mã thật còn sai 2/80 (JavaScript), 5/266 (Python) · chờ CEO merge</li>
+          <li>⬜ STACK-103 (3 SP) · STACK-104 (2 SP)</li>
         </ul>
       </div>
     </div>
@@ -1787,20 +1788,27 @@ a:hover { text-decoration: underline; }
         <td>docs(stack): CBM-STACK plan for the top 10 vibecoding stacks</td>
         <td><code>claude/vibecoding-top-10-combo-886c30</code></td>
         <td>Kế hoạch đã được CEO duyệt 23/12 · chỉ tài liệu và số liệu, không đổi mã sản phẩm</td>
-        <td><span class="badge open">⏳ Chờ CEO merge</span></td>
+        <td><span class="badge merged">✅ Merged 23/12 (<code>9715309</code>)</span></td>
       </tr>
       <tr>
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/177" target="_blank">#177</a></td>
         <td>test(stacks): track what CBM reads from 17 sample apps (STACK-101)</td>
         <td><code>feat/stack-101-bench</code></td>
         <td>Rà soát độc lập vòng 1: 5 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 616 test qua · không đổi mã sản phẩm</td>
+        <td><span class="badge merged">✅ Merged 23/12 (<code>02c9341</code>)</span></td>
+      </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/183" target="_blank">#183</a></td>
+        <td>feat(impact): say "unknown" instead of "[OK]" when CBM cannot tell (STACK-102)</td>
+        <td><code>feat/stack-102-unknown</code></td>
+        <td>Rà soát độc lập vòng 1: 7 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 862 test qua · có đổi chữ in ra của <code>impact</code></td>
         <td><span class="badge open">⏳ Chờ CEO merge</span></td>
       </tr>
       <tr>
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">#176</a></td>
         <td>feat(parser): read JavaScript inside HTML pages</td>
         <td><code>claude/sad-diffie-608c44</code></td>
-        <td>Rà soát độc lập 1 vòng (2 lỗi chặn, đã sửa) · 613 tests · chưa chạy <code>/review-gate</code> 3 tầng</td>
+        <td>Review gate 3 vòng: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round1_2026-12-24.md" target="_blank">84%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round2_2026-12-24.md" target="_blank">85%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round3_2026-12-24.md" target="_blank"><strong>90%</strong></a> SHIPIT + NOTE · <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Extra_2026-12-24.md" target="_blank">rà soát thêm</a> sau khi gộp #183: 88 → <strong>94/100</strong> · 3 lỗi chặn đã sửa · 934 tests</td>
         <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
       </tr>
       <tr>
@@ -2112,8 +2120,8 @@ a:hover { text-decoration: underline; }
       <div class="tl-content"><strong>CEO yêu cầu mở rộng CBM ra 10 combo vibecoding dùng nhiều nhất 2026</strong>, nghiên cứu thị trường bằng số liệu tháng 12 và đề xuất kế hoạch. Đề xuất dựa trên 950 repo và 14 app mẫu. <strong>CEO duyệt kế hoạch cùng ngày</strong>: ba đợt, 31 SP, bỏ Java, dừng sau đợt 2 để chờ người dùng thử. CEO xác nhận nhập PR #151 (CBM-VIBE tầng 1) vào <code>main</code>: thử nhập trước cho 579 test qua, lint sạch, không xung đột. Chi tiết từng PR của tầng 1 nằm ở PR #166, chưa nhập.</div>
     </div>
     <div class="tl-item">
-      <div class="tl-date">23/12/2026 · Parser</div>
-      <div class="tl-content"><strong>Codebase Map đọc được hàm JavaScript trong tệp <code>.html</code></strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a>, ⏳ chờ CEO duyệt): <code>generate</code> trên một công cụ chỉ có <code>index.html</code> ra đúng hàm và đúng số dòng, trước đây ra 0 node. Khai nguồn với <code>language: html</code>. Bỏ qua thẻ có <code>src</code>, JSON, thư viện đã nén và bản đồ do chính công cụ xuất ra; dự án Python/TS sẵn có giữ nguyên kết quả. Chưa làm: lệnh <code>diff &lt;ref&gt;</code> chỉ xét tệp <code>.py</code> (dùng <code>snapshot-diff</code>); chưa nhận hàm viết kiểu <code>const f = function () {}</code>.</div>
+      <div class="tl-date">24/12/2026 · Parser</div>
+      <div class="tl-content"><strong>Codebase Map đọc được hàm JavaScript trong tệp <code>.html</code></strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a>, ⏳ chờ CEO duyệt): <code>generate</code> trên một công cụ chỉ có <code>index.html</code> ra đúng hàm và đúng số dòng, trước đây ra 0 node. Khai nguồn với <code>language: html</code>. Bỏ qua thẻ có <code>src</code>, JSON, thư viện đã nén và bản đồ do chính công cụ xuất ra; dự án Python/TS sẵn có giữ nguyên kết quả. Review gate vòng 3: 90%, SHIPIT + NOTE; rà soát thêm: 94/100, không còn lỗi chặn. Chưa làm: lệnh <code>diff &lt;ref&gt;</code> chỉ xét tệp <code>.py</code> (dùng <code>snapshot-diff</code>); chưa nhận hàm viết kiểu <code>const f = function () {}</code>.</div>
     </div>
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Parser</div>

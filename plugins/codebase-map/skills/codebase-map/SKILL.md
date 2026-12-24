@@ -136,7 +136,10 @@ All commands accept `-f PATH` to point at a specific `graph.json` (default is
 
 Useful flags:
 
-- `query` and `impact` accept `--depth N` (default 3).
+- `query` and `impact` accept `--depth N` (default 3); `impact` also accepts `--json`.
+- `impact` starts with `[AFFECTED]`, `[NONE FOUND]` (searched, no caller seen) or
+  `[UNKNOWN]` (CBM cannot tell; it prints why and where to look). Never report
+  `[UNKNOWN]` as safe or as no impact.
 - `api-catalog` accepts `--format {text,json,html}`, `--method`, `--domain`, `--path`.
 - `diff` accepts `--json`, `--depth N`, `--record-metric PR_NUMBER`.
 - `snapshot-diff` accepts `--depth {1,2,3}`, `--breaking-only`, `--test-plan`, `--format {text,markdown,json}`.

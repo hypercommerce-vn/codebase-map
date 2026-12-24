@@ -26,15 +26,16 @@ Produce a staged refactor plan for the agent system in this repo. Output is a Ma
    cbm_impact(name="<candidate>", depth=1, format="json")
    ```
 
-   Extract `affected_count` per candidate.
+   Read the status each result starts with. Take the number of affected places only from `[AFFECTED]`. A candidate that comes back `[UNKNOWN]`, or `[AFFECTED]` with `??` places, has no reliable count: keep the reason and the `??` places for step 5.
 
 4. **Sort by blast radius.** Ascending. Small-blast items go in Stage 1 (easy). Large-blast items go in Stage 3 (risky, last).
 
-5. **Group into 3 stages:**
+5. **Group into 3 stages, plus the ones to check first:**
 
    | Stage | Blast range | Rationale |
    |-------|-------------|-----------|
-   | Stage 1 | 0–5 affected | Local cleanup. Rename, dead code, style. Ship in single PR. |
+   | Check first | `[UNKNOWN]`, or any `??` places | CBM cannot size it. Open the `??` places, then put it in a stage. Never treat it as unused. |
+   | Stage 1 | 1–5 affected, or `[NONE FOUND]` | Local cleanup. Rename, style. Ship in single PR. For `[NONE FOUND]`, say "no caller seen" and check prompts and tool lists before removing anything. |
    | Stage 2 | 6–20 affected | Internal API tweaks. Ship in 2–3 PRs with targeted tests. |
    | Stage 3 | > 20 affected | Public contract changes. Ship with deprecation shim + system prompt updates. |
 
@@ -44,6 +45,10 @@ Produce a staged refactor plan for the agent system in this repo. Output is a Ma
 
    ```markdown
    # Agent refactor plan
+
+   ## Check first — CBM cannot size these
+   - [ ] `<name>` — <reason>, look at `<file:line>`
+   - [ ] …
 
    ## Stage 1 — Low blast (local cleanup)
    - [ ] `<name>` — N affected callers
@@ -70,4 +75,4 @@ Produce a staged refactor plan for the agent system in this repo. Output is a Ma
 
 ## Keep it tight
 
-One checklist, three stages, one rollout note. The user pastes this into a PR; extra prose gets deleted.
+One checklist, the items to check first, three stages, one rollout note. The user pastes this into a PR; extra prose gets deleted.

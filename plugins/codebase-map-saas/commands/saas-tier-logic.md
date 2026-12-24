@@ -38,7 +38,7 @@ Find everywhere this SaaS codebase gates features by subscription tier or plan, 
    cbm_impact(name="<hit>", depth=1, format="json")
    ```
 
-   Capture: caller count, caller file paths.
+   Capture: caller count, caller file paths. If the result starts with `[UNKNOWN]`, or lists `??` places, the count is not reliable: write "callers unknown" or "at least N" with the `??` places, never 0.
 
 5. **Classify each hit.** Put it in one of these buckets:
 

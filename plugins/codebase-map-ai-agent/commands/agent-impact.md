@@ -23,7 +23,15 @@ Show the blast radius of changing `$ARGUMENTS` so the user can size an agent ref
    cbm_impact(name="$ARGUMENTS", depth=2, format="markdown")
    ```
 
-4. **Not-found handling.** If the MCP result contains a "nearest match" / "did you mean" line, surface it verbatim and offer to re-run against the suggested name. Do not silently swap the input — let the user confirm.
+4. **Read the status first.** The result starts with one of three:
+
+   - `[AFFECTED]`: CBM found users. If places marked `??` follow, the list may be incomplete; open those places and say so.
+   - `[NONE FOUND]`: CBM searched the project and did not recognise any use. Say "no caller seen", never that the change is safe. For a tool, also check the system prompts and the tool list given to the LLM: a model calls a tool by a name that may not be in the code.
+   - `[UNKNOWN]`: CBM cannot tell. Give the reason it prints, open the `??` places yourself, and never report it as no impact.
+
+   For `[NONE FOUND]` and `[UNKNOWN]`, skip steps 5 and 6: there is nothing to size.
+
+   If the result contains "Nothing is named exactly" or "Close names", surface it verbatim and offer to re-run against the suggested name. Do not silently swap the input — let the user confirm.
 
 5. **Parse + bucket callers by agent role.** Group affected nodes into:
 
@@ -38,11 +46,12 @@ Show the blast radius of changing `$ARGUMENTS` so the user can size an agent ref
 
    One line per bucket with count. Skip empty buckets.
 
-6. **Risk signal.** From the affected node count:
+6. **Risk signal, only for `[AFFECTED]`.** From the affected node count:
 
    | Zone | Signal | Message |
    |------|--------|---------|
-   | ≤ 10 | Low | "Safe local change. One PR fine." |
+   | 1–10, no `??` places | Low | "Small, local change. One PR fine." |
+   | 1–10, with `??` places | Not rated | "At least N places. Check the `??` places before sizing this." |
    | 11–50 | Medium | "Medium blast — keep PR focused, add tool contract tests." |
    | > 50 | **High** | **"High-risk. If this is a tool signature, prompts may break. Add deprecation shim + update system prompts first."** |
 
@@ -52,4 +61,4 @@ Show the blast radius of changing `$ARGUMENTS` so the user can size an agent ref
 
 ## Keep it tight
 
-Don't dump the full impact JSON. Three short sections: node count + risk, buckets, any tool-signature warning. That's it.
+Don't dump the full impact JSON. Three short sections: status with node count + risk (or the reason there is none), buckets, any tool-signature warning. That's it.
