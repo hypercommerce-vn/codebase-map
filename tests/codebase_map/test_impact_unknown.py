@@ -655,6 +655,14 @@ class TestUsesInStringsAndTemplates:
             "el.innerHTML = `${on ? `a` : api.save()}`;",
             """el.setAttribute("onclick", "return api.save");""",
             """run("const f = api.save; f()");""",
+            """run("return on || api.save");""",
+            """run("() => api.save");""",
+            # put in the markup of the template around them
+            """el.innerHTML = `<b ${on ? 'data-action="save" disabled' : ''}>`;""",
+            """el.innerHTML = `<b ${on ? `data-action="save" disabled` : ''}>`;""",
+            "el.innerHTML = `<b ${on ? 'onclick=save disabled' : ''}>`;",
+            """el.innerHTML = `${button('data-action="save" class="b"')}`;""",
+            "el.innerHTML = `${acts('save, close')}`;",
         ],
     )
     def test_script(self, tmp_path, use) -> None:
@@ -671,6 +679,10 @@ class TestUsesInStringsAndTemplates:
             "el.innerHTML = `${/[`}]/.test(on) ? save(1) : '`'}`;",
             "el.innerHTML = `${save(1) /* } ` */} {`;",
             "alert('Please save. Then save again');",
+            "db.run('SELECT * FROM a JOIN b ON a.save = b.save');",
+            """db.run("UPDATE t SET a = save");""",
+            """open("https://x.com/?f=api.save&b=1");""",
+            """alert("Set timeout = app.save in the config");""",
         ],
     )
     def test_script_lines_about_its_own(self, tmp_path, use) -> None:
@@ -691,6 +703,28 @@ class TestUsesInStringsAndTemplates:
         assert_not_reassuring(report)
         assert places(report) == ["main.js:2"]
 
+    @pytest.mark.parametrize(
+        "call",
+        [
+            '`<a href="${on ? `https://x.com/${id}` : put(id)}">x</a>`',
+            "`${on ? `don't` : put(1)} 'x'`",
+        ],
+    )
+    def test_a_call_the_parser_misses(self, tmp_path, call) -> None:
+        """It ends the outer literal at the "`" of the inner one."""
+        text = 'import { save as put } from "./api.js";\nfunction save() {}\n'
+        text += f"function go(on, id) {{\n  save();\n  return {call};\n}}\n"
+        report = ask(tmp_path, {**self.JS, "main.js": text}, "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:5"]
+
+    def test_a_call_the_parser_misses_is_listed(self, tmp_path) -> None:
+        text = 'import { save } from "./api.js";\nimport * as s from "./store.js";\n'
+        text += "function go(on, id) {\n  s.save();\n"
+        text += "  return `${on ? `https://x.com/${id}` : save(id)}`;\n}\n"
+        files = {**self.JS, "store.js": self.JS["api.js"], "main.js": text}
+        assert "main.js:5" in places(ask(tmp_path, files, "api.save"))
+
     @pytest.mark.parametrize("end", ["", "`;\n", "}`;\n`"])
     def test_a_template_without_an_end(self, tmp_path, end) -> None:
         """A backtick CBM misreads must not hide what comes after it."""
@@ -710,6 +744,8 @@ class TestUsesInStringsAndTemplates:
             '    show({\n        "a":\n        """<b onclick="save()">"""\n    })',
             '    y = (\n        """<b onclick="save()">""".strip()\n    )',
             "    y = \\\n        '''<b onclick=\"save()\">'''",
+            '    show(\n        """a"""\n        """<b onclick="save()">"""\n    )',
+            '    return (  # html\n        """<b onclick="save()">"""\n    )',
         ],
     )
     def test_python(self, tmp_path, use) -> None:
@@ -723,6 +759,8 @@ class TestUsesInStringsAndTemplates:
             "\n\ndef two():\n"
             '    """\n    Like save() of api.save\n    """\n    return 1\n\n\n'
             'X = [1]\n"""What save() uses."""\n\n\n'
+            'Y = "a"\n"""What save() uses."""\n\n\n'
+            '# ======\n# more (a,\n# ======\n"""What save() does."""\n\n\n'
             'class A:\n    """Has api.save"""\n\n    y: int = 1\n    """save()"""\n'
         )
         files = self.python(use)
@@ -739,6 +777,10 @@ class TestUsesInStringsAndTemplates:
             "load().then(\n({ put }) => { put(1); });",
             "load().then(\n(put) => put(1));",
             "load().then(\nput => `${put(1)}`);",
+            "function go() {\n  for (const { put } of rows) { put(1); }\n}",
+            "function go() {\n  const { put, // a; b\n    size } = rows;\n put(1);\n}",
+            "function go(\n  put, a = f(g(1))) { put(1);\n}",
+            "function go(\n  put, a = () => { b(); }) { put(1);\n}",
         ],
     )
     def test_a_variable_that_hides_a_renamed_import(self, tmp_path, text) -> None:
@@ -758,8 +800,9 @@ class TestUsesInStringsAndTemplates:
             "store.js": "export function put() {}\nexport function x() {}\n",
             "main.js": 'import { save as put } from "./api.js";\n'
             'import { x } from "./store.js";\n'
-            "function go() {\n  put(1);\n  later(put);\n"
-            "  el.innerHTML = `${put(1)}`;\n}\n",
+            "function go(on) {\n  put(1);\n  later(put);\n"
+            "  if (on && put) {\n    put(2);\n  }\n"
+            "  for (const x of put) {\n    put(x);\n  }\n}\n",
         }
         assert ask(tmp_path, files, "store.put").status == "none_found"
         assert ask(tmp_path, files, "save").status == "affected"

@@ -31,6 +31,7 @@ from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
 from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
+from codebase_map.parsers.typescript_parser import _CodeLines
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -333,20 +334,38 @@ _DICT_KEY = re.compile(r"\s*:")
 _ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z][\w$]*(?:[\s/>]|$))")
 _MAX_IN_BRACES = 200  # how far back the "{" of f"{...}" is looked for
 _UNQUOTED = re.compile(r"[^{}\"'`]*")
-# What stands before a value in code: `return api.`, `f = api.`, `run(1, api.`
+# What stands around a value in code: `return api.save;`, `f = save`, `run(api.save)`
 _MEMBER_VALUE = re.compile(
-    r"(?:\breturn\s+|(?<![=!<>])=\s*|[\w$]\((?:[^()\n]*,)?\s*)(?:[\w$]+\.)+$"
+    r"(?:\breturn\s+|(?<![=!<>])=\s*|(?:\|\||&&|=>)\s*|[\w$]\((?:[^()\n]*,)?\s*)"
+    r"(?:[\w$]+\.)+$"
 )
-_VALUE = re.compile(r"(?:\breturn\s+|\s=\s+)$")
-_VALUE_ENDS = re.compile(r"\s*(?:;|[\"'`]|$)")
+_VALUE = re.compile(r"(?:\breturn\s+|\s=\s+|(?:\|\||&&|=>)\s*)$")
+_VALUE_ENDS = re.compile(r"\s*(?:[;,)\]}\"'`?\n]|\|\||&&|$)|\.\w")
+# ... but not in a query or a URL: `ON a.count = b.count`, `?sort=user.name`
+_QUERY = re.compile(
+    r"\s*(?:(?i:select\s|insert\s+into\s|update\s+[\w.\"`]+\s+set\s"
+    r"|delete\s+from\s|with\s+\w+\s+as\s|create\s+(?:table|view|index)\s"
+    r"|alter\s+table\s|merge\s+into\s)"
+    r"|(?:FROM|WHERE|AND|OR|ON|SET|(?:LEFT |INNER |RIGHT )?JOIN|HAVING"
+    r"|(?:ORDER|GROUP) BY)\s)"
+)
 # What stands around a string that is part of an expression, not a docstring
 _BEFORE_VALUE = tuple("([{,=+%\\")
 _AFTER_VALUE = tuple(",)]}.+%")
 _QUOTE = re.compile("[\"']")
 # After a name in a list of parameters or a pattern: `{ put } =`, `(put, a) => {`
 _LIST_ENDS = re.compile(
-    r"(?=\s*[?:,)}\]])(?:[^;()]|\([^()]{0,300}\)){0,300}?[)}\]]\s*(?:=(?!=)|\{|:)"
+    r"(?=\s*[?:,)}\]])(?://[^\n]*|/\*.*?\*/|\((?:[^()]|\([^()]*\))*\)"
+    r"|\{(?:[^{}]|\{[^{}]*\})*\}|(?!//|/\*)[^;(){]){0,300}?"
+    r"[)}\]]\s*(?:=(?!=)|\{|:|(?:of|in)\b)",
+    re.DOTALL,
 )
+# ... but not in the condition of a block: `if (on && put) {`, `for (x of put) {`
+_CONDITION = re.compile(
+    r"\b(?:if|while|switch|for\s*(?:await\s*)?\([^;{}\n]*\s(?:of|in))\b"
+    r"(?:(?!=>|\bfunction\b)[^;{}\n])*$"
+)
+_MAX_CONDITION = 200  # how far back it may start
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
 _DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
 # On the line where a function of a script starts: is it an arrow or a class, where
@@ -596,6 +615,9 @@ def _names_in(
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
         spans = list(tokens.finditer(_closed(text)))
     starts = [span.start() for span in spans]
+    divided = any(text.find("`", a + 1, b - 1) > 0 for a, b in templates)
+    read: Optional[list[str]] = None  # the lines as the parser reads them
+    bodies: dict[int, tuple[str, bool]] = {}  # see _string_body
     definitions = in_file.definitions  # each is skipped once, in any part of a page
     # In Python a bare name is a variable of its own unless the file defines or
     # imports it, and `json.load` belongs to a package when `json` does.
@@ -610,6 +632,20 @@ def _names_in(
     def span_at(start: int) -> Any:
         at = bisect_right(starts, start) - 1
         return spans[at] if at >= 0 and start < spans[at].end() else None
+
+    def is_read(line: int, start: int) -> bool:
+        """True unless the parser takes this place for a comment or a string.
+
+        It ends a template literal at the first "`", also one in a `${...}`.
+        """
+        nonlocal read
+        if not divided:
+            return True
+        if read is None:
+            cleaner = _CodeLines()
+            read = [cleaner.clean(item)[1] for item in source.text.split("\n")]
+        column = start - lines[line - 1] - 1
+        return read[line - 1][column : column + 1] == text[start]
 
     def is_hidden(name: str) -> bool:
         """True when an import may not be what ``name`` stands for everywhere."""
@@ -637,7 +673,8 @@ def _names_in(
             shared = function in index.shared
             if span is not None:
                 if span.lastgroup == "string":
-                    if _is_code_in_string(span, name, start, python):
+                    body = _string_body(span, python, bodies)
+                    if _is_code_in_string(span, name, start, python, *body):
                         linked = python and _is_linked_call(span, start, end)
                         # `put` may be the import or a function named `put`
                         for item in {function, name} & index.names:
@@ -679,8 +716,8 @@ def _names_in(
                         continue
                 if text.endswith(('".', "'."), 0, start):
                     continue  # a method of a string literal
-            # A page may have several scripts, each with its own `save`
-            in_template = source.page and _is_inside(templates, start)
+            in_template = _is_inside(templates, start)
+            in_page = in_template and source.page
             if name in aliases:
                 linked = _CALLED.match(text, end) or (
                     not source.page and _ELEMENT.match(text, start - 1)
@@ -689,8 +726,9 @@ def _names_in(
                 if script and in_file.in_signature(line, start - line_start):
                     line_start = max(line_start, start - _MAX_DECLARATION)
                     linked = _EXTENDS.search(text, line_start, start)
+                linked = linked and is_read(line, start)
                 loose = (source.page or shared) and not linked
-                yield function, line, False, loose or (in_template and shared)
+                yield function, line, False, loose or (in_page and shared)
                 member = text[start - 1] == "." and text[start - 3 : start] != "..."
                 if name not in index.names or not (member or hidden or in_template):
                     continue
@@ -704,7 +742,7 @@ def _names_in(
                     continue
             loose = False
             if shared:
-                if in_template or (script and text[start - 1] == "."):
+                if in_page or (script and text[start - 1] == "."):
                     loose = True
                 elif source.page and not script:
                     # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
@@ -712,6 +750,8 @@ def _names_in(
                     loose = True
                 elif not _CALLED.match(text, end) and text[start - 1] != "<":
                     loose = not in_file.is_header(line)
+                else:
+                    loose = not is_read(line, start)
             yield name, line, False, loose
 
 
@@ -721,13 +761,15 @@ class _TemplateText:
     """Text in a template literal, from "`" or "}" to "${" or "`".
 
     It is used like the match of a string. ``group`` is the whole literal, which
-    says whether this is markup or prose.
+    says whether this is markup or prose. A string or a literal in the `${...}` of
+    another one may be put in its markup: `<b ${on ? 'data-action="save"' : ""}>`.
     """
 
     string: str
     begin: int
     stop: int
     template: list[int]  # where the literal starts and ends
+    in_code: bool = False  # in the `${...}` of another literal
     lastgroup: str = "string"
 
     def start(self) -> int:
@@ -794,7 +836,7 @@ def _template_spans(text: str, start: int) -> list[Any]:
         if in_text:
             if mark[0] == "\\":
                 continue
-            spans.append(_TemplateText(text, begin, position, template))
+            spans.append(_TemplateText(text, begin, position, template, bool(outer)))
             in_text = False
             if mark == "`":
                 template[1] = position
@@ -811,6 +853,8 @@ def _template_spans(text: str, start: int) -> list[Any]:
                 braces += 1 if mark == "{" else -1
                 continue
             begin, in_text = token.start(), True
+        elif token.lastgroup == "string":
+            spans.append(_TemplateText(text, *token.span(), template, True))
         elif token.lastgroup != "regex":
             spans.append(token)
 
@@ -826,19 +870,33 @@ def _python_spans(text: str) -> list[re.Match]:
     A string that starts its line is a docstring, which names no use, unless it is
     part of an expression: an argument, a value in a dict, something to strip().
     """
-    spans = []
+    spans: list[re.Match] = []
+    value = None  # the last such string that is part of an expression
     for span in _PYTHON_TOKENS.finditer(text):
         if span.lastgroup is None and text[span.start()] == "\n":
-            before, after = span.start(), span.end()
-            while before and text[before - 1].isspace():
-                before -= 1
+            before, at = span.start(), len(spans)
+            while before:
+                if (
+                    at
+                    and spans[at - 1].end() == before
+                    and (text[spans[at - 1].start()] == "#")
+                ):
+                    at -= 1  # a comment is no code
+                    before = spans[at].start()
+                elif text[before - 1].isspace():
+                    before -= 1
+                else:
+                    break
+            after = span.end()
             while text[after : after + 1].isspace():
                 after += 1
-            if text.endswith(_BEFORE_VALUE, 0, before) or text.startswith(
-                _AFTER_VALUE, after
+            if (
+                text.endswith(_BEFORE_VALUE, 0, before)
+                or text.startswith(_AFTER_VALUE, after)
+                or (value and value.end() == before)  # `"""a""" """b"""`
             ):
                 quote = _QUOTE.search(text, span.start())
-                span = _PYTHON_TOKENS.match(text, quote.start())
+                span = value = _PYTHON_TOKENS.match(text, quote.start())
         spans.append(span)
     return spans
 
@@ -847,11 +905,12 @@ def _may_bind(text: str, start: int, end: int) -> bool:
     """True when the name may be a variable or a parameter that is made here."""
     if text[start - 1] == "." and not text.endswith("...", 0, start):
         return False
-    return bool(
-        _DECLARES.search(text[max(0, start - 24) : start])
-        or _ASSIGNED.match(text, end)
-        or _LIST_ENDS.match(text, end)
-    )
+    if _DECLARES.search(text[max(0, start - 24) : start]):
+        return True
+    if _ASSIGNED.match(text, end):
+        return True
+    before = text[max(0, start - _MAX_CONDITION) : start]
+    return bool(_LIST_ENDS.match(text, end)) and not _CONDITION.search(before)
 
 
 def _closed(text: str) -> str:
@@ -995,26 +1054,40 @@ def _is_binding(text: str, start: int, end: int, python: bool) -> bool:
     return bool(_KEY.match(text, end)) and previous in ("", "{", ",", "(", ";", "}")
 
 
-def _is_code_in_string(span: re.Match, name: str, start: int, python: bool) -> bool:
+def _string_body(
+    span: Any, python: bool, bodies: dict[int, tuple[str, bool]]
+) -> tuple[str, bool]:
+    """What is between the quotes, and True when that is markup or many lines.
+
+    Kept in ``bodies``: a long string may hold many names.
+    """
+    key = getattr(span, "template", (span.start(),))[0]
+    if key not in bodies:
+        body = span.group().strip("\"'`")
+        bodies[key] = body, not python and ("<" in body or "\n" in body)
+    return bodies[key]
+
+
+def _is_code_in_string(
+    span: Any, name: str, start: int, python: bool, body: str, markup: bool
+) -> bool:
     """True when a name in a string literal looks like code rather than prose.
 
     That is: the end of a dotted or slashed name (``"app.tasks.send"``), a call
     (``"save()"``), code in a template (``${save}``, ``<a onclick=``), or a value
     in a statement (``"return api.save"``). ``"see package.json"`` is prose.
     """
-    text = span.string
-    if text.startswith("(", start + len(name)):
+    text, end = span.string, start + len(name)
+    if markup or text.startswith("(", end) or getattr(span, "in_code", False):
         return True
     if text.rfind("{", span.start(), start) > text.rfind("}", span.start(), start):
         return True
-    body = span.group().strip("\"'`")
-    if not python and ("<" in body or "\n" in body):
-        return True
-    before = text[max(span.start() + 1, start - 80) : start]
-    if _MEMBER_VALUE.search(before) or (
-        _VALUE.search(before) and _VALUE_ENDS.match(text, start + len(name))
-    ):
-        return True
+    if _VALUE_ENDS.match(text, end) and not _QUERY.match(body):
+        before = text[max(span.start() + 1, start - 80) : start]
+        if _VALUE.search(before):
+            return True
+        if _MEMBER_VALUE.search(before) and "://" not in before:
+            return True
     if not body.endswith((name, f"{name}()")) or re.search(r"\s", body):
         return False
     return not (python and _is_python_key(span))
