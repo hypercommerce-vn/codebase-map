@@ -160,6 +160,8 @@ _TYPE_CONTINUES_AFTER = ("=", "|", "&", ",", "<", "?", ":", "extends")
 _TYPE_CONTINUES_BEFORE = ("|", "&", "?", ":", "extends")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _WORD = re.compile(r"[\w$]+")
+_BACKTICK = re.compile(r"(?<!\\)((?:\\\\)*)`")  # not the escaped one of `\``
+INNER = "\0"  # stands for a "`" in ``mark_inner_templates``
 _EXPORT_DEFAULT_NAME = re.compile(
     r"^\s*export\s+default\s+(?P<name>[A-Za-z_$][\w$]*)\s*;?\s*$"
 )
@@ -512,6 +514,31 @@ class _CodeLines:
                 return position
             position += 1
         return -1
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def mark_inner_templates(text: str) -> str:
+    """``text`` with ``INNER`` for each "`" that is inside a template literal.
+
+    The "`" that are left start and end a literal, so that a search which pairs
+    each one with the next finds the whole of it. Same length, so positions hold.
+    """
+    if "${" not in text:
+        return text
+    lines = text.split("\n")
+    for number, (code, calls) in enumerate(_CodeLines.clean_all(lines)):
+        # only ``calls`` shows the inside of a literal; both stop at a comment
+        inner = {
+            mark.end()
+            for mark in _BACKTICK.finditer(calls)
+            if code[mark.end() - 1] == " "
+        }
+        if inner:
+            lines[number] = _BACKTICK.sub(
+                lambda mark: mark[1] + (INNER if mark.end() in inner else "`"),
+                lines[number],
+            )
+    return "\n".join(lines)
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
