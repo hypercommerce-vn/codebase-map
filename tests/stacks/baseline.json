@@ -7,7 +7,8 @@
       "endpoints": 3,
       "links": 0,
       "tables": 2,
-      "impact": 7
+      "impact": 7,
+      "uncalled": 0
     },
     "missing_functions": [],
     "missing_calls": [
@@ -38,8 +39,7 @@
       "customers/models.py:Customer <- customers/views.py:customer_list",
       "customers/views.py:customer_create <- customers/urls.py:@module",
       "customers/views.py:customer_list <- customers/urls.py:@module",
-      "customers/views.py:login_view <- customers/urls.py:@module",
-      "manage.py:main <- manage.py:@module"
+      "customers/views.py:login_view <- customers/urls.py:@module"
     ],
     "impact_extra": [
       "customers/models.py:Customer <- customers/services.py:@module",
@@ -47,6 +47,17 @@
       "customers/services.py:list_customers <- customers/views.py:@module"
     ],
     "impact_no_node": [],
+    "impact_unknown": [
+      "customers/views.py:customer_create",
+      "customers/views.py:customer_list",
+      "customers/views.py:login_view"
+    ],
+    "impact_wrong": [
+      "customers/models.py:Customer"
+    ],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -59,7 +70,8 @@
       "endpoints": 0,
       "links": 2,
       "tables": 2,
-      "impact": 9
+      "impact": 9,
+      "uncalled": 2
     },
     "missing_functions": [
       "src/preload.ts:createCustomer",
@@ -87,7 +99,6 @@
       "src/db.ts:insertCustomer <- src/main.ts:@module",
       "src/db.ts:insertCustomer <- src/renderer/CustomerForm.tsx:CustomerForm",
       "src/db.ts:insertCustomer <- src/renderer/CustomerForm.tsx:handleSubmit",
-      "src/main.ts:createWindow <- src/main.ts:@module",
       "src/main.ts:handleCreateCustomer <- src/main.ts:@module",
       "src/main.ts:handleCreateCustomer <- src/renderer/App.tsx:App",
       "src/main.ts:handleCreateCustomer <- src/renderer/CustomerForm.tsx:CustomerForm",
@@ -95,14 +106,21 @@
       "src/main.ts:handleListCustomers <- src/main.ts:@module",
       "src/main.ts:handleListCustomers <- src/renderer/App.tsx:App",
       "src/main.ts:handleListCustomers <- src/renderer/App.tsx:loadCustomers",
-      "src/main.ts:handleListCustomers <- src/renderer/index.tsx:@module",
-      "src/renderer/App.tsx:App <- src/renderer/index.tsx:@module",
-      "src/renderer/App.tsx:loadCustomers <- src/renderer/index.tsx:@module",
-      "src/renderer/CustomerForm.tsx:CustomerForm <- src/renderer/index.tsx:@module",
-      "src/renderer/CustomerForm.tsx:handleSubmit <- src/renderer/index.tsx:@module"
+      "src/main.ts:handleListCustomers <- src/renderer/index.tsx:@module"
     ],
     "impact_extra": [],
     "impact_no_node": [],
+    "impact_unknown": [
+      "src/main.ts:handleCreateCustomer",
+      "src/main.ts:handleListCustomers"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "src/preload.ts:createCustomer",
+      "src/preload.ts:listCustomers"
+    ],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -115,7 +133,8 @@
       "endpoints": 0,
       "links": 0,
       "tables": 2,
-      "impact": 5
+      "impact": 5,
+      "uncalled": 4
     },
     "missing_functions": [],
     "missing_calls": [],
@@ -130,6 +149,16 @@
     "impact_missing": [],
     "impact_extra": [],
     "impact_no_node": [],
+    "impact_unknown": [],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "app/(tabs)/index.tsx:HomeScreen",
+      "app/(tabs)/new.tsx:NewCustomerScreen",
+      "app/_layout.tsx:RootLayout",
+      "app/login.tsx:LoginScreen"
+    ],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -142,7 +171,8 @@
       "endpoints": 3,
       "links": 2,
       "tables": 2,
-      "impact": 7
+      "impact": 7,
+      "uncalled": 1
     },
     "missing_functions": [],
     "missing_calls": [],
@@ -181,6 +211,16 @@
     ],
     "impact_extra": [],
     "impact_no_node": [],
+    "impact_unknown": [
+      "server/controllers/customerController.js:getCustomers",
+      "server/controllers/customerController.js:postCustomer"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "client/src/App.jsx:App"
+    ],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -193,7 +233,8 @@
       "endpoints": 0,
       "links": 0,
       "tables": 2,
-      "impact": 7
+      "impact": 7,
+      "uncalled": 1
     },
     "missing_functions": [
       "lib/main.dart:CrmApp",
@@ -252,6 +293,21 @@
       "lib/services/customer_service.dart:createCustomer",
       "lib/services/customer_service.dart:listCustomers"
     ],
+    "impact_unknown": [
+      "lib/main.dart:CrmApp",
+      "lib/screens/customers_screen.dart:CustomersScreen",
+      "lib/screens/login_screen.dart:LoginScreen",
+      "lib/screens/login_screen.dart:signIn",
+      "lib/services/customer_service.dart:CustomerService",
+      "lib/services/customer_service.dart:createCustomer",
+      "lib/services/customer_service.dart:listCustomers"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "lib/main.dart:main"
+    ],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -264,7 +320,8 @@
       "endpoints": 0,
       "links": 0,
       "tables": 0,
-      "impact": 8
+      "impact": 8,
+      "uncalled": 0
     },
     "missing_functions": [
       "index.html:refresh",
@@ -306,6 +363,19 @@
       "index.html:refresh",
       "login.html:doLogin"
     ],
+    "impact_unknown": [
+      "index.html:refresh",
+      "js/api.js:createCustomer",
+      "js/api.js:fetchCustomers",
+      "js/api.js:login",
+      "js/main.js:customerRow",
+      "js/main.js:renderCustomers",
+      "login.html:doLogin"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -318,7 +388,8 @@
       "endpoints": 3,
       "links": 1,
       "tables": 2,
-      "impact": 4
+      "impact": 4,
+      "uncalled": 2
     },
     "missing_functions": [
       "app/Http/Controllers/AuthController.php:AuthController",
@@ -367,6 +438,19 @@
       "app/Http/Controllers/CustomerController.php:store",
       "app/Models/Customer.php:Customer"
     ],
+    "impact_unknown": [
+      "app/Http/Controllers/AuthController.php:login",
+      "app/Http/Controllers/CustomerController.php:index",
+      "app/Http/Controllers/CustomerController.php:store",
+      "app/Models/Customer.php:Customer"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "app/Http/Controllers/AuthController.php:AuthController",
+      "app/Http/Controllers/CustomerController.php:CustomerController"
+    ],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -379,7 +463,8 @@
       "endpoints": 2,
       "links": 1,
       "tables": 2,
-      "impact": 7
+      "impact": 7,
+      "uncalled": 3
     },
     "missing_functions": [],
     "missing_calls": [
@@ -410,6 +495,18 @@
     ],
     "impact_extra": [],
     "impact_no_node": [],
+    "impact_unknown": [
+      "app/api/customers/route.ts:POST",
+      "app/login/actions.ts:login"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "app/api/customers/route.ts:GET",
+      "app/customers/page.tsx:CustomersPage",
+      "app/login/page.tsx:LoginPage"
+    ],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -422,7 +519,8 @@
       "endpoints": 3,
       "links": 3,
       "tables": 2,
-      "impact": 7
+      "impact": 7,
+      "uncalled": 2
     },
     "missing_functions": [
       "components/CustomerList.vue:CustomerList",
@@ -476,9 +574,21 @@
       "pages/customers.vue:createCustomer",
       "pages/login.vue:onSubmit"
     ],
-    "name_lookup_differs": [
-      "composables/useAuth.ts:useAuth"
+    "impact_unknown": [
+      "components/CustomerList.vue:CustomerList",
+      "composables/useAuth.ts:useAuth",
+      "pages/customers.vue:createCustomer",
+      "pages/login.vue:onSubmit",
+      "server/utils/customers.ts:findCustomers",
+      "server/utils/customers.ts:insertCustomer"
     ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "pages/customers.vue:customers"
+    ],
+    "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
   },
@@ -490,7 +600,8 @@
       "endpoints": 0,
       "links": 0,
       "tables": 2,
-      "impact": 12
+      "impact": 12,
+      "uncalled": 0
     },
     "missing_functions": [],
     "missing_calls": [
@@ -532,9 +643,7 @@
       "crm/store.py:row_to_customer <- crm/commands.py:cmd_list",
       "crm/store.py:row_to_customer <- crm/commands.py:cmd_summarize",
       "crm/store.py:row_to_customer <- crm/store.py:fetch_customers",
-      "crm/store.py:row_to_customer <- main.py:build_parser",
-      "main.py:build_parser <- main.py:@module",
-      "main.py:main <- main.py:@module"
+      "crm/store.py:row_to_customer <- main.py:build_parser"
     ],
     "impact_extra": [
       "crm/ai.py:summarize_customers <- crm/commands.py:@module",
@@ -550,9 +659,15 @@
       "crm/store.py:insert_customer <- main.py:@module"
     ],
     "impact_no_node": [],
-    "name_lookup_differs": [
-      "main.py:main"
+    "impact_unknown": [
+      "crm/ai.py:format_line",
+      "crm/store.py:row_to_customer"
     ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [],
+    "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
   },
@@ -564,7 +679,8 @@
       "endpoints": 3,
       "links": 3,
       "tables": 2,
-      "impact": 13
+      "impact": 13,
+      "uncalled": 2
     },
     "missing_functions": [],
     "missing_calls": [
@@ -625,9 +741,21 @@
       "backend/app/models.py:Customer <- backend/app/services.py:@module"
     ],
     "impact_no_node": [],
-    "name_lookup_differs": [
-      "frontend/src/api.ts:login"
+    "impact_unknown": [
+      "backend/app/routers/auth.py:login",
+      "backend/app/routers/customers.py:add_customer",
+      "backend/app/routers/customers.py:read_customers"
     ],
+    "impact_wrong": [
+      "backend/app/database.py:get_db"
+    ],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "frontend/src/CustomersPage.tsx:CustomersPage",
+      "frontend/src/LoginPage.tsx:LoginPage"
+    ],
+    "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
   },
@@ -639,7 +767,8 @@
       "endpoints": 0,
       "links": 0,
       "tables": 2,
-      "impact": 4
+      "impact": 4,
+      "uncalled": 0
     },
     "missing_functions": [],
     "missing_calls": [],
@@ -654,6 +783,11 @@
     "impact_missing": [],
     "impact_extra": [],
     "impact_no_node": [],
+    "impact_unknown": [],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -666,7 +800,8 @@
       "endpoints": 2,
       "links": 4,
       "tables": 2,
-      "impact": 7
+      "impact": 7,
+      "uncalled": 1
     },
     "missing_functions": [
       "src/routes/customers/+page.server.ts:create",
@@ -718,7 +853,24 @@
       "src/routes/customers/+page.svelte:refresh",
       "src/routes/login/+page.server.ts:default"
     ],
-    "name_lookup_differs": [],
+    "impact_unknown": [
+      "src/lib/server/customers.ts:createCustomer",
+      "src/lib/server/customers.ts:listCustomers",
+      "src/routes/api/customers/+server.ts:GET",
+      "src/routes/customers/+page.server.ts:create",
+      "src/routes/customers/+page.server.ts:load",
+      "src/routes/customers/+page.svelte:refresh",
+      "src/routes/login/+page.server.ts:default"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "src/routes/api/customers/+server.ts:POST"
+    ],
+    "name_lookup_differs": [
+      "src/routes/customers/+page.server.ts:create"
+    ],
     "fp_nodes": [],
     "fp_edges": []
   },
@@ -730,7 +882,8 @@
       "endpoints": 0,
       "links": 0,
       "tables": 0,
-      "impact": 6
+      "impact": 6,
+      "uncalled": 2
     },
     "missing_functions": [
       "CRM/CRMApp.swift:CRMApp",
@@ -780,6 +933,21 @@
       "CRM/LoginView.swift:LoginView",
       "CRM/LoginView.swift:signIn"
     ],
+    "impact_unknown": [
+      "CRM/CustomerService.swift:CustomerService",
+      "CRM/CustomerService.swift:listCustomers",
+      "CRM/CustomersView.swift:CustomersView",
+      "CRM/CustomersView.swift:load",
+      "CRM/LoginView.swift:LoginView",
+      "CRM/LoginView.swift:signIn"
+    ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "CRM/CRMApp.swift:CRMApp",
+      "CRM/Customer.swift:Customer"
+    ],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -792,7 +960,8 @@
       "endpoints": 1,
       "links": 0,
       "tables": 2,
-      "impact": 7
+      "impact": 7,
+      "uncalled": 1
     },
     "missing_functions": [
       "src/routes/api/customers.ts:GET",
@@ -834,11 +1003,31 @@
       "src/server/customers.ts:findCustomers <- src/server/customers.ts:getCustomers",
       "src/server/customers.ts:getCustomers <- src/routes/customers.tsx:@module"
     ],
-    "impact_extra": [],
+    "impact_extra": [
+      "src/server/customers.ts:findCustomers <- src/routes/api/customers.ts:@module",
+      "src/server/customers.ts:findCustomers <- src/server/customers.ts:@module"
+    ],
     "impact_no_node": [
       "src/server/auth.ts:loginFn",
       "src/server/customers.ts:createCustomer",
       "src/server/customers.ts:getCustomers"
+    ],
+    "impact_unknown": [
+      "src/routes/customers.tsx:CustomersPage",
+      "src/routes/login.tsx:LoginPage",
+      "src/server/auth.ts:loginFn",
+      "src/server/customers.ts:createCustomer",
+      "src/server/customers.ts:getCustomers"
+    ],
+    "impact_wrong": [
+      "src/server/customers.ts:findCustomers"
+    ],
+    "silent_partial": [
+      "src/server/customers.ts:findCustomers"
+    ],
+    "false_safe": [],
+    "needless_unknown": [
+      "src/routes/api/customers.ts:GET"
     ],
     "name_lookup_differs": [],
     "fp_nodes": [],
@@ -855,7 +1044,8 @@
       "endpoints": 0,
       "links": 2,
       "tables": 2,
-      "impact": 11
+      "impact": 11,
+      "uncalled": 1
     },
     "missing_functions": [
       "src-tauri/src/db.rs:Customer",
@@ -920,11 +1110,7 @@
       "src-tauri/src/lib.rs:get_customers <- src/App.tsx:App",
       "src-tauri/src/lib.rs:get_customers <- src/App.tsx:loadCustomers",
       "src-tauri/src/lib.rs:get_customers <- src/main.tsx:@module",
-      "src-tauri/src/lib.rs:run <- src-tauri/src/main.rs:main",
-      "src/App.tsx:App <- src/main.tsx:@module",
-      "src/App.tsx:loadCustomers <- src/main.tsx:@module",
-      "src/CustomerForm.tsx:CustomerForm <- src/main.tsx:@module",
-      "src/CustomerForm.tsx:handleSubmit <- src/main.tsx:@module"
+      "src-tauri/src/lib.rs:run <- src-tauri/src/main.rs:main"
     ],
     "impact_extra": [],
     "impact_no_node": [
@@ -936,9 +1122,22 @@
       "src-tauri/src/lib.rs:get_customers",
       "src-tauri/src/lib.rs:run"
     ],
-    "name_lookup_differs": [
-      "src-tauri/src/db.rs:Customer"
+    "impact_unknown": [
+      "src-tauri/src/db.rs:Customer",
+      "src-tauri/src/db.rs:insert_customer",
+      "src-tauri/src/db.rs:list_customers",
+      "src-tauri/src/db.rs:open_db",
+      "src-tauri/src/lib.rs:add_customer",
+      "src-tauri/src/lib.rs:get_customers",
+      "src-tauri/src/lib.rs:run"
     ],
+    "impact_wrong": [],
+    "silent_partial": [],
+    "false_safe": [],
+    "needless_unknown": [
+      "src-tauri/src/main.rs:main"
+    ],
+    "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
   },
@@ -950,7 +1149,8 @@
       "endpoints": 1,
       "links": 1,
       "tables": 2,
-      "impact": 8
+      "impact": 8,
+      "uncalled": 1
     },
     "missing_functions": [],
     "missing_calls": [
@@ -973,14 +1173,22 @@
       "src/hooks/useCustomers.ts:fetchCustomers <- src/hooks/useCustomers.ts:useCustomers",
       "src/hooks/useCustomers.ts:fetchCustomers <- src/pages/Customers.tsx:Customers",
       "supabase/functions/create-customer/index.ts:validate <- src/hooks/useCustomers.ts:useCreateCustomer",
-      "supabase/functions/create-customer/index.ts:validate <- src/pages/Customers.tsx:Customers",
-      "supabase/functions/create-customer/index.ts:validate <- supabase/functions/create-customer/index.ts:@module"
+      "supabase/functions/create-customer/index.ts:validate <- src/pages/Customers.tsx:Customers"
     ],
     "impact_extra": [],
     "impact_no_node": [],
-    "name_lookup_differs": [
-      "src/hooks/useCustomers.ts:useCustomers"
+    "impact_unknown": [
+      "src/hooks/useCustomers.ts:fetchCustomers"
     ],
+    "impact_wrong": [],
+    "silent_partial": [
+      "supabase/functions/create-customer/index.ts:validate"
+    ],
+    "false_safe": [],
+    "needless_unknown": [
+      "src/App.tsx:App"
+    ],
+    "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
   }

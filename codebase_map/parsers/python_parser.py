@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
+from typing import Iterator
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
@@ -320,6 +321,44 @@ def _add_body_hashes(nodes: list[Node], lines: list[str]) -> None:
         node.metadata["body_hash"] = hashes[node.id]
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# STACK-102: these two give the nodes of ``ast.walk`` in the same order, without
+# those the caller has no use for. The time that saves pays for the search for
+# unlinked names, which would otherwise make every build slower.
+def _walk(tree: ast.AST) -> Iterator[ast.AST]:
+    """Every node under ``tree`` except the Load and Store markers of names."""
+    queue = [tree]
+    for node in queue:  # grows while it is read
+        yield node
+        for name in node._fields:
+            value = getattr(node, name, None)
+            if isinstance(value, list):
+                queue.extend(item for item in value if isinstance(item, ast.AST))
+            elif isinstance(value, ast.AST) and name != "ctx":
+                queue.append(value)
+
+
+def _statements(tree: ast.AST) -> Iterator[ast.AST]:
+    """The statements under ``tree``; none is ever inside an expression."""
+    queue = [tree]
+    for node in queue:
+        yield node
+        for name in ("body", "handlers", "orelse", "finalbody", "cases"):
+            children = getattr(node, name, None)
+            if isinstance(children, list):
+                queue.extend(children)
+
+
+def _is_dynamic(call: ast.Call) -> bool:
+    """True for `getattr(self, name)`, where the name is not written out."""
+    return (
+        len(call.args) > 1
+        and isinstance(call.args[0], ast.Name)
+        and call.args[0].id in ("self", "cls")
+        and not isinstance(call.args[1], ast.Constant)
+    )
+
+
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
@@ -327,6 +366,13 @@ class PythonParser(BaseParser):
     """Parse Python source files using AST."""
 
     indent_matters = True
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: (text, tree) of the last file parsed. The builder asks for the
+    # import lines of the same file next; parsing it again would double the work.
+    _parsed: tuple[str, ast.Module] | None = None
+    # True once `getattr(self, name)` was seen: it can call any method
+    _calls_by_name = False
 
     def supported_extensions(self) -> list[str]:
         return [".py"]
@@ -338,10 +384,14 @@ class PythonParser(BaseParser):
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
         """Top-level import statements."""
-        try:
-            tree = ast.parse("\n".join(lines))
-        except (SyntaxError, ValueError):
-            return []
+        source = "\n".join(lines)
+        if self._parsed and self._parsed[0] == source:
+            tree = self._parsed[1]
+        else:
+            try:
+                tree = ast.parse(source)
+            except (SyntaxError, ValueError):
+                return []
         return [
             (item.lineno, item.end_lineno or item.lineno)
             for item in tree.body
@@ -354,16 +404,20 @@ class PythonParser(BaseParser):
         """Parse a single Python file into nodes and edges."""
         nodes: list[Node] = []
         edges: list[Edge] = []
+        self.failure = ""
 
         try:
             source = decode_source(file_path.read_bytes())
         except (UnicodeDecodeError, OSError):
+            self.failure = "unreadable"
             return nodes, edges
 
         try:
             tree = ast.parse(source, filename=str(file_path))
-        except SyntaxError:
+        except (SyntaxError, ValueError):  # ValueError: a null byte, on 3.9-3.11
+            self.failure = "syntax_error"
             return nodes, edges
+        self._parsed = ("\n".join(source.splitlines()), tree)
 
         # HC-AI | ticket: FDD-TOOL-CODEMAP
         # VIBE-102: ids, layer and domain come from the project-relative path
@@ -380,7 +434,7 @@ class PythonParser(BaseParser):
         # Collect import targets for edge resolution
         import_map: dict[str, str] = {}  # alias -> full module path
 
-        for node in ast.walk(tree):
+        for node in _statements(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     name = alias.asname or alias.name.split(".")[-1]
@@ -498,12 +552,15 @@ class PythonParser(BaseParser):
         # file, so the builder can work out which file depends on which.
         import_file = id_path.as_posix()
         for alias_name, full_path in import_map.items():
+            metadata = {"file": import_file}
+            if alias_name != full_path.rpartition(".")[2]:
+                metadata["as"] = alias_name  # STACK-102: `import tasks as t`
             edges.append(
                 Edge(
                     source=module_id,
                     target=full_path,
                     edge_type=EdgeType.IMPORTS,
-                    metadata={"file": import_file},
+                    metadata=metadata,
                 )
             )
 
@@ -600,9 +657,14 @@ class PythonParser(BaseParser):
             docstring=_get_docstring(node),
             decorators=decorators,
         )
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # STACK-102: a base class from a framework calls methods of this class
+        if bases:
+            class_node.metadata["bases"] = bases
 
         method_nodes: list[Node] = []
         edges: list[Edge] = []
+        self._calls_by_name = False
 
         for item in node.body:
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -636,6 +698,8 @@ class PythonParser(BaseParser):
                 )
                 edges.extend(method_edges)
 
+        if self._calls_by_name:
+            class_node.metadata["calls_by_name"] = True
         return class_node, method_nodes, edges
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -705,7 +769,7 @@ class PythonParser(BaseParser):
         edges: list[Edge] = []
         seen: set[str] = set()
 
-        for node in ast.walk(func_node):
+        for node in _walk(func_node):
             if not isinstance(node, ast.Call):
                 continue
 
@@ -715,6 +779,8 @@ class PythonParser(BaseParser):
                 # Direct call: some_function()
                 name = node.func.id
                 target = import_map.get(name, f"{module_id}.{name}")
+                if name == "getattr" and _is_dynamic(node):
+                    self._calls_by_name = True
 
             elif isinstance(node.func, ast.Attribute):
                 # Attribute call: self.repo.list(), service.create()

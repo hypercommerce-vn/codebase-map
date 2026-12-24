@@ -44,6 +44,11 @@ class BaseParser(ABC):
         """Return list of file extensions this parser handles."""
         ...
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: why the last ``parse_file`` could not read its file: "" when it
+    # could, else "syntax_error" or "unreadable". The builder reports such files.
+    failure = ""
+
     # VIBE-102: True where indentation is syntax, so fingerprints keep it
     indent_matters = False
 

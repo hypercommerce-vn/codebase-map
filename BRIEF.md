@@ -28,7 +28,7 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Đề xuất: `docs/active/cbm-top-stacks/De_Xuat_Top10_Combo_2026-12.md`. Số liệu và script đo: `docs/active/cbm-top-stacks/do-luong/`.
 - Top 10: Vite React · Next.js · TanStack Start · HTML/JS thuần · Python script · Node/TS · Desktop (Electron/Tauri) · Expo · React + FastAPI · Python web.
 - Số đo xuất phát trên 14 app mẫu (trước → sau PR #151): báo an toàn sai 89/97 → 58/97; nối đúng lời gọi giữa hai hàm 6/79 → 40/79; đúng địa chỉ API 0/21 ở cả hai. Số ghi trước đó (61/69 → 31/69) tính bằng đáp án thiếu, đã đính chính.
-- STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, chờ CEO merge. Kế tiếp: STACK-102, `impact` trả thêm câu "chưa biết".
+- STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, merged 23/12 (`02c9341`). STACK-102 (`impact` trả thêm câu "chưa biết"): PR #183, chờ CEO merge. Kế tiếp: STACK-103, nối hàm truyền như giá trị và hàm tạo qua lớp bọc.
 - Kế hoạch 31 SP, 14 PR, ba đợt: không báo an toàn sai → nối web TypeScript + Supabase → Python web + desktop. Đợt 2 cần design duyệt trước.
 - CEO đã duyệt: 10 combo và thứ tự ba đợt · thay CBM-LANG-P1, bỏ Java · dừng sau đợt 2 chờ 5 người dùng thử. PR #151 (CBM-VIBE tầng 1, gồm #145–#150 trừ #148) đã nhập `main` ngày 23/12 (`a065193`). Phần board/BRIEF của tầng 1 còn ở PR #166, đang xung đột.
 

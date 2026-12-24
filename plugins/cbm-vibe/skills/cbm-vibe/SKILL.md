@@ -189,10 +189,10 @@ thứ tự này. Mẫu câu và một ví dụ đầy đủ:
 trăm:
 
 - "Dùng tiếp được." — mọi tiêu chí vừa chốt đều có bằng chứng, không tiêu chí
-  nào ở nơi khác phải kiểm lại.
+  nào ở nơi khác phải kiểm lại, và không có phần nào chưa đọc được bị đổi.
 - "Còn N việc cần kiểm. Làm xong thì dùng tiếp được." — N là số tiêu chí vừa
   chốt chưa có bằng chứng, cộng số tiêu chí ở tính năng khác vừa chuyển sang
-  cần kiểm lại.
+  cần kiểm lại, cộng một nếu có phần chưa đọc được bị đổi (`unread_changes`).
 - "Có thứ đang hỏng: …" — một bài kiểm thử không đạt, hoặc người dùng báo đã
   thử và thấy sai.
 
@@ -226,7 +226,17 @@ trăm:
      nào): một câu nói đã đổi gì và những tính năng nào đang dùng nó
      (`used_by`). Chỉ nói phần đó không làm đổi cách chạy khi
      `behaviour_changed` của mục ấy là `false`.
-   - Không có gì ngoài phạm vi bị đụng: viết "Không đụng tới phần nào khác."
+   - `unread_changes` có mục: công cụ không đọc được những file này (ví dụ
+     trang HTML, Vue, PHP, hoặc file đang lỗi cú pháp), nên **không biết**
+     chúng ảnh hưởng tới đâu. Thêm một dòng: "Em chưa đọc được phần này: …",
+     kể bằng lời thường phần nào vừa đổi, và mời người dùng bấm thử phần đó.
+     Không kết luận là không ảnh hưởng. Tính năng có `id` trong `owners` của
+     mục ấy thì không xếp vào dòng "không bị đụng tới", dù `touched` là
+     `none`.
+   - `unread_changes` là `null`: ảnh chụp cũ không ghi lại điều này. Nói em
+     chưa biết có phần nào chưa đọc được bị đổi hay không.
+   - Không có gì ngoài phạm vi bị đụng và `unread_changes` rỗng: viết "Không
+     đụng tới phần nào khác."
 
 Cuối báo cáo ghi một dòng: phần "Đúng yêu cầu chưa" và "Có đụng gì ngoài yêu
 cầu không" do công cụ đối chiếu code trước và sau; phần "AI đã làm gì" là bạn

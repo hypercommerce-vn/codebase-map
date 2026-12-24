@@ -765,8 +765,8 @@ a:hover { text-decoration: underline; }
         <span class="badge active">🚀 CEO duyệt 23/12/2026 · Đợt 1</span>
       </div>
       <p>Đo 950 repo GitHub có dấu vết AI (12/2026) và chạy CBM trên 17 app mẫu. Kết luận: sửa độ đúng trước, rồi nối màn hình → API → bảng dữ liệu, chưa thêm ngôn ngữ mới. <a href="../docs/active/cbm-top-stacks/De_Xuat_Top10_Combo_2026-12.md" target="_blank">Đọc đề xuất</a></p>
-      <div class="progress-bar"><div class="progress-fill" style="width:0%;background:#f59e0b"></div></div>
-      <div class="progress-label">0/31 SP đã nhập · STACK-101 (2 SP) đang chờ merge · 14 PR · Đợt 1: không báo an toàn sai (9 SP) · Đợt 2: nối web TypeScript + Supabase (16 SP) · Đợt 3: Python web + desktop (6 SP)</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:6%;background:#f59e0b"></div></div>
+      <div class="progress-label">2/31 SP · 1/14 PR · Đợt 1: không báo an toàn sai (9 SP) · Đợt 2: nối web TypeScript + Supabase (16 SP) · Đợt 3: Python web + desktop (6 SP)</div>
       <div style="margin-top:10px; padding:8px 10px; background:var(--bg-muted); border-radius:6px; font-size:11px; color:var(--text-muted);">
         <strong style="color:var(--text);">Số đo xuất phát (14 app mẫu, trước → sau PR #151):</strong> báo an toàn sai 89/97 → 58/97 · nối đúng lời gọi giữa hai hàm 6/79 → 40/79 · đúng địa chỉ API 0/21 → 0/21. Đính chính 23/12: số cũ 61/69 → 31/69 tính bằng đáp án thiếu
         <ul style="margin:4px 0 0 16px; padding:0;">
@@ -774,8 +774,9 @@ a:hover { text-decoration: underline; }
           <li>✅ QĐ-2: PR #151 đã nhập <code>main</code> 23/12 (<code>a065193</code>), CEO xác nhận. Năm PR con #145, #146, #147, #149, #150 tự đóng ở trạng thái Merged</li>
           <li>✅ QĐ-3: thay CBM-LANG-P1 (JS + Java) bằng CBM-STACK, bỏ Java</li>
           <li>✅ QĐ-4: dừng sau đợt 2 để chờ 5 người dùng thử</li>
-          <li>⏳ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 · rà soát độc lập 2 vòng · chờ CEO merge</li>
-          <li>⬜ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · STACK-103 (3 SP) · STACK-104 (2 SP)</li>
+          <li>✅ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 merged 23/12 (<code>02c9341</code>) · rà soát độc lập 2 vòng</li>
+          <li>⏳ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · PR #183 · báo an toàn sai trên 17 app mẫu 73/129 → 0/129 · trên mã thật còn sai 2/80 (JavaScript), 5/266 (Python) · chờ CEO merge</li>
+          <li>⬜ STACK-103 (3 SP) · STACK-104 (2 SP)</li>
         </ul>
       </div>
     </div>
@@ -1787,13 +1788,20 @@ a:hover { text-decoration: underline; }
         <td>docs(stack): CBM-STACK plan for the top 10 vibecoding stacks</td>
         <td><code>claude/vibecoding-top-10-combo-886c30</code></td>
         <td>Kế hoạch đã được CEO duyệt 23/12 · chỉ tài liệu và số liệu, không đổi mã sản phẩm</td>
-        <td><span class="badge open">⏳ Chờ CEO merge</span></td>
+        <td><span class="badge merged">✅ Merged 23/12 (<code>9715309</code>)</span></td>
       </tr>
       <tr>
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/177" target="_blank">#177</a></td>
         <td>test(stacks): track what CBM reads from 17 sample apps (STACK-101)</td>
         <td><code>feat/stack-101-bench</code></td>
         <td>Rà soát độc lập vòng 1: 5 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 616 test qua · không đổi mã sản phẩm</td>
+        <td><span class="badge merged">✅ Merged 23/12 (<code>02c9341</code>)</span></td>
+      </tr>
+      <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/183" target="_blank">#183</a></td>
+        <td>feat(impact): say "unknown" instead of "[OK]" when CBM cannot tell (STACK-102)</td>
+        <td><code>feat/stack-102-unknown</code></td>
+        <td>Rà soát độc lập vòng 1: 7 mục chặn · vòng 2: 2 mục chặn · đã sửa hết · 862 test qua · có đổi chữ in ra của <code>impact</code></td>
         <td><span class="badge open">⏳ Chờ CEO merge</span></td>
       </tr>
       <tr>
