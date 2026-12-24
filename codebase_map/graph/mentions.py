@@ -380,7 +380,7 @@ _MEMBER_VALUE = re.compile(
     r"(?:[\w$]+\??\.)+$"
 )
 _VALUE = re.compile(
-    r"(?:(?:^|[;{}()>:\n])\s*return\s+|\s=\s+|(?:\|\||&&|\?\?)\s*"
+    r"(?:(?:^|[;{}()>:\n]|\belse)\s*return\s+|\s=\s+|(?:\|\||&&|\?\?)\s*"
     r"|(?:\)|(?:^|[(,=])\s*[\w$]+)\s*=>\s*|[\w$]\((?:[^()\n]*,)?\s*"
     r"|\bfrom\s+[\w.]+\s+import\s+(?:\w+\s*,\s*)*)$"
 )
@@ -392,11 +392,11 @@ _QUERY = re.compile(
     r"|(?:insert|replace|merge)\s+into\s|update\s+[\w.\"`]+\s+set\s|delete\s+from\s"
     r"|with\s+(?:recursive\s+)?\w+\s*(?:\([^()]*\)\s*)?as\s|alter\s+table\s"
     r"|create\s+(?:table|view|index)\s|(?:(?:left|right|inner|full|cross)\s+)?"
-    r"(?:outer\s+)?join\s|(?:where|and|or|having|(?:order|group)\s+by)\s"
+    r"(?:outer\s+)?join\s|(?:where|and|or|having|(?:order|group)\s+by)\s(?!=)"
     r"|(?:on|set)\s+[\w.\"`]+\s*=)))"
 )
 _IN_QUERY = re.compile(
-    r"\b(?:count|sum|avg|min|max|lower|upper|coalesce|length|date)\s*\([^()]*$",
+    r"(?<![\w.])(?:count|sum|avg|min|max|lower|upper|coalesce|length|date)\s*\([^()]*$",
     re.IGNORECASE,
 )
 _IN_URL = re.compile(r"://[^\s'\"]*$")
@@ -688,7 +688,10 @@ def _names_in(
         """
         nonlocal bindings
         for start in places[name]:
-            if span_at(start) is None and not _is_inside(templates, start):
+            span = span_at(start)
+            if span is not None and span.lastgroup != "export":
+                continue  # `export default function (put, a) {` may make one
+            if not _is_inside(templates, start):
                 bindings = bindings or Bindings(text)
                 if bindings.made_at(start):
                     return True
@@ -1078,6 +1081,7 @@ def _is_code_in_string(
         return True
     if not body.query and _VALUE_ENDS.match(text, end):
         before = text[max(span.start() + 1, start - 80) : start]
+        before = before.replace("\\n", "\n")
         if _VALUE.search(before) or _MEMBER_VALUE.search(before):
             if not _IN_QUERY.search(before) and not _IN_URL.search(before):
                 return True

@@ -990,6 +990,10 @@ class TestUsesInStringsAndTemplates:
             """run("later(save)");""",
             """run("return save");""",
             """run("load('https://x.com'); return api.save");""",
+            """run("if (on) x(); else return save");""",
+            r"""run("x();\nreturn api.save;");""",
+            """run("f = Math.max(api.save, 1)");""",
+            """run("where = api.save");""",
             # what looks like a comment may be text in JSX
             "el.innerHTML = `<!doctype html>${render(<p>// {api.save}</p>)}`;",
             "el.innerHTML = `${on ? <p>http://a.vn/x//y{api.save(1)}</p> : 1}`;",
@@ -1132,6 +1136,9 @@ class TestUsesInStringsAndTemplates:
             "class A {\n  go(put) { put(1); }\n}",
             "try { go(); }\n  catch (put) { put(1); }",
             "for (const\n  [put, b] of rows) { put(1); }",
+            "export default\n  function (put, b) { put(1); }",
+            "export default (\n  { put }, b) => put(1);",
+            "class A {\n  with(put) { put(1); }\n}",
         ],
     )
     def test_a_variable_that_hides_a_renamed_import(self, tmp_path, text) -> None:
@@ -1169,6 +1176,18 @@ class TestUsesInStringsAndTemplates:
             "const go = (put?: Fn): Map<A, B> => put(1);": "unknown",
             "function go({ put }: Props): { a: string } { put(1); }": "unknown",
             "class A { constructor(private readonly put: Fn) { put(1); } }": "unknown",
+            "class A { @Post() go(@Body() put: Dto) { return put(1); } }": "unknown",
+            "class A { constructor(a: B, @d.Dec put) { put(1); } }": "unknown",
+            "class A { constructor(@A(b(1)) @B { put }: C) { put(1); } }": "unknown",
+            "class A { @Input() a = put; go() { put(1); } }": "none_found",
+            "function go(put): put is A { put(1); }": "unknown",
+            "function go(put): { a: 1 }[] | Map<A, { b: 1 }> { put(1); }": "unknown",
+            f"function go(put): Result<{'|'.join('A' * 90)}> {{ put(1); }}": "unknown",
+            "enum put { a }": "unknown",
+            "const a = on ? run(put) : { a: 1 }; if (a) { b(); }": "none_found",
+            "const a = on ? run(put) : null\nif (a) { b(); }": "none_found",
+            "const a = on ? run(put) : rows.map((r) => r.id);": "none_found",
+            "switch (on) { case run(put): { b(); } }": "none_found",
             "const a = on ? run(put) : null; if (a) { b(); }": "none_found",
             "function go(a = put): void { a(1); }": "none_found",
         }.items():
@@ -1187,7 +1206,10 @@ class TestUsesInStringsAndTemplates:
             "  const a = on ? run(put) : null;\n  if (\n    on &&\n    put\n  ) {}\n"
             "  rows[put] = 1;\n  run({ a: put, put }, [put], (a = put) => { a(); });\n"
             "}\nclass B extends mix(put) {}\n"
-            "const row = <Row a={1} put={2} />;\n",
+            "const row = <Row a={1} put={2} />;\n"
+            "const b = <b>{on ? run(put) : null}{on && <i a={1} />}</b>;\n"
+            "const c = <b>{on ? run(put) : <i>{on}</i>}</b>;\n"
+            "export default wrap(put, 1);\n",
         }
         assert ask(tmp_path, files, "store.put").status == "none_found"
         assert ask(tmp_path, files, "save").status == "affected"
@@ -1203,6 +1225,7 @@ class TestUsesInStringsAndTemplates:
         first = 'import { save0 as save1, save2 } from "./0.js";\n'
         files["many.js"] = first + 'route(save1, "/api/v1/*");\n' * 4_000
         files["one.js"] = f"{first}run('update {'save1.' * 8_000}');\n"
+        files["deep.js"] = f"{first}{'[save1, ' * 4_000}1{']' * 4_000};\n"
         started = time.perf_counter()
         build(write(tmp_path, files))
         assert time.perf_counter() - started < 8
