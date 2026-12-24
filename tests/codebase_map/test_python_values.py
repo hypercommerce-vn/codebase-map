@@ -946,6 +946,10 @@ class TestUsedOnTheSpot:
             ("shop.py", "class Shop:\n    def sort(self, key):\n        1\n"),
             ("shop.py", "if X:\n    async def sort(key):\n        1\n"),
             ("other/shop.py", "class Shop:\n    def sort(self, key):\n        1\n"),
+            ("shop.py", "class Shop:\n    sort = order\n"),
+            ("shop.py", "class Shop:\n    sort: Any = lambda self, key: 1\n"),
+            ("shop.py", "class Shop:\n    def go(self):\n        self.sort = f\n"),
+            ("shop.py", "setattr(Shop, 'sort', order)\n"),
         ],
     )
     def test_the_project_has_a_sort(self, tmp_path, path, text) -> None:
@@ -956,6 +960,12 @@ class TestUsedOnTheSpot:
         config = Config(project="x", sources=[source], project_root=root)
         graph = GraphBuilder(config, use_cache=False).build()
         assert places(graph, "app.lib.save") == ["app/m.py:5"]
+
+    def test_a_word_sort_is_no_method(self, tmp_path) -> None:
+        code = "def go(rows, sort):\n    ask('sort', sort == 1)\n    f(x, sort=True)\n"
+        code += "    rows.sort(key=save)\n"
+        files = {"lib.py": LIB["lib.py"], "m.py": f"from lib import save\n{code}"}
+        assert places(build(tmp_path, files), "lib.save") == []
 
     @pytest.mark.parametrize(
         "path, use",

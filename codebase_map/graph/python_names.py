@@ -167,12 +167,17 @@ class PythonNames:
         return bool(self._words.intersection(target.split(".")[:known]))
 
     def _defines(self, name: str) -> bool:
-        """True when a Python file has a function or method of this name.
+        """True when a Python file makes a function or method of this name.
 
-        Not all of them are in the graph, so this looks at the text.
+        Not all of them are in the graph, so this looks at the text: `def sort`,
+        `sort = order`, `self.sort = order` and `setattr(Grid, "sort", order)`.
         """
         if name not in self._methods:
-            pattern = re.compile(rf"def\s+{name}\b")
+            pattern = re.compile(
+                rf"def\s+{name}\b|(?:^[ \t]*|\.){name}\s*(?::[^=\n]+)?=(?!=)"
+                rf"|setattr\([^)\n]*[\"']{name}[\"']",
+                re.MULTILINE,
+            )
             self._methods[name] = any(
                 pattern.search(text.text)
                 for text in (*self._texts.values(), *self._others)
