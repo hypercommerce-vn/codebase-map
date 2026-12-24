@@ -85,6 +85,14 @@ class _Reading(TypeScriptParser):
     def _mark_exported(self, nodes: list[Node], code_lines: list[str]) -> None:
         nodes.clear()  # no fingerprints
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _extract_fdd(self, lines: list[str]) -> dict[int, str]:
+        """No ticket numbers: the search for them is slow in a long line of data.
+
+        A page is read here with all of it, for example an image in base64.
+        """
+        return {}
+
 
 class ScriptText:
     """The lines of one script; lines count from 1 and columns from 0."""
