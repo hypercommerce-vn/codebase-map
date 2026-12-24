@@ -319,8 +319,8 @@ _CALLED = re.compile(r"\s*(?:<[^<>()=;\n]*>\s*)?(?:\?\.)?\(")
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
-# A component in JSX, as the parser links it; not the type in `Map<Row>`
-_ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z])")
+# A component in JSX that the parser links; not `Map<Row>` or `<Row.Cell />`
+_ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z][\w$]*(?:[\s/>]|$))")
 _MAX_IN_BRACES = 200  # how far back the "{" of `${...}` is looked for
 _UNQUOTED = re.compile(r"[^{}\"'`]*")
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
@@ -613,7 +613,8 @@ def _names_in(
                     not source.page and _ELEMENT.match(text, start - 1)
                 )
                 yield function, line, False, (source.page or shared) and not linked
-                if name not in index.names or text[start - 1] != ".":
+                member = text[start - 1] == "." and text[start - 3 : start] != "..."
+                if name not in index.names or not member:
                     continue
                 shared = name in index.shared  # `store.put` is not the import
             if python and text[start - 1] == ".":

@@ -519,16 +519,17 @@ class TestSeveralFunctionsWithOneName:
         found = {m.node.id: (m.status, m.mentions["total"]) for m in report.matches}
         assert found == {"api.save": ("none_found", 0), "main.save": ("affected", 0)}
 
-    def test_a_renamed_type_is_no_component(self, tmp_path) -> None:
+    @pytest.mark.parametrize("use", ["load<Base>", "<Base.Cell />", "a <Base"])
+    def test_a_renamed_import_that_is_no_component(self, tmp_path, use) -> None:
         files = {
-            "ui.ts": "export class Row {}\nexport function x() {}\n",
-            "main.ts": 'import { Row as Base } from "./ui";\n'
+            "ui.tsx": "export class Row {}\nexport function x() {}\n",
+            "main.tsx": 'import { Row as Base } from "./ui";\n'
             "class Row {}\nfunction go() {\n  new Row();\n"
-            "  return load<Base>;\n}\n",
+            f"  return {use};\n}}\n",
         }
         report = ask(tmp_path, files, "ui.Row")
         assert_not_reassuring(report)
-        assert places(report) == ["main.ts:5"]
+        assert places(report) == ["main.tsx:5"]
 
     def test_a_renamed_component_is_explained(self, tmp_path) -> None:
         files = {
@@ -990,6 +991,16 @@ class TestImportedUnderAnotherName:
         assert_not_reassuring(report)
         assert places(report) == ["main.js:4"]
 
+    def test_a_list_that_has_the_other_name(self, tmp_path) -> None:
+        files = {
+            "api.js": "export const save = () => [];\n",
+            "store.js": "export function put() {}\nexport function x() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            'import { x } from "./store.js";\nrun(...put);\n',
+        }
+        assert ask(tmp_path, files, "put").status == "none_found"
+        assert ask(tmp_path, files, "save").status == "unknown"
+
     @pytest.mark.parametrize("own", ["", "function save() {}\nsave();\n"])
     @pytest.mark.parametrize(
         "line",
@@ -1017,7 +1028,7 @@ class TestImportedUnderAnotherName:
         write(tmp_path, {"api.js": lib, "main.js": f"{text}`;\n"})
         started = time.perf_counter()
         build(tmp_path)
-        assert time.perf_counter() - started < 10
+        assert time.perf_counter() - started < 4
 
 
 class TestNamesInAList:
