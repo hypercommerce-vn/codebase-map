@@ -30,7 +30,13 @@ from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
 from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
-from codebase_map.parsers.typescript_parser import call_text
+from codebase_map.parsers.script_text import (
+    COMMENT,
+    INNER,
+    STRING,
+    ScriptText,
+    read_templates,
+)
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -42,8 +48,8 @@ UNREADABLE = "unreadable"  # cannot be opened or decoded
 TOO_LARGE = "too_large"  # listed, but not searched for names
 
 _PYTHON = (".py",)
+_MODULES = (".py", ".pyi", ".pyx")  # what `import` may find
 _SCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
-_TYPED = (".ts", ".tsx", ".mts", ".cts")
 _MARKUP = HTML_EXTENSIONS + (".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
 _MARKUP += (".jinja", ".j2", ".twig", ".erb", ".cshtml", ".razor", ".handlebars")
 _MARKUP += (".njk", ".pug", ".phtml")
@@ -85,6 +91,13 @@ class SourceText:
     # names of calls on an object, in top-level code, that have no edge
     missed: set[str] = field(default_factory=set)
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-103: (line, column, word) of each name with an edge of its own; the
+    # (function name, line) from where a function goes on to an unknown place, also
+    # under another name; and the names of the functions that top-level code hands
+    # on, for such an edge explains no other place
+    linked: set[tuple[int, int, str]] = field(default_factory=set)
+    open: set[tuple[str, int]] = field(default_factory=set)
+    handed: set[str] = field(default_factory=set)
     page: bool = False  # part of an HTML page CBM read
 
 
@@ -93,13 +106,14 @@ class SourceText:
 # ─────────────────────────────────────────────────────────────────────
 def find_unread(
     config: Config, read: dict[str, dict[str, Any]], failures: dict[str, str]
-) -> tuple[dict[str, dict[str, str]], list[SourceText]]:
-    """Return ``({path: {reason, hash}}, texts)`` for code CBM did not read.
+) -> tuple[dict[str, dict[str, str]], list[SourceText], set[str]]:
+    """Return ``({path: {reason, hash}}, texts, words)`` for code CBM did not read.
 
     ``read`` holds the files the parsers were given, ``failures`` those they
     could not parse. ``exclude`` and ``exclude_dirs`` of the config apply, and so do
     the usual dependency and build folders, hidden folders and CBM's own output
-    folder. A file that is too large keeps its entry but has no text.
+    folder. A file that is too large keeps its entry but has no text. ``words`` are
+    those that names of Python modules in the project have, also of excluded ones.
     """
     unread = {
         path: {"reason": reason, "hash": read[path]["hash"]}
@@ -107,7 +121,8 @@ def find_unread(
     }
     texts: list[SourceText] = []
     closed: list[str] = []  # folders that may not be listed
-    for path, full in _code_files(config, closed):
+    words: set[str] = set()
+    for path, full in _code_files(config, closed, words):
         if path in read:
             continue
         if path.endswith(_PYTHON + _SCRIPT + HTML_EXTENSIONS):
@@ -138,13 +153,17 @@ def find_unread(
         texts.append(SourceText(path, text, parsed=False))
     for path in closed:
         unread[path] = {"reason": UNREADABLE, "hash": ""}
-    return dict(sorted(unread.items())), texts
+    return dict(sorted(unread.items())), texts, words
 
 
-def _code_files(config: Config, closed: list[str]) -> Iterator[tuple[str, str]]:
+def _code_files(
+    config: Config, closed: list[str], words: set[str]
+) -> Iterator[tuple[str, str]]:
     """Every code file under the project root that the config does not exclude.
 
-    Folders that cannot be opened are added to ``closed``.
+    Folders that cannot be opened are added to ``closed``, and the words of module
+    names to ``words``. Excluded folders are entered for these alone, but not the
+    folders of dependencies and build output.
     """
     root = str(config.project_root)
     scopes = [
@@ -170,22 +189,39 @@ def _code_files(config: Config, closed: list[str]) -> Iterator[tuple[str, str]]:
             for rel, exclude, dirs in rules
         )
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-103: an excluded `common/events.py` is not a package from elsewhere
+    left_out: set[str] = set()  # excluded folders
+
     def note(error: OSError) -> None:
         folder = os.path.relpath(error.filename, root).replace(os.sep, "/")
-        closed.append(f"{folder}/")
+        words.update(folder.split("/"))
+        if folder not in left_out:
+            closed.append(f"{folder}/")
 
+    if os.path.exists(os.path.join(root, "__init__.py")):
+        words.add(os.path.basename(os.path.abspath(root)))
     for dirpath, dirnames, filenames in os.walk(root, onerror=note):
         folder = os.path.relpath(dirpath, root).replace(os.sep, "/")
         prefix = "" if folder == "." else f"{folder}/"
-        dirnames[:] = [
-            name
-            for name in sorted(dirnames)
-            if name not in _SKIP_DIRS
-            and not name.startswith(".")
-            and prefix + name != output
-            and not excluded(prefix + name, name)
-        ]
+        inside: list[str] = []
+        for name in sorted(dirnames):
+            if name.startswith("."):
+                continue
+            if name in _SKIP_DIRS or prefix + name == output:
+                words.add(name)
+                continue
+            if os.path.islink(os.path.join(dirpath, name)):
+                words.add(name)  # `os.walk` does not enter it
+            inside.append(name)
+            if folder in left_out or excluded(prefix + name, name):
+                left_out.add(prefix + name)
+        dirnames[:] = inside
         for name in filenames:
+            if name.endswith(_MODULES):
+                words.update((prefix + name[: name.rindex(".")]).split("/"))
+            if folder in left_out:
+                continue
             if not name.endswith(_CODE) or name.endswith(_SKIP_FILES):
                 continue
             if not excluded(prefix + name, ""):
@@ -233,6 +269,16 @@ _TEST_PATH = re.compile(
     r"|(?:^|/)(?:test_[^/]*|[^/]*_test|conftest)\.py$"
     r"|\.(?:test|spec|stories|cy)\.\w+$"
 )
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def is_beside(node: Node, line: int) -> bool:
+    """True when ``line`` has the function and, next to it, its name again.
+
+    In `const App = { a() {}, b() { run(App.a); } }` a place on this line is not
+    inside the function `a`, although the line is.
+    """
+    return "named_beside" in node.metadata and line in (node.line_start, node.line_end)
 
 
 def is_test(path: str) -> bool:
@@ -285,18 +331,9 @@ _SCRIPT_TOKENS = re.compile(
     r"|module\.exports\s*=\s*(?:\{[^{}()]*\}|[\w$]+[ \t]*;?[ \t]*$)"
     r"|(?:module\.)?exports\.(?P<cjs>[\w$]+)\s*=\s*(?P=cjs)[ \t]*;?[ \t]*$"
     r"|export\s+default\s+(?:[\w$]+[ \t]*;?[ \t]*$|[\w$.]+\s*\(\s*[\w$]+\s*[,)])))"
-    # a template literal: a string, or "`" alone when it has code in it
-    rf"|(?P<string>{_QUOTED}|`(?:[^`\\$]|\\.|\$(?!\{{))*`)|(?P<template>`))",
+    rf"|(?P<string>{_QUOTED}|`(?:[^`\\]|\\.)*`))",
     re.DOTALL | re.MULTILINE,
 )
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-_TEMPLATE_STOP = re.compile(r"\\.|`|\$\{", re.DOTALL)
-_TEMPLATE_CODE = re.compile(
-    rf"(?=[/\"'`{{}}])(?:{_COMMENT}|(?P<regex>{_VALUE_AHEAD}{_REGEX})"
-    rf"|(?P<string>{_QUOTED})|(?P<mark>[`{{}}]))",
-    re.DOTALL,
-)
-_ANY_TEMPLATE = re.compile(r"`(?:[^`\\]|\\.)*`", re.DOTALL)
 # In a page "//" is mostly text or a URL: it is a comment when it starts its line
 _MARKUP_TOKENS = re.compile(
     rf"(?=[</\n])(?:<!--.*?-->|\n[ \t]*//[^\n]*|{_BLOCK_COMMENT})", re.DOTALL
@@ -309,7 +346,9 @@ _OTHER_TOKENS = re.compile(
 )
 
 # `a as b` in an import or export list, `a: b` in a require or an exports object
-_RENAMED = re.compile(r"([\w$]+)(?:(?:\s|/\*.*?\*/)+as\s+|\s*:\s*)([\w$]+)", re.DOTALL)
+_RENAMED = re.compile(
+    r"([\w$]+)(?:(?:\s|/\*(?:(?!\*/).)*\*/)+as\s+|\s*:\s*)([\w$]+)", re.DOTALL
+)
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # What an export statement gives a name by itself: `{ a, b: b }` and `= a`, but not
 # `{ all: [a] }`, `{ b: x.a }` or `{ b: a || c }`, where `a` is used
@@ -325,13 +364,15 @@ _TYPE_OF = re.compile(r"[:|&]\s*[\w.]*$")
 _KEY = re.compile(r"\??:")
 # The object a member is read from: `json` in `json.decoder.` before a name
 _OWNER = re.compile(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\.$")
-# What makes a name a call or an element; `<Name` is seen from what is before it
+# What makes a name a call or an element; `<Name` is seen from what is before it.
+# The parser links no call whose "(" is on the next line.
 _CALLED = re.compile(
-    r"\s*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>\s*)?(?:\?\.)?\("
+    r"[^\S\n]*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>[^\S\n]*)?(?:\?\.)?\("
 )
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
+_PART = re.compile(r"(?<![\w.)\]])<[A-Z][\w$]*\.")  # `<Card.Row />` has no edge
 # A component in JSX that the parser links; not `Map<Row>` or `<Row.Cell />`
 _ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z][\w$]*(?:[\s/>]|$))")
 _MAX_IN_BRACES = 200  # how far back the "{" of f"{...}" is looked for
@@ -357,8 +398,8 @@ _AFTER_VALUE = tuple(",)]}.+%")
 _QUOTE = re.compile("[\"']")
 # After a name in a list of parameters or a pattern: `{ put } =`, `(put, a) => {`
 _LIST_ENDS = re.compile(
-    r"(?=\s*[?:,)}\]])(?://[^\n]*|/\*.*?\*/|\((?:[^()]|\([^()]*\))*\)"
-    r"|\{(?:[^{}]|\{[^{}]*\})*\}|(?!//|/\*)[^;(){]){0,300}?"
+    r"(?=\s*[?:,)}\]])(?://[^\n]*(?![^\n])|/\*(?:(?!\*/).)*\*/"
+    r"|\((?:[^()]|\([^()]*\))*\)|\{(?:[^{}]|\{[^{}]*\})*\}|(?!//|/\*)[^;(){]){0,300}?"
     r"[)}\]]\s*(?:=(?!=)|\{|:|(?:of|in)\b)",
     re.DOTALL,
 )
@@ -369,13 +410,10 @@ _CONDITION = re.compile(
 )
 _MAX_CONDITION = 200  # how far back it may start
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
-_DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
-# `class Page extends Base` before the name of the base class, which has an edge
-_EXTENDS = re.compile(r"\bclass\s+[\w$]+\s+extends\s+$")
-# The type of a parameter, `cb: Save`, but not a value: `cb = { a: save }`
-_IN_TYPE = re.compile(r"(?:\btypeof\s+|(?<![|&])[:|&]\s*)[\w.]*$")
-_IN_VALUE = re.compile(r"(?<![=!<>])=(?![=>])\s*[\[{(][^\]})]*$")
-_MAX_DECLARATION = 200  # how far back these are looked for
+_DECLARES = re.compile(
+    r"\b(?:def|class|function\s*\*?|const|let|var)\s+$"
+    r"|(?<![\w$.])(?:get|set)\s+$"  # `{ get total() {...}, set total(v) {...} }`
+)
 # `__all__ = ["save"]` names the functions of the file itself
 _ALL = re.compile(r"\n__all__\s*(?:\+?=|\.extend\()\s*[\[(][^\])]*$")
 _MAX_ALL = 4000
@@ -402,6 +440,8 @@ def find_mentions(
     values: set[str] = set()
     for source in texts:
         in_file = _FileIndex(index, source)
+        for name, line in source.open:
+            found.setdefault(name, set()).add((0, source.path, line))
         for part in _parts(source):
             for name, line, weak, loose in _names_in(part, index, in_file, values):
                 if not loose and in_file.explains(name, line):
@@ -459,6 +499,7 @@ class _GraphIndex:
             node.name
             for node in graph.nodes.values()
             if any(item.endswith(".setter") for item in node.decorators)
+            or "setter" in node.metadata
         }
         plain = all(name.isascii() for name in self.names)
         self.words = _ASCII_WORDS if plain else _WORDS
@@ -469,6 +510,7 @@ class _GraphIndex:
         self.missed: dict[str, set[str]] = {}
         # Python file -> (name, name it has in the file) of what it imports
         self.imported: dict[str, set[tuple[str, str]]] = {}
+        bare: dict[str, set[str]] = {}  # node id -> names called, not linked
         for edge in graph.edges:
             target = graph.nodes.get(edge.target)
             if edge.edge_type is EdgeType.IMPORTS:
@@ -480,8 +522,15 @@ class _GraphIndex:
                 owner, _, name = edge.target.rpartition(".")
                 if owner and name in self.names:
                     self.missed.setdefault(edge.source, set()).add(name)
-            elif edge.source != edge.target:
+                elif name in self.names:
+                    bare.setdefault(edge.source, set()).add(name)
+            elif edge.source != edge.target and edge.metadata.get("via") != "value":
                 self.used.setdefault(edge.source, set()).add(target.name)
+        # `App.save(); save()`: the edge to App.save says nothing about the other
+        for source, names in bare.items():
+            both = names & self.used.get(source, set())
+            if both:
+                self.missed.setdefault(source, set()).update(both)
         self.module_calls = {
             path: {graph.nodes[i].name for i in info.get("calls", ())}
             for path, info in (graph.metadata.get("files") or {}).items()
@@ -502,10 +551,10 @@ class _FileIndex:
         self.definitions = {(node.name, node.line_start) for node in self.nodes}
         self._starts = [node.line_start for node in self.nodes]
         self._module_calls = index.module_calls.get(source.path, set())
+        self._module_calls = self._module_calls - source.handed
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
-        self.declared = set(self._starts)  # the lines where one of them starts
 
     def _around(self, line: int) -> list[Node]:
         last = bisect_right(self._starts, line)
@@ -536,7 +585,9 @@ class _FileIndex:
             return True
         # Inside the function itself: recursion, unless another function has the
         # same name — `login() { return api.login() }` is about the other one.
-        if name not in index.shared and any(node.name == name for node in around):
+        if name not in index.shared and any(
+            node.name == name and not is_beside(node, line) for node in around
+        ):
             return True
         if around or name in self._module_missed:
             return False
@@ -588,11 +639,11 @@ def _names_in(
 
     python = source.path.endswith(_PYTHON)
     script = source.path.endswith(_SCRIPT)
-    templates: list[list[int]] = []
+    templates: list[tuple[int, int]] = []
     if python:
         spans = _python_spans(_closed(text))
     elif script:
-        spans, templates = _script_spans(_closed(text))
+        spans, templates = _script_spans(text)
     else:
         markup = source.path.endswith(_MARKUP)
         tokens = _MARKUP_TOKENS if markup else _OTHER_TOKENS
@@ -612,34 +663,20 @@ def _names_in(
     resolved = {imports[name][0] for _, name in in_file.imported if name in imports}
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
-    read: list[str] = []  # the text of a script that has the calls, once needed
+    originals = set(aliases.values())  # `Card` of `import { Card as Base }`
+    read: Optional[ScriptText] = None  # what the parser makes of a script
 
-    def is_read(line: int, start: int) -> bool:
-        """True where the parser looks for calls; elsewhere there is no edge."""
+    def is_linked(line: int, start: int, called: bool) -> bool:
+        """True where the parser makes an edge; ``called``: a call or an element."""
+        nonlocal read
         if python or not script:
-            return True
-        if not read:
-            read.extend(call_text(source.text, in_file.declared))
+            return called
+        if read is None:
+            read = ScriptText(source.text)
         column = start - lines[line - 1] - 1
-        return read[line - 1][column : column + 1] == text[start]
-
-    def is_declared(line: int, start: int, end: int) -> bool:
-        """True for `Base` in `class Page extends Base` and for `@Base`.
-
-        They have an edge but are no calls. `extends Base.Row` has none.
-        """
-        first = lines[line - 1]
-        if text[first:start].strip() == "@":
+        if called and read.is_searched(line, column):
             return True
-        first = max(first, start - _MAX_DECLARATION)
-        return text[end : end + 1] != "." and bool(_EXTENDS.search(text, first, start))
-
-    def is_type(line: int, start: int) -> bool:
-        """True for `Save` in `function run(cb: Save) {`, where it is no use."""
-        if not source.path.endswith(_TYPED) or is_read(line, start):
-            return False
-        before = text[max(0, start - _MAX_DECLARATION) : start]
-        return bool(_IN_TYPE.search(before)) and not _IN_VALUE.search(before)
+        return read.is_linked(line, column)
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     def span_at(start: int) -> Any:
@@ -661,6 +698,9 @@ def _names_in(
             end = start + len(name)
             span = span_at(start)
             line = bisect_left(lines, start)
+            # HC-AI | ticket: FDD-TOOL-CODEMAP
+            if (line, start - lines[line - 1] - 1, name) in source.linked:
+                continue  # the builder put it in ``open`` when that is not all
             if name in modules and modules[name] not in values:
                 if _is_value(text, start, end, span, python):
                     if not in_file.rebinds(name, line):
@@ -728,10 +768,8 @@ def _names_in(
                 linked = _CALLED.match(text, end) or (
                     not source.page and _ELEMENT.match(text, start - 1)
                 )
-                if shared and linked:
-                    linked = is_read(line, start)
-                if shared and not linked and in_file.is_header(line):
-                    linked = is_declared(line, start, end) or is_type(line, start)
+                if shared:
+                    linked = is_linked(line, start, bool(linked))
                 loose = (source.page or shared) and not linked
                 yield function, line, False, loose or (in_page and shared)
                 member = text[start - 1] == "." and text[start - 3 : start] != "..."
@@ -753,34 +791,33 @@ def _names_in(
                     # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
                     # edges are those of the scripts and say nothing about it.
                     loose = True
-                elif _CALLED.match(text, end) or text[start - 1] == "<":
-                    loose = not is_read(line, start) and not is_declared(
-                        line, start, end
-                    )
                 else:
-                    loose = not in_file.is_header(line)
-                    if script and not loose:  # `run(cb = save) {`, `cb: Save`
-                        loose = not is_type(line, start)
-                        loose = loose and not is_declared(line, start, end)
+                    called = bool(_CALLED.match(text, end))
+                    if script:
+                        if _ELEMENT.match(text, start - 1) or (
+                            name not in originals and _PART.match(text, start - 1)
+                        ):
+                            called = True
+                        loose = not is_linked(line, start, called)
+                    else:
+                        loose = not called and not in_file.is_header(line)
             yield name, line, False, loose
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 @dataclass
-class _TemplateText:
-    """Text in a template literal, from "`" or "}" to "${" or "`".
+class _TemplatePart:
+    """Text, a string or a comment in a template literal, used like a match.
 
-    It is used like the match of a string. ``group`` is the whole literal, which
-    says whether this is markup or prose. A string or a literal in the `${...}` of
-    another one may be put in its markup: `<b ${on ? 'data-action="save"' : ""}>`.
+    ``group`` is the whole literal, which says whether this is markup or prose.
     """
 
     string: str
     begin: int
     stop: int
-    template: list[int]  # where the literal starts and ends
-    in_code: bool = False  # in the `${...}` of another literal
-    lastgroup: str = "string"
+    literal: tuple[int, int]  # where it starts and ends
+    lastgroup: Optional[str]
+    counts: bool  # every name in it does, also in prose
 
     def start(self) -> int:
         return self.begin
@@ -789,87 +826,35 @@ class _TemplateText:
         return self.stop
 
     def group(self) -> str:
-        return self.string[self.template[0] : self.template[1]]
+        return self.string[self.literal[0] : self.literal[1]]
 
 
-def _script_spans(text: str) -> tuple[list[Any], list[list[int]]]:
+def _script_spans(source: str) -> tuple[list[Any], list[tuple[int, int]]]:
     """The tokens of a script, and where template literals with code in them are.
 
-    The text of such a literal is a string and what is in `${...}` is code, which
-    may hold strings and other templates.
+    What is in `${...}` is code, but a string in there may be put in the markup
+    around it: `<b ${on ? 'data-action="save"' : ""}>`. All its names count, and so
+    do those in a literal that has others in it or that CBM does not understand.
     """
     spans: list[Any] = []
-    templates: list[list[int]] = []
-    closed = True  # until a template has no end; then "`" is paired with the next
-    position = 0
-    while position is not None:
-        tokens = _SCRIPT_TOKENS.finditer(text, position)
-        position = None
-        for token in tokens:
-            if token.lastgroup == "template":
-                inner = _template_spans(text, token.start()) if closed else []
-                closed = bool(inner)
-                if inner:
-                    templates.append(inner[0].template)
-                    spans += inner
-                    position = inner[-1].end()
-                    break
-                whole = _ANY_TEMPLATE.match(text, token.start())
-                if whole:
-                    start, position = whole.span()
-                    spans.append(
-                        _TemplateText(text, start, position, [start, position])
-                    )
-                    break
-            elif token.lastgroup != "regex":
-                spans.append(token)
+    templates: list[tuple[int, int]] = []
+    marked, literals = read_templates(source)
+    for token in _SCRIPT_TOKENS.finditer(_closed(marked)):
+        text, place = token.group(), token.span()
+        if token.lastgroup == "regex":
+            continue
+        if INNER not in text and not (text[0] == "`" and "${" in text):
+            spans.append(token)
+            continue
+        templates.append(place)
+        for start, end, kind in literals.get(place, [(*place, STRING)]):
+            group = None if kind == COMMENT else "string"
+            counts = kind == STRING or INNER in text
+            spans.append(_TemplatePart(source, start, end, place, group, counts))
     return spans, templates
 
 
-def _template_spans(text: str, start: int) -> list[Any]:
-    """The texts, strings and comments of the template literal at ``start``.
-
-    The last one ends where the literal does. Empty when it has no end.
-    """
-    spans: list[Any] = []
-    template = [start, start]
-    outer: list[tuple[list[int], int]] = []  # the literals around, with the
-    braces = 0  # number of "{" that are open in their `${`
-    begin, position, in_text = start, start + 1, True
-    while True:
-        pattern = _TEMPLATE_STOP if in_text else _TEMPLATE_CODE
-        token = pattern.search(text, position)
-        if token is None:
-            return []
-        position = token.end()
-        mark = token.group()
-        if in_text:
-            if mark[0] == "\\":
-                continue
-            spans.append(_TemplateText(text, begin, position, template, bool(outer)))
-            in_text = False
-            if mark == "`":
-                template[1] = position
-                if not outer:
-                    return spans
-                template, braces = outer.pop()
-            else:
-                braces = 0
-        elif token.lastgroup == "mark":
-            if mark == "`":
-                outer.append((template, braces))
-                template = [token.start(), position]
-            elif mark == "{" or braces:
-                braces += 1 if mark == "{" else -1
-                continue
-            begin, in_text = token.start(), True
-        elif token.lastgroup == "string":
-            spans.append(_TemplateText(text, *token.span(), template, True))
-        elif token.lastgroup != "regex":
-            spans.append(token)
-
-
-def _is_inside(ranges: list[list[int]], position: int) -> bool:
+def _is_inside(ranges: list[tuple[int, int]], position: int) -> bool:
     at = bisect_right(ranges, position, key=lambda item: item[0]) - 1
     return at >= 0 and position < ranges[at][1]
 
@@ -1071,7 +1056,7 @@ def _string_body(
 
     Kept in ``bodies``: a long string may hold many names.
     """
-    key = getattr(span, "template", (span.start(),))[0]
+    key = getattr(span, "literal", (span.start(),))[0]
     if key not in bodies:
         body = span.group().strip("\"'`")
         bodies[key] = body, not python and ("<" in body or "\n" in body)
@@ -1088,7 +1073,7 @@ def _is_code_in_string(
     in a statement (``"return api.save"``). ``"see package.json"`` is prose.
     """
     text, end = span.string, start + len(name)
-    if markup or text.startswith("(", end) or getattr(span, "in_code", False):
+    if markup or text.startswith("(", end) or getattr(span, "counts", False):
         return True
     if text.rfind("{", span.start(), start) > text.rfind("}", span.start(), start):
         return True

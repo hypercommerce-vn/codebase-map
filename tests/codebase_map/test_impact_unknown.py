@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -20,8 +21,8 @@ from codebase_map.cli import main
 from codebase_map.config import Config, SourceConfig
 from codebase_map.features import FeatureStore, compute_impact, format_impact_text
 from codebase_map.graph.builder import GraphBuilder
-from codebase_map.graph.impact import ImpactReport
-from codebase_map.graph.mentions import MAX_PLACES
+from codebase_map.graph.impact import ImpactReport, NodeImpact
+from codebase_map.graph.mentions import _RENAMED, MAX_PLACES
 from codebase_map.graph.models import Graph
 from codebase_map.graph.query import QueryEngine
 
@@ -44,6 +45,10 @@ def build(root: Path, use_cache: bool = False) -> Graph:
 
 def ask(root: Path, files: dict[str, str], query: str) -> ImpactReport:
     return QueryEngine(build(write(root, files))).impact_report(query)
+
+
+def codes_of(match: NodeImpact) -> set[str]:
+    return {reason.code for reason in match.reasons}
 
 
 def codes(report: ImpactReport) -> set[str]:
@@ -350,7 +355,7 @@ class TestSeveralFunctionsWithOneName:
             ("def go():\n    one.make()\n    two.t.make()\n", 7),
             ("def go():\n    pass\n\n\none.make()\ntwo.t.make()\n", 10),
             ("one.make()\ntwo.t.make()\n", 6),
-            ("def go():\n    one.make()\n    run(two.T.make)\n", 7),
+            ("def go():\n    one.make()\n    run(two.t.make)\n", 7),
         ],
     )
     def test_a_call_of_one_does_not_explain_a_use_of_the_other(
@@ -570,7 +575,8 @@ class TestSeveralFunctionsWithOneName:
             "function go(cb = { a: put }) {\n  save();\n}\n",
             # other text that the parser does not search for calls
             "import('./x.js').then(() => put(1)); save();\n",
-            "function Go() {\n  save();\n  return <p>http://a.vn {put(1)}</p>;\n}\n",
+            "function Go() {\n  save();\n  return <p>it's {put(1)}, isn't it</p>;\n}\n",
+            "function go() {\n  save();\n  return put\n    (1);\n}\n",
         ],
     )
     def test_a_call_in_a_signature(self, tmp_path, code) -> None:
@@ -586,6 +592,61 @@ class TestSeveralFunctionsWithOneName:
         line = 3 + code[: code.index("put")].count("\n")
         assert places(report) == [f"main.jsx:{line}"]
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize("last", [".js", ".tsx"])
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const go = function (cb = put(1)) {\n  save();\n};\n",
+            "const go = async function* (\n  a,\n  cb = put(1)) {\n  save();\n};\n",
+            "window.go = function (cb = put(1)) {\n  save();\n};\n",
+            "window.go = (cb = put(1)) => {\n  save();\n};\n",
+            "const App = {\n  run(cb = put(1)) {\n    save();\n  },\n};\n",
+            "const App = {\n  run: function (cb = put(1)) { save(); },\n};\n",
+            "const App = { a() { save(); }, get b() { return put(1); } };\n",
+            "function go() {\n  const f = function (cb = put(1)) {};\n  save(f);\n}\n",
+            # an address in JSX text is no comment
+            "function Go() {\n  save();\n  return <p>http://a.vn {put(1)}</p>;\n}\n",
+        ],
+    )
+    def test_a_call_that_the_parser_reads(self, tmp_path, last, code) -> None:
+        """In a function written as a value it reads the parameters as well."""
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main" + last: 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        graph = build(write(tmp_path, files))
+        assert "api.save" in {edge.target for edge in graph.edges}
+        report = QueryEngine(graph).impact_report("api.save")
+        assert report.status == "affected"
+        assert codes(report) == set() and places(report) == []
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # after a signature with types; `put` is no part of one
+            "window.go = function (a: Row): Row { save(); return put; };\n",
+            "const App = { a() {}, get b(): Row { save(); return put; } };\n",
+            "const go = (a: Row) => save(); [put];\n",
+            # the graph keeps only the last of two functions with one name
+            "function all() {\n  function go(cb = put(1)) {}\n"
+            "  function go() {}\n  save(go);\n}\n",
+        ],
+    )
+    def test_a_use_beside_the_types_of_a_declaration(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "app.js": 'import { x } from "./api.js";\n',
+            "main.ts": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("put")].count("\n")
+        assert places(report) == [f"main.ts:{line}"]
+
     @pytest.mark.parametrize("value", ["GET(1)", "GET", "{ a: GET }"])
     def test_a_default_value_under_its_own_name(self, tmp_path, value) -> None:
         lib = "export function GET() {}\nexport function x() {}\n"
@@ -599,6 +660,188 @@ class TestSeveralFunctionsWithOneName:
         report = ask(tmp_path, files, "b.GET")
         assert_not_reassuring(report)
         assert places(report) == ["main.ts:3"]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize("last", [".ts", ".jsx"])
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # classes and decorators that the parser does not link
+            "const make = () => class A extends put { a = save(); };\n",
+            "class A { static B = class C extends put {};\n  a = save();\n}\n",
+            "class A {\n  @put\n  a = save();\n}\n",
+            "class A {\n  @put()\n  a = save();\n}\n",
+            # values among the types
+            "function go(on, k = on ? 1 : put) {\n  save();\n}\n",
+            "function go(k = pick({ a: put })) {\n  save();\n}\n",
+            "class A extends mix({ a: put }) {\n  a = save();\n}\n",
+            "const go = () => { save(); later(put); };\n",
+            "const go = (\n" + "  a,\n" * 59 + "  b = put(1)) => {\n  save();\n};\n",
+        ],
+    )
+    def test_uses_on_the_line_of_a_declaration(self, tmp_path, last, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main" + last: 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert len(places(report)) == 1
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "export const go = (user: User) => {\n  return new User();\n};\n",
+            "async function go(id: string): Promise<User> {\n  return new User();\n}\n",
+            "const Go: FC<User> = () => {\n  return new User();\n};\n",
+            "class A implements User {\n  a = new User();\n}\n",
+            "class A {\n  @Input() user: User;\n  a = new User();\n}\n",
+            "const go = (\n  id: string,\n): Promise<User> => {\n"
+            "  return new User();\n};\n",
+            "const go = function (a: User) {\n  return new User();\n};\n",
+            "window.go = async (a = 1): Promise<User> => {\n  return new User();\n};\n",
+            "const App = {\n  get user(): User {\n    return new User();\n  },\n};\n",
+        ],
+    )
+    def test_a_type_in_a_declaration_counts_as_a_use(self, tmp_path, code) -> None:
+        """On purpose: what tells a type from a value hides a use when it is wrong."""
+        lib = "export class User {}\nexport function x() {}\n"
+        files = {
+            "entity.ts": lib,
+            "model.ts": lib,
+            "app.ts": 'import { x } from "./model";\nx();\n',
+            "main.ts": f'import {{ User }} from "./entity";\n{code}',
+        }
+        line = 2 + code[: code.index("User")].count("\n")
+        report = ask(tmp_path, files, "model.User")
+        assert_not_reassuring(report)
+        assert f"main.ts:{line}" in places(report)
+        report = ask(tmp_path, files, "entity.User")
+        assert report.status == "affected"
+        assert f"main.ts:{line}" in places(report)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "const Go = ({\n  value,\n}: Props) =>"
+            " <List date={day(value)}><Icon />{format}</List>;\n",
+            "const Go = ({\n  value,\n}: Props) => <p>a: {format} {day(value)}</p>;\n",
+            "const go = (\n  n: number,\n): Fn => {"
+            " day(n); if (n<3) return format; };\n",
+            "const go = (\n  n: number,\n): Fn => n>3 ? format : day(n);\n",
+            "const go = (\n  n: number,\n  f = n>3 ? format : 0) => {\n  day(n);\n};\n",
+            "const go = (\n  n: number,\n) => ({ a: format, b: day(n) });\n",
+            "const go = (n: number) => (m: number) => n<m ? format : day(m);\n",
+            "const go = (n: number) => pick(n as Row, format, day(n));\n",
+            "const go = (n: number, cb = n>>1 ? format : 0) => day(n);\n",
+            "const f =\n  function (n: number) { day(n); if (n<3) return format; };\n",
+            "function go(n: number) { day(n); if (n<3) return format; }\n",
+            "function go(n: number, cb = n>0 ? format : 0) {\n  day(n);\n}\n",
+            "class A {\n  render() { day(1); return <ul><Row />{format}</ul>; }\n}\n",
+            # `format` right before "<" has no edge, nor has one that is compared
+            "const go = (n: number) => { day(n); if (n <format) return; };\n",
+            "function Go() {\n  day(1);\n  return <format<Row> a={1} />;\n}\n",
+        ],
+    )
+    def test_a_value_beside_types(self, tmp_path, code) -> None:
+        lib = "export function format() {}\n"
+        files = {
+            "dates.ts": lib,
+            "money.ts": lib,
+            "main.tsx": 'import { format as day } from "./dates";\n'
+            f'import {{ format }} from "./money";\n{code}',
+        }
+        report = ask(tmp_path, files, "money.format")
+        assert_not_reassuring(report)
+        line = 3 + code[: code.index("format")].count("\n")
+        assert places(report) == [f"main.tsx:{line}"]
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "class A extends put {\n  a = save();\n}\n",
+            "class A {\n  @put\n  run() {\n    save();\n  }\n}\n",
+        ],
+    )
+    def test_an_edge_without_a_call(self, tmp_path, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.ts": 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert report.status == "affected" and places(report) == []
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "function go() {\n  Put(1);\n  later(Put);\n}\n</script>\n",
+            "Put(1);\n\n</script>\n<Put />\n",
+        ],
+    )
+    def test_a_renamed_import_in_a_page(self, tmp_path, code) -> None:
+        """An edge of the page's script says nothing about its other uses."""
+        files = {
+            "api.js": "export function Save() {}\n",
+            "main.html": '<script type="module">\n'
+            f'import {{ Save as Put }} from "./api.js";\n{code}',
+        }
+        config = Config.auto_detect(write(tmp_path, files))
+        config.sources.append(SourceConfig(path=".", language="html"))
+        graph = GraphBuilder(config, use_cache=False).build()
+        report = QueryEngine(graph).impact_report("Save")
+        assert report.status == "affected"
+        assert places(report) == ["main.html:5" if "go" in code else "main.html:6"]
+
+    @pytest.mark.parametrize(
+        "use, is_linked", [("<Card a />", 1), ("<Card<Row> a />", 0)]
+    )
+    def test_a_component_with_type_arguments(self, tmp_path, use, is_linked) -> None:
+        """The parser links `<Card`, but not when a "<" follows the name."""
+        lib = "export function Card() {}\nexport function x() {}\n"
+        files = {
+            "b.tsx": lib,
+            "ui.tsx": lib,
+            "main.tsx": 'import { Card as Base } from "./b";\n'
+            'import { Card } from "./ui";\nfunction Go() {\n'
+            f"  return <Base>{use}</Base>;\n}}\n",
+        }
+        report = ask(tmp_path, files, "ui.Card")
+        assert report.status == ("affected" if is_linked else "unknown")
+        assert places(report) == ([] if is_linked else ["main.tsx:4"])
+
+    @pytest.mark.parametrize("renamed", [True, False])
+    def test_a_part_of_a_component(self, tmp_path, renamed) -> None:
+        """`<Card.Row />` has no edge; `<Base>`, a renamed `Card`, has one."""
+        lib = "export function Card() {}\nexport function x() {}\n"
+        code = 'import { Card } from "./b";\n'
+        outer = "Card"
+        if renamed:
+            code = 'import { Card as Base } from "./ui";\n' + code
+            outer = "Base"
+        code += "export function Go() {\n"
+        code += f"  return <{outer}><Card.Row /></{outer}>;\n}}\n"
+        files = {
+            "ui.ts": lib,
+            "b.ts": lib,
+            "app.ts": 'import { x } from "./b";\n'
+            'import { x as y } from "./ui";\nx(y());\n',
+            "main.tsx": code,
+        }
+        if renamed:
+            assert_not_reassuring(ask(tmp_path, files, "b.Card"))
+        else:
+            assert ask(tmp_path, files, "ui.Card").status == "none_found"
+
+    def test_many_comments_after_a_renamed_import(self) -> None:
+        """The time must not double with every comment."""
+        text = "save /* a */,\n} from './api.js';\n" + "/* ---- */\n" * 26
+        start = time.perf_counter()
+        assert _RENAMED.match(text) is None
+        assert time.perf_counter() - start < 1
+        assert _RENAMED.match("save /* a */ /*b*/ as put").group(2) == "put"
 
     def test_a_comment_in_a_renamed_import(self, tmp_path) -> None:
         files = {
@@ -789,20 +1032,12 @@ class TestUsesInStringsAndTemplates:
             "`${on ? `don't` : put(1)} 'x'`",
         ],
     )
-    def test_a_call_the_parser_misses(self, tmp_path, call) -> None:
-        """It ends the outer literal at the "`" of the inner one."""
+    def test_a_call_after_a_template_in_a_template(self, tmp_path, call) -> None:
+        """The parser has an edge for it, so it is a caller and no doubt."""
         text = 'import { save as put } from "./api.js";\nfunction save() {}\n'
         text += f"function go(on, id) {{\n  save();\n  return {call};\n}}\n"
         report = ask(tmp_path, {**self.JS, "main.js": text}, "api.save")
-        assert_not_reassuring(report)
-        assert places(report) == ["main.js:5"]
-
-    def test_a_call_the_parser_misses_is_listed(self, tmp_path) -> None:
-        text = 'import { save } from "./api.js";\nimport * as s from "./store.js";\n'
-        text += "function go(on, id) {\n  s.save();\n"
-        text += "  return `${on ? `https://x.com/${id}` : save(id)}`;\n}\n"
-        files = {**self.JS, "store.js": self.JS["api.js"], "main.js": text}
-        assert "main.js:5" in places(ask(tmp_path, files, "api.save"))
+        assert (report.status, places(report)) == ("affected", [])
 
     @pytest.mark.parametrize("end", ["", "`;\n", "}`;\n`"])
     def test_a_template_without_an_end(self, tmp_path, end) -> None:
@@ -873,6 +1108,19 @@ class TestUsesInStringsAndTemplates:
         assert_not_reassuring(report)
         assert "main.js:4" in places(report)
 
+    @pytest.mark.parametrize("comment", ["/* a */ ", "// a // b\n"])
+    def test_many_comments_after_a_renamed_import(self, tmp_path, comment) -> None:
+        """A pattern that tries every way to divide them would never end."""
+        files = {
+            "api.js": "export function save() {}\n",
+            "store.js": "export function put() {}\n",
+            "main.js": 'import { save as put } from "./api.js";\n'
+            f"run(1, put, {comment * 22};\n",
+        }
+        started = time.perf_counter()
+        ask(tmp_path, files, "store.put")
+        assert time.perf_counter() - started < 5
+
     def test_a_renamed_import_is_not_another_function(self, tmp_path) -> None:
         files = {
             "api.js": "export function save() {}\n",
@@ -937,7 +1185,7 @@ class TestMentioned:
     @pytest.mark.parametrize(
         "text",
         [
-            "from lib import other\nimport lib\n\nrun(lib.save)\n",
+            "from lib import other\nimport lib\n\nrun(lib.save.delay)\n",
             "import lib\n\n\n\nrun(getattr(lib, 'save'))\n",
             "import lib\n\n\n\ndef f(x: lib.save = None): pass\n",
             "import lib\n\n\n\nrun('python -c \"save(1)\" ')\n",
@@ -1620,6 +1868,344 @@ class TestGlobalScripts:
         assert places(report) == ["a.ts:2"]
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestFunctionsWrittenAsValues:
+    """`const f = function`, `window.f = ...` and methods in an object (CBM-JSFN).
+
+    Every case is asked twice: in a script that another file imports, and in a
+    `<script type="module">` of a page.
+    """
+
+    LIB = "export function used() {}\nexport function other() {}\n"
+    HEAD = 'import { used } from "./lib.js";\nused();\n'  # two lines
+
+    def _ask(self, root: Path, kind: str, code: str, name: str) -> ImpactReport:
+        code = f"{self.HEAD}{code}\n"
+        if kind == "script":
+            files = {
+                "app.js": f"{code}export function run() {{}}\n",
+                "main.js": 'import { run } from "./app.js";\nrun();\n',
+            }
+        else:
+            files = {"app.html": f'<script type="module">\n{code}</script>\n'}
+        write(root, {"lib.js": self.LIB, **files})
+        config = Config(
+            project="values",
+            sources=[
+                SourceConfig(path=".", language=language)
+                for language in ("typescript", "html")
+            ],
+            project_root=root,
+        )
+        report = QueryEngine(GraphBuilder(config, use_cache=False).build())
+        return report.impact_report(name)
+
+    UNUSED = {
+        "function expression": "const f = async function () {};",
+        "typed": "const f: Handler = function () {};",
+        "assigned again": "let f = function () {};\nf = null;",
+        "calls itself": "const f = function () { f(); };",
+        "method": "const App = { f() {}, go() {} };\nApp.go();",
+        "property": "const App = {\n  f: function () {},\n  go: () => 1,\n};\nApp.go()",
+        "method that calls itself": "const App = {\n  f() {\n    App.f();\n  },\n};",
+        "getter and setter": "const App = {\n  get f() {},\n  set f(v) {},\n};",
+        "named in a comment": "const App = {\n  f() {},\n}; // App.f() and App",
+        "bound method": (
+            "const App = {\n  f() {},\n  go() { later(this.go.bind(this)); },\n"
+            "};\nApp.go();"
+        ),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", UNUSED)
+    def test_the_declaration_is_not_a_use(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.UNUSED[case], "f")
+        assert (report.status, codes(report)) == ("none_found", set())
+
+    # code after the import, and the places that are listed (lines count from it)
+    USED = {
+        "passed on": ("const f = function () {};\nlater(f);", [2]),
+        "passed on, same line": ("const f = function () {}; later(f);", [1]),
+        "method passed on": ("const App = {\n  f() {},\n};\nlater(App.f);", [4]),
+        "method, same line": ("const App = { f() {}, go: () => later(App.f) };", [1]),
+        "in a string": (
+            "const App = {\n  f() {},\n};\nadd('<b onclick=\"App.f()\">');",
+            [4],
+        ),
+        "setter": ("const App = {\n  set f(v) {},\n};\nApp.f = 1;", [4]),
+        "getter": ("const App = {\n  get f() {},\n};\nlog(App.f);", [4]),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", USED)
+    @pytest.mark.parametrize("name", ["f", "save_all"])
+    def test_a_use_without_a_call(self, tmp_path, kind, case, name) -> None:
+        code, lines = self.USED[case]
+        code = re.sub(r"\bf\b", name, code)
+        report = self._ask(tmp_path, kind, code, name)
+        assert_not_reassuring(report)
+        assert codes(report) == {"mentioned"}
+        first = 2 if kind == "script" else 3
+        file = "app.js" if kind == "script" else "app.html"
+        assert places(report) == [f"{file}:{first + line}" for line in lines]
+
+    WHOLE = {
+        "passed on": "const App = {\n  f() {},\n};\nregister(App);",
+        "exported": "export const App = {\n  f() {},\n};",
+        "in an export list": "const App = {\n  f() {},\n};\nexport { App as Main };",
+        "default export": "const App = {\n  f() {},\n};\nexport default App;",
+        "spread": "const App = {\n  f() {},\n};\nconst all = { ...App };",
+        "by a computed name": "const App = {\n  f() {},\n};\nApp[name]();",
+        "in a template": "const App = {\n  f() {},\n};\nlog(`${App}`);",
+        "through this": (
+            "const App = {\n  f() {},\n  go(name) { this[name](); },\n};\nApp.go();"
+        ),
+        "through this in a wrapped function": (
+            "const App = {\n  f() {},\n  go: debounce(function (k) { this[k](); }),\n"
+            "  start() { App.go(x); },\n};\nApp.start();"
+        ),
+        "through this in a quoted name": (
+            "const App = {\n  f() {},\n  'key-press'(k) { this[k](); },\n};"
+        ),
+        "through this in a computed name": (
+            "const App = {\n  f() {},\n  [event](k) { this[k](); },\n};"
+        ),
+        "bound to a function from elsewhere": (
+            "const App = {\n  f() {},\n  go() { init.bind(this)(); },\n};\nApp.go();"
+        ),
+        "copied to window": "const App = {\n  f() {},\n};\nwindow.App = App;",
+        "made on window": "window.App = {\n  f() {},\n};",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", WHOLE)
+    def test_the_object_is_used_as_a_whole(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.WHOLE[case], "f")
+        assert_not_reassuring(report)
+        assert codes(report) == {"object_shared"}
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "window.onload = function () { used(); };",
+            "window.onload = () => used();",
+            "(window as any).onload = async () => used();",
+        ],
+    )
+    def test_the_browser_may_call_it(self, tmp_path, kind, line) -> None:
+        report = self._ask(tmp_path, kind, line, "onload")
+        assert_not_reassuring(report)
+        assert codes(report) == {"on_window"}
+        [used] = self._ask(tmp_path, kind, line, "used").matches
+        assert [end["from_outside"] for end in used.open_ends] == [True]
+
+    # `f` is used by the function written after it
+    NEIGHBOURS = {
+        "regular expression": r"(s) => /\(/.test(s)",
+        "JSX text": "(r) => (<b>{r.name} :(</b>)",
+        "missing brace": "function () { if (x) { go(); }",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", NEIGHBOURS)
+    def test_a_use_in_the_next_method(self, tmp_path, kind, case) -> None:
+        code = f"const App = {{\n  f: {self.NEIGHBOURS[case]},\n  go: () => run(App.f),"
+        report = self._ask(tmp_path, kind, f"{code}\n}};\nApp.go();", "f")
+        assert_not_reassuring(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_a_wrapper_on_window_uses_the_function(self, tmp_path, kind) -> None:
+        code = "function save(a) {\n  used();\n}\nwindow.save = () => save(1);"
+        report = self._ask(tmp_path, kind, code, "save")
+        [save] = report.matches
+        assert (save.status, save.node.line_start) == (
+            "affected",
+            3 if kind == "script" else 4,
+        )
+
+    # code that has the look of a module, in a script that shares all it declares
+    NO_MODULE = [
+        "require(['x'], function () { App.boot(); });",
+        "customElements.define('x-app', class extends HTMLElement {});",
+        "if (typeof exports === 'object') { boot(exports); }",
+        "if (typeof module !== 'undefined') module.exports = { boot };",
+        "import('./x.js').then(boot);",
+        "const menu = {\n  import: 1,\n  export: 2,\n};",
+        "const menu = {\n  import() {},\n  export() {},\n};",
+        "const menu = { exports: [boot] };",
+    ]
+    APP = "const App = {\n  boot() {},\n  undo() {},\n};\nfunction undone() {}\n"
+
+    @pytest.mark.parametrize("name", ["undo", "undone"])
+    @pytest.mark.parametrize("line", NO_MODULE)
+    def test_a_plain_script_shares_what_it_declares(self, tmp_path, line, name) -> None:
+        report = ask(tmp_path, {"app.js": f"{self.APP}{line}\n"}, name)
+        assert_not_reassuring(report)
+
+    @pytest.mark.parametrize("line", [*NO_MODULE, "require('x');", "define(boot);"])
+    def test_a_script_of_a_page_shares_its_objects(self, tmp_path, line) -> None:
+        page = f"<script>\n{self.APP}{line}\n</script>\n<script>App[k]()</script>\n"
+        report = ask(tmp_path, {"index.html": page}, "undo")
+        assert_not_reassuring(report)
+        assert "object_shared" in codes(report)
+
+    # the parser takes the code around `App` or `this` for a string or a comment
+    HIDDEN = {
+        "apostrophes": "const v = <p>We've <Form app={App} /> and that's</p>;",
+        "spread": "const v = <p>We've <Form {...App} /> and that's</p>;",
+        "looked up": "const v = <p>We've {App[k]()} and that's</p>;",
+        "slashes": "const v = <i>Page {n} / {used(App)}</i>;",
+        "quotes": """const v = <p>"{used(App)}"</p>;""",
+        "templates": 'const v = `${q.map((x) => `<li id="${used(App)}">`)}`;',
+        "regular expression": """if (q) /["']/.test(q) && used(App, "x");""",
+        "line comment": "const v = <p>a // {used(App)}</p>;",
+        "block comment": "const v = <p>a /* {used(App)}</p>;",
+        "string on two lines": "const v = 'a \\\nb'; used(App); const w = 'c';",
+        "returned": """function v() { if (q) /["']/.test(q); return App; } // it's""",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", HIDDEN)
+    def test_the_object_is_used_in_code_that_looks_like_text(
+        self, tmp_path, kind, case
+    ) -> None:
+        code = f"const App = {{\n  f() {{}},\n}};\n{self.HIDDEN[case]}"
+        report = self._ask(tmp_path, kind, code, "f")
+        assert_not_reassuring(report)
+        assert "object_shared" in codes(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("use", ["used(this)", "this[x]()"])
+    def test_this_is_used_in_code_that_looks_like_text(
+        self, tmp_path, kind, use
+    ) -> None:
+        inner = f'`<li id="${{{use}}}">`'
+        code = (
+            "const App = {\n  f() {},\n"
+            f"  go() {{ return `${{q.map((x) => {inner})}}`; }},\n}};\nApp.go();"
+        )
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "// App is what the page uses, see App.\n/* the App, and this */",
+            "q('App'); q(\"the App\");",
+            "function v() { return q(function () { return this; }); }",
+            "",
+        ],
+    )
+    def test_words_about_the_object_are_no_use(self, tmp_path, kind, text) -> None:
+        code = f"const App = {{\n  f() {{}}, // this one\n}}; q(this);\n{text}"
+        assert self._ask(tmp_path, kind, code, "f").matches[0].status == "none_found"
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "other", ["...Emitter.prototype", "__proto__: Base", "g() {}, ...mixin(q)"]
+    )
+    def test_an_object_built_on_another_one(self, tmp_path, kind, other) -> None:
+        """The other one may call `this.f()`, in a package CBM does not read."""
+        for members in (f"{other}, f() {{}}", f"f() {{}}, {other}"):
+            code = f"const App = {{ {members} }};\nApp.emit('x');"
+            assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_a_spread_inside_a_method_is_no_base(self, tmp_path, kind) -> None:
+        code = (
+            "const App = {\n  f(...a) { q(...a); return { ...q }; },\n"
+            "  get v() { return 1; },\n  set v(x) {},\n};"
+        )
+        assert self._ask(tmp_path, kind, code, "f").matches[0].status == "none_found"
+        assert "shares_name" not in codes(self._ask(tmp_path, kind, code, "v"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "tail", ["[used.mode]();", "[k]?.();", " || other;\nh.call(q);", "\n[k]();"]
+    )
+    def test_the_variable_is_not_the_object(self, tmp_path, kind, tail) -> None:
+        """One of the two runs, and nothing says which."""
+        code = f"const day = {{ f() {{}}, g() {{}} }}{tail}"
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "tail", [".bind(q)();", " || q;\nq(1);", "\n[1].forEach(q);", "`x`;", ".name;"]
+    )
+    def test_the_variable_is_not_the_function(self, tmp_path, kind, tail) -> None:
+        code = f"const f = function () {{ used(); }}{tail}"
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    # the first function is the one `main` finds, or the outermost
+    SAME_NAME = {
+        "in a callback": (
+            "export function f(x) {\n  used(x);\n}\n"
+            "other(() => {\n  const f = function () {};\n});"
+        ),
+        "both values": (
+            "export const f = function (x) {\n  used(x);\n};\n"
+            "other(() => {\n  const f = function () {};\n});"
+        ),
+        "on window": (
+            "other(() => {\n  function f() {}\n});\nwindow.f = function () {};"
+        ),
+        "equally deep": (
+            "if (q) {\n  var f = function () { used(); };\n} else {\n"
+            "  var f = function () {};\n}"
+        ),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", SAME_NAME)
+    def test_another_function_of_the_same_name(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.SAME_NAME[case], "f")
+        assert_not_reassuring(report)
+        assert "shares_name" in codes(report)
+        [match] = report.matches
+        line = {"on window": 4, "equally deep": 6}.get(case, 3) + (kind == "page")
+        assert match.node.line_start == line
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_this_of_an_arrow_function_may_be_anything(self, tmp_path, kind) -> None:
+        code = (
+            "class Svc {\n  save() {}\n  api() {\n"
+            "    const api = { save: () => this.save() };\n    return api;\n  }\n}"
+        )
+        [method] = self._ask(tmp_path, kind, code, "Svc.save").matches
+        assert (method.status, codes_of(method)) == ("unknown", {"mentioned"})
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "code", ["function go() { App.save(); save(); }\ngo();", "App.save(); save();"]
+    )
+    def test_a_method_does_not_hide_another_function(
+        self, tmp_path, kind, code
+    ) -> None:
+        """`save` comes from a path CBM cannot follow, next to a linked App.save."""
+        write(
+            tmp_path,
+            {
+                "api.js": "export function save() {}\nexport function ping() {}\n",
+                "user.js": 'import { ping } from "./api.js";\nping();\n',
+            },
+        )
+        head = 'import { save } from "@x/y";\nconst App = {\n  save() {},\n};\n'
+        report = self._ask(tmp_path, kind, head + code, "save")
+        status = {match.node.id: match.status for match in report.matches}
+        assert status.pop("api.save") == "unknown"
+        assert list(status.values()) == ["affected"]
+
+    def test_the_call_next_to_a_linked_method_is_listed(self, tmp_path) -> None:
+        write(tmp_path, {"api.js": "export function save() {}\n"})
+        code = (
+            "const App = {\n  save() {},\n};\n"
+            "function go() {\n  App.save();\n  save();\n}\ngo();"
+        )
+        report = self._ask(tmp_path, "script", code, "api.save")
+        assert "app.js:8" in places(report)
+
+
 class TestCalledFromOutside:
     """No caller and nobody names it, but something outside may call it."""
 
@@ -2054,3 +2640,56 @@ def test_the_commands_rate_only_a_list_that_was_found(path) -> None:
     assert "only for `[AFFECTED]`" in text
     assert "Safe local change" not in text
     assert "≤ 10" not in text
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestTemplateLiteralInAnother:
+    """The text of an inner literal opens no comment and no string."""
+
+    TEXTS = ["a", "it's", 'say " a', "{ // a", "/* a", "a // b", "} it's"]
+    USES = {
+        "after it": "later(`<i>${x ? `%s` : ''}</i>`, save);",
+        "after it, with a string": "later(`${x ? `%s` : ''}`, save, 'a', \"b\");",
+        "on the next line": "later(`${x ? `%s` : ''}\n`);\nlater(save, 'a');",
+        "in its code": "later(`${x ? `%s` : pick(save, 'a')}`);",
+        "after a comment with a backtick": (
+            "later(`${x /* a ` b */ ? `%s` : ''}`, save, `c`);"
+        ),
+        "in the code of the inner one": "later(`${x ? `%s ${pick(save)}` : ''}`);",
+    }
+
+    def _status(self, root: Path, code: str, name: str = "save") -> str:
+        files = {
+            "main.js": 'import { go } from "./app.js";\ngo();\n',
+            "lib.js": "export function run() {}\n",
+            "app.js": (
+                'import * as lib from "./lib.js";\n'
+                f"export function go(x) {{\n{code}\n}}"
+                "\n/* it's */\nfunction save() {\n  return 1;\n}\n"
+            ),
+        }
+        return ask(root, files, name).status
+
+    @pytest.mark.parametrize("text", TEXTS)
+    @pytest.mark.parametrize("use", USES)
+    def test_a_use_is_seen(self, tmp_path: Path, use: str, text: str) -> None:
+        assert self._status(tmp_path, self.USES[use] % text) == "unknown"
+
+    @pytest.mark.parametrize("text", TEXTS)
+    @pytest.mark.parametrize(
+        "after", ["", " // save", " /* save */", " log('save it');"]
+    )
+    def test_no_use_is_made_up(self, tmp_path: Path, text: str, after: str) -> None:
+        code = f"later(`<i>${{x ? `{text}` : ''}}</i>`);{after}"
+        assert self._status(tmp_path, code) == "none_found"
+
+    def test_an_escaped_backtick_opens_nothing(self, tmp_path: Path) -> None:
+        code = "log(`\\`npm x\\` may save time`, `${x}`);"
+        assert self._status(tmp_path, code) == "none_found"
+        code = "later(`${x ? `it's \\\\` : ''}`, save, 'a');"
+        assert self._status(tmp_path, code) == "unknown"
+
+    @pytest.mark.parametrize("text", TEXTS)
+    def test_a_file_used_as_a_value(self, tmp_path: Path, text: str) -> None:
+        code = f"later(`${{x ? `{text} ${{pick(lib)}}` : ''}}`);"
+        assert self._status(tmp_path, code, "run") == "unknown"

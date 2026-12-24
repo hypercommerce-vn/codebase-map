@@ -35,7 +35,11 @@ from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 # end line, so caches written by older versions must be rebuilt.
 # VIBE-103: 1.2 — cached import edges now name the importing file.
 # 1.3 — fingerprints keep line breaks; calls outside functions are recorded.
-CACHE_VERSION = "1.3"
+# 1.4 — functions written as a value and object methods are nodes.
+# 1.10 — STACK-103: names that are handed on instead of called are recorded.
+# 1.11 — functions after a nested template literal are found, and a call that takes
+# a function is no method.
+CACHE_VERSION = "1.11"
 CACHE_FILENAME = ".codebase-map-cache.json"
 
 

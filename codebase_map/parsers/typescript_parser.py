@@ -3,6 +3,8 @@
 
 Regex-based line parser for .ts/.tsx/.js/.jsx files. Extracts:
   - Function declarations (function foo, const foo = () => ...)
+  - Functions written as a value (const foo = function () {}, window.foo = ...)
+    and the methods of an object (const App = { init() {} } → App.init)
   - Class declarations and methods
   - Decorators (@Controller, @Get, @Post → ROUTE)
   - Imports (import ... from './module'), including multi-line ones
@@ -19,11 +21,19 @@ are tolerated by skip-not-crash.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from pathlib import Path
+from typing import Iterator, TypeVar
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 from codebase_map.parsers.base import BaseParser, decode_source
+from codebase_map.parsers.function_values import (
+    FunctionValue,
+    expression_ends,
+    function_values,
+    segments,
+)
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # Reuse FDD comment annotation regex for parity with python_parser
@@ -61,11 +71,28 @@ _CLASS_DECL = re.compile(
     r"(?:\s+extends\s+(?P<base>[A-Za-z_$][\w$.]*))?"
 )
 
+# A line that may declare one of these, with the name it declares
+_DECLARATION = re.compile(
+    r"^[ \t]*(?:export\s+(?:default\s+)?)?(?:async\s+|abstract\s+)?"
+    r"(?:(?:function\b\s*\*?|class\b|const\b|let\b|var\b)\s*)"
+    r"(?P<name>[A-Za-z_$][\w$]*)[^\n]*",
+    re.MULTILINE,
+)
+
 # Method inside class body: foo(...) {   /   async foo(...) {   /   private foo(...) :
 _METHOD_DECL = re.compile(
-    r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+|async\s+)*"
+    r"^\s*(?P<modifiers>"
+    r"(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+|async\s+)*)"
     r"(?P<name>[A-Za-z_$][\w$]*)\s*\(.*\)\s*(?::\s*[^={]+)?\s*\{"
 )
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# A parameter with a decorator, a type or a default value, and a default value in
+# `{...}` or `[...]`. Of the arguments of a call only an assignment looks like one.
+_PARAMETER = re.compile(
+    r"[(,]\s*(?:@|(?:\.\.\.)?(?:\w+\s+)*[\w$]+\??\s*(?::|=(?![=>])))"
+)
+_INNER_DEFAULT = re.compile(r"[{\[,:]\s*[\w$]+\s*=(?![=>])")
 
 # Decorators: @Controller(...)  @Get('/path')  @Post()
 _DECORATOR = re.compile(r"^\s*@(?P<name>[A-Za-z_$][\w$.]*)")
@@ -94,10 +121,37 @@ _EXPORT_LIST = re.compile(
 )
 # STACK-102: `this[name]()` can call any method of the class
 _CALL_BY_NAME = re.compile(r"\bthis\[(?![\"'] *[\"']\])[^\]\n]+\]\s*(?:\?\.)?\(")
-# STACK-102: what makes a file a module; without it its functions are global
-_MODULE_SYNTAX = re.compile(
-    r"^[ \t]*(?:import|export)\b|\bexports\b|\brequire\(|\bdefine\(", re.MULTILINE
+# The same for an object: `this[name]`, `Object.values(this)`, `const self = this`.
+# `this.save` names the method. Binding a method of the object, or a function
+# written there, gives nothing away; `init.bind(this)` gives it all to init.
+_THIS_AS_VALUE = re.compile(r"\bthis\b(?!\s*\??\.\s*[A-Za-z_$])")
+_BOUND_TO_THIS = re.compile(r"(?:\bthis\s*\.\s*[\w$]+|\})\s*\.\s*bind\(\s*this\b")
+_EXPORTED_VARIABLE = re.compile(
+    r"^[ \t]*export\s+(?:const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)", re.MULTILINE
 )
+# `App` as in `register(App)` or `{ ...App }`, but not `App.save`
+_VARIABLE_USED_WHOLE = re.compile(
+    r"(?:(?<![\w$.])|(?<=\.\.\.))(?P<name>[A-Za-z_$][\w$]*)(?![\w$])"
+    r"(?!\s*\??\.\s*[A-Za-z_$])"
+)
+# The same in the text of a file, where the words of a comment are names as well
+_LOOKED_UP = re.compile(r"(?<![\w$.'\"/])(?P<name>[A-Za-z_$][\w$]*)(?:\?\.|!)?\[")
+_BEFORE_NAME = re.compile(
+    r"(?:[({\[,=:?&|!]|=>|\.\.\.|\b(?:return|await|yield|typeof|in|of|new|case)\b)"
+    r"\s*(?P<name>[A-Za-z_$][\w$]*)"
+)
+_AFTER_NAME = re.compile(r"\s*(?:[)}\],;:?&|!=]|\Z|(?:as|in|instanceof)\b)|[ \t]*\n")
+_VARIABLE_KEYWORD = re.compile(r"\b(?:const|let|var)\s+$")
+# STACK-102: what makes a file a module; without it its functions are global.
+# `require(["x"], function () { ... })` loads AMD modules from a plain script, and
+# `customElements.define()` has nothing to do with modules. A file that asks for
+# `typeof module` or `typeof define` is made to run as a plain script as well.
+# `export` and `import` can also be names of properties and methods.
+ES_MODULE = re.compile(r"^[ \t]*(?:import|export)\b\s*[\w$*{\"'@]", re.MULTILINE)
+_COMMON_JS = re.compile(
+    r"(?<![\w$.])(?:(?:module\.)?exports\b(?!\s*[:(])|require\((?!\s*\[)|define\()"
+)
+_ALSO_A_SCRIPT = re.compile(r"\btypeof\s+(?:module|exports|require|define)\b")
 # VIBE-103: a top-level declaration that exists only for the type checker
 _TYPE_DECL = re.compile(
     r"^(?:export\s+)?(?:declare\s+\S|type\s+[A-Za-z_$]|interface\s+[A-Za-z_$])"
@@ -105,6 +159,7 @@ _TYPE_DECL = re.compile(
 _TYPE_CONTINUES_AFTER = ("=", "|", "&", ",", "<", "?", ":", "extends")
 _TYPE_CONTINUES_BEFORE = ("|", "&", "?", ":", "extends")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
+_WORD = re.compile(r"[\w$]+")
 _EXPORT_DEFAULT_NAME = re.compile(
     r"^\s*export\s+default\s+(?P<name>[A-Za-z_$][\w$]*)\s*;?\s*$"
 )
@@ -112,7 +167,10 @@ _EXPORT_DEFAULT_NAME = re.compile(
 # Call expression — best effort: name( OR obj.name(
 # Type arguments and an optional-call dot may sit between the name and "(":
 # getJson<Booking[]>(url), track?.("made")
+# The receiver is "App" in App.save(), window.App.save() and ...App.rows().
 _CALL = re.compile(
+    r"(?:(?:(?<![\w$.])|(?<=\.\.\.))(?:(?:window|globalThis)\s*\??\.\s*)?"
+    r"(?P<receiver>[A-Za-z_$][\w$]*)\s*\??\.\s*)?"
     r"(?P<name>[A-Za-z_$][\w$]*)\s*"
     r"(?:<[^<>()=;]*(?:<[^<>()=;]*>[^<>()=;]*)*>\s*)?(?:\?\.)?\("
 )
@@ -144,17 +202,28 @@ _RUNTIME_START = re.compile(
     r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?"
     r"(?:const|let|var|function|class|import|if|for|while|return)\b"
 )
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# The text of a template literal up to what has a meaning in it, and the tokens of
+# the code in its `${...}`
+_IN_TEMPLATE_TEXT = re.compile(r"[`\\]|\$\{")
+_TEMPLATE_TOKEN = re.compile(r"\s+|[\w$]+|//|/\*|=>|\+\+|--|.")
+_STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+_TAG_START = re.compile(r"</?[\w$.]*[\s/>]")
+_REGEX = re.compile(r"/(?:[^/\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+/")
 _REGEX_MAY_FOLLOW = set("(,=:[!&|?{};+-*%~^")
 _REGEX_KEYWORDS = ("return", "typeof", "case", "throw", "await", "yield", "void")
+_LONGEST_KEYWORD = max(map(len, _REGEX_KEYWORDS))
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# A "/" after one of these divides; after one of the keywords it does not
+_VALUE_ENDS = (")", "]", "}", '"', "++", "--", "<", ">")
+_BEFORE_CONDITION = ("if", "while", "for", "with")
+_BEFORE_VALUE = {*_REGEX_KEYWORDS, "in", "of", "instanceof", "delete", "do", "else"}
+# A line that holds more literals without an end than this is no code; looking for
+# the end of each one would take time that grows with the square of its length
+_MAX_UNCLOSED = 50
 
 # End of a function signature on the declaration line: ") {" or "): Type {"
 _SIGNATURE_END = re.compile(r"\)\s*(?::\s*[^={]+)?\s*\{")
-
-# A line ending with one of these continues on the next line.
-_CONTINUATION_ENDINGS = ("=>", "(", "[", "{", ",", "+", "-", "*", "/", "&", "|", "?")
-_CONTINUATION_ENDINGS += (":", "=", ".")
-# A line starting with one of these continues the previous line.
-_CONTINUATION_STARTS = (".", "?", ":", "+", "-", "*", "/", "%", "&", "|", "^", "=", ",")
 
 # Tokens that look like calls but are control flow / not real function calls
 _CALL_BLOCKLIST = {
@@ -204,6 +273,8 @@ _ROUTE_DECORATORS = {
 # treated as a declaration without a body.
 _MAX_SIGNATURE_LINES = 60
 
+_Lines = TypeVar("_Lines", bound="_CodeLines")
+
 
 class _CodeLines:
     """Read a file line by line and tell code from strings and comments.
@@ -219,12 +290,44 @@ class _CodeLines:
       a call inside ``${...}`` is still seen.
 
     Template literals and block comments may span lines; that state is kept
-    between calls.
+    between calls. The code in a ``${...}`` can hold template literals of its own.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, nested: bool = True) -> None:
         self.in_block_comment = False
-        self.in_template = False
+        self.nested = nested  # False: every "`" ends the open template literal
+        # The open template literals, the innermost last. Each has the number of
+        # "{" open in its `${...}`: 0 in the text of the literal.
+        self.templates: list[int] = []
+        # The last two tokens of the code in a `${...}`, and its open "(": True for
+        # one that holds the condition of an `if` or a loop
+        self._last = self._second_last = ""
+        self._conditions: list[bool] = []
+        self._unclosed = 0  # literals without an end on this line
+        self._closing_tag = -1  # where the last "</" of this line is
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @classmethod
+    def clean_all(cls, lines: list[str]) -> list[tuple[str, str]]:
+        """``clean`` for every line of a file."""
+        return cls.read_all(lines)[1]
+
+    @classmethod
+    def read_all(
+        cls: type[_Lines], lines: list[str]
+    ) -> tuple[_Lines, list[tuple[str, str]]]:
+        """The same, and what read them.
+
+        A file that seems to end inside a template literal was misread somewhere,
+        which hides all that follows. It is then read again by the simpler rule
+        that every "`" ends the open literal.
+        """
+        cleaner = cls()
+        cleaned = [cleaner.clean(line) for line in lines]
+        if cleaner.templates:
+            cleaner = cls(nested=False)
+            cleaned = [cleaner.clean(line) for line in lines]
+        return cleaner, cleaned
 
     def clean(self, line: str) -> tuple[str, str]:
         code: list[str] = []
@@ -232,6 +335,8 @@ class _CodeLines:
         length = len(line)
         index = 0
         quote = ""
+        self._unclosed = 0
+        self._closing_tag = line.rfind("</") if "`" in line or self.templates else -1
 
         def emit(char: str, keep_for_calls: bool = False) -> None:
             code.append(" ")
@@ -242,23 +347,20 @@ class _CodeLines:
             if self.in_block_comment:
                 end = line.find("*/", index)
                 stop = length if end < 0 else end + 2
-                for _ in range(index, stop):
-                    emit(" ")
+                for position in range(index, stop):
+                    # kept for ``read_templates``, which looks for each "`"
+                    mark = bool(self.templates) and line[position] == "`"
+                    emit(line[position], mark)
                 self.in_block_comment = end < 0
                 index = stop
-            elif self.in_template:
-                if char == "\\" and index + 1 < length:
-                    emit(char, True)
-                    emit(line[index + 1], True)
-                    index += 2
-                    continue
-                if char == "`":
-                    self.in_template = False
-                    code.append(char)
-                    calls.append(char)
-                else:
-                    emit(char, True)
-                index += 1
+            elif self.templates:
+                stop = self._template_step(line, index)
+                closed = not self.templates  # the "`" that ends the outermost one
+                for position in range(index, stop):
+                    emit(line[position], True)
+                if closed:
+                    code[-1] = char
+                index = stop
             elif quote:
                 if char == "\\" and index + 1 < length:
                     emit(" ")
@@ -272,17 +374,18 @@ class _CodeLines:
                 else:
                     emit(" ")
                 index += 1
-            elif char == "/" and line.startswith("//", index):
+            elif char == "/" and self._comment_starts(line, index):
                 break  # the rest of the line is a comment
             elif char == "/" and line.startswith("/*", index):
                 self.in_block_comment = True
             elif char == "/" and self._regex_starts(code, line, index):
                 end = self._regex_end(line, index)
-                code.append("/")
+                # a "/" at the end of a line would read as a division that goes on
+                code.append('"')
                 calls.append("/")
                 for _ in range(index + 1, end):
                     emit(" ")
-                code.append("/")
+                code.append('"')
                 calls.append("/")
                 index = end + 1
             elif char in "\"'" and line.find(char, index + 1) > 0:
@@ -292,7 +395,7 @@ class _CodeLines:
                 calls.append(char)
                 index += 1
             elif char == "`":
-                self.in_template = True
+                self.templates.append(0)
                 code.append(char)
                 calls.append(char)
                 index += 1
@@ -302,14 +405,108 @@ class _CodeLines:
                 index += 1
         return "".join(code), "".join(calls)
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _template_step(self, line: str, index: int) -> int:
+        """Read one piece of a template literal; returns where the next starts."""
+        if self.templates[-1]:
+            return self._template_code_step(line, index)
+        mark = _IN_TEMPLATE_TEXT.search(line, index)
+        if mark is None:
+            return len(line)
+        if mark.start() > index:
+            return mark.start()
+        if mark.group() == "\\":
+            return min(index + 2, len(line))
+        if mark.group() == "`":
+            self.templates.pop()
+            self._remember('"')  # to the code around it a value, like a string
+        elif self.nested:
+            self.templates[-1] = 1
+            self._remember("{")
+        return mark.end()
+
+    def _template_code_step(self, line: str, index: int) -> int:
+        """The same for the code in a `${...}`."""
+        match = _TEMPLATE_TOKEN.match(line, index)
+        assert match is not None
+        token, stop = match.group(), match.end()
+        if token.isspace():
+            return stop
+        if token == "//" and not self._in_jsx_text(line, index):
+            return len(line)  # a comment
+        if token == "/*":
+            self.in_block_comment = True
+            return stop
+        pattern = self._literal_at(token, line, index)
+        if pattern and self._unclosed < _MAX_UNCLOSED:
+            literal = pattern.match(line, index)
+            if literal:
+                token, stop = '"', literal.end()
+            else:
+                self._unclosed += 1
+        if token == "`":
+            self.templates.append(0)
+        elif token == "{":
+            self.templates[-1] += 1
+        elif token == "}":
+            self.templates[-1] -= 1
+        elif token == "(":
+            loop = self._last == "await" and self._second_last == "for"
+            self._conditions.append(loop or self._last in _BEFORE_CONDITION)
+        elif token == ")" and self._conditions and self._conditions.pop():
+            token = ";"  # a statement follows
+        self._remember(token)
+        return stop
+
+    def _in_jsx_text(self, line: str, index: int) -> bool:
+        """True for the "//" of an address and of `<b>a // b</b>`."""
+        if index > 1 and line[index - 1] == ":" and line[index - 2].isalpha():
+            return True
+        if index > self._closing_tag:
+            return False
+        end = line.rfind(">", 0, index)  # of the tag before the text
+        start = line.rfind("<", 0, end) if end > 0 else -1
+        return start >= 0 and _TAG_START.match(line, start) is not None
+
+    def _literal_at(self, token: str, line: str, index: int) -> re.Pattern[str] | None:
+        """The pattern of the string or regular expression that may start here."""
+        if token in ("'", '"'):
+            # the apostrophe of "don't" in the text of JSX starts no string
+            in_word = index > 0 and _WORD.match(line[index - 1])
+            return None if in_word and self._last not in _BEFORE_VALUE else _STRING
+        return _REGEX if token == "/" and not self._after_value() else None
+
+    def _remember(self, token: str) -> None:
+        self._second_last, self._last = self._last, token
+
+    def _after_value(self) -> bool:
+        """True when the last token ends a value, so that a "/" divides it."""
+        last, before = self._last, self._second_last
+        if last == "!":  # `total! / 2`, but also `!/x/.test(y)`
+            last, before = before, ""
+        if _WORD.match(last):
+            return last not in _BEFORE_VALUE or before == "."
+        return last in _VALUE_ENDS
+
+    @staticmethod
+    def _comment_starts(line: str, index: int) -> bool:
+        """False for the "//" of an address in JSX text, `<p>http://a.vn</p>`."""
+        address = line.endswith(("http:", "https:"), 0, index)
+        return line.startswith("//", index) and not address
+
     @staticmethod
     def _regex_starts(code: list[str], line: str, index: int) -> bool:
         """True when the "/" at ``index`` opens a regular expression literal."""
         if line.startswith("/>", index):
             return False  # the end of a JSX tag
-        before = "".join(code).rstrip()
+        end = len(code)
+        while end and code[end - 1].isspace():
+            end -= 1
+        # the last word is enough, and a minified line is long
+        before = "".join(code[max(0, end - _LONGEST_KEYWORD) : end])
         if before and before[-1] not in _REGEX_MAY_FOLLOW:
-            if not before.endswith(_REGEX_KEYWORDS):
+            # not every ">": in JSX, `<p>/ text /</p>` is no regular expression
+            if not before.endswith(("=>", *_REGEX_KEYWORDS)):
                 return False
         return _CodeLines._regex_end(line, index) > index
 
@@ -334,66 +531,60 @@ class _CodeLines:
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
-def call_text(source: str, declared: set[int]) -> list[str]:
-    """The lines of a script with only the text that is searched for calls.
+def _used_whole(text: str) -> set[str]:
+    """The names that ``text``, which can hold prose, seems to use as a value.
 
-    The rest is blank and the positions stay the same: comments, strings, lines
-    that import, the name of a decorator, and what stands before the body on the
-    line that declares a function or a class: `run(cb = make()) {`. ``declared``
-    holds the lines that a function or class of the graph starts on.
+    `f(App)`, `<Form app={App} />`, `return App;` and `App[key]`, but not the
+    App of "see App" or of "the App, which".
     """
-    cleaner = _CodeLines()
-    cleaned = [cleaner.clean(line) for line in source.split("\n")]
-    result = [calls for _, calls in cleaned]
+    names = {match["name"] for match in _LOOKED_UP.finditer(text)}
+    for match in _BEFORE_NAME.finditer(text):
+        if _AFTER_NAME.match(text, match.end()):
+            names.add(match["name"])
+    return names
 
-    def blank(index: int, end: int) -> None:
-        result[index] = " " * end + result[index][end:]
 
-    for index, (code, _) in enumerate(cleaned):
-        decorator = _DECORATOR.match(code)
-        if decorator:
-            blank(index, decorator.end())
-        elif _IMPORT_LINE.match(code):
-            blank(index, len(code))
-    for index in sorted(line - 1 for line in declared if line <= len(cleaned)):
-        code = cleaned[index][0]
-        is_arrow = _ARROW_CONST.match(code) is not None
-        if is_arrow or not _ARROW_OPEN.match(code):
-            tail = "" if _CLASS_DECL.match(code) else code
-            tail = tail and TypeScriptParser._body_tail(code, is_arrow)
-            blank(index, len(code) - len(tail))
-            continue
-        # `const name = (`: the line where the list of parameters ends
-        parens = code.count("(") - code.count(")")
-        for later in range(index + 1, min(index + _MAX_SIGNATURE_LINES, len(cleaned))):
-            code = cleaned[later][0]
-            end = TypeScriptParser._closing_paren(code, parens)
-            if end >= 0:
-                arrow = _ARROW_TAIL.match(code[end + 1 :])
-                blank(later, end + 1 + (arrow.end() if arrow else 0))
-                break
-            parens += code.count("(") - code.count(")")
-    return result
+def _rank(value: FunctionValue) -> tuple[bool, int]:
+    """The lowest of several functions with one name is the one to show."""
+    return value.on_window, value.depth
 
 
 class _OpenFunction:
     """A function whose end has not been seen yet."""
 
-    __slots__ = ("node", "depth_before", "opened", "expression", "balance", "parens")
+    __slots__ = (
+        "node",
+        "depth_before",
+        "opened",
+        "expression",
+        "balance",
+        "parens",
+        "last_segment",
+    )
 
     def __init__(
-        self, node: Node, depth_before: int, opened: bool, expression: bool
+        self,
+        node: Node,
+        depth_before: int,
+        opened: bool,
+        expression: bool,
+        last_segment: int | None = None,
     ) -> None:
         self.node = node
         self.depth_before = depth_before
         self.opened = opened  # the block body's "{" has been seen
         self.expression = expression  # arrow function with an expression body
+        # index of the segment it ends on, when that is known in advance
+        self.last_segment = last_segment
         self.balance = 0  # open "(" and "[" of an expression body
         self.parens = 0  # open "(" of a signature whose body has not opened
 
 
 class TypeScriptParser(BaseParser):
     """Regex-based TS/JS parser. Extends BaseParser interface."""
+
+    # What a subclass appends to the name of a method call before parsing
+    member_suffix = ""
 
     def supported_extensions(self) -> list[str]:
         return [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
@@ -405,8 +596,7 @@ class TypeScriptParser(BaseParser):
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
         """Imports, re-exports and type-only declarations at the top level."""
-        cleaner = _CodeLines()
-        code = [cleaner.clean(raw)[0] for raw in lines]
+        code = [text for text, _ in _CodeLines.clean_all(lines)]
         source = "\n".join(lines)
         ranges: list[tuple[int, int]] = []
         for pattern in (_IMPORT_STMT, _REEXPORT_STMT):
@@ -471,7 +661,8 @@ class TypeScriptParser(BaseParser):
         # when the builder supplies one, so they are the same on every machine.
         id_path = rel_path if rel_path is not None else file_path
         try:
-            return self._parse_source(source, id_path, base_module)
+            nodes, edges = self._parse_source(source, id_path, base_module)
+            return nodes, self._link_calls(nodes, edges)
         except Exception as exc:  # noqa: BLE001 — graceful skip per AC
             self.failure = "syntax_error"
             print(f"[WARN] TS parser: failed on {file_path}: {exc}")
@@ -492,11 +683,18 @@ class TypeScriptParser(BaseParser):
 
         lines = source.splitlines()
         fdd_by_line = self._extract_fdd(lines)
-        cleaner = _CodeLines()
-        cleaned = [cleaner.clean(raw) for raw in lines]
+        cleaned = _CodeLines.clean_all(lines)
         code_lines = [code for code, _ in cleaned]
         importer = file_path.as_posix()
         edges: list[Edge] = self._import_edges(lines, code_lines, rel_module, importer)
+        code = "\n".join(code_lines)
+        values, left_out = self._one_of_each_name(function_values(code), code)
+        parts = segments(cleaned, values)
+        part_offsets = [part.offset for part in parts]
+        names_on_line: dict[int, dict[str, list[int]]] = {}
+        line_offsets = [0]  # where each line starts in the file's code
+        for text in code_lines:
+            line_offsets.append(line_offsets[-1] + len(text) + 1)
 
         # State
         class_stack: list[tuple[Node, int]] = []  # [(class node, brace depth before)]
@@ -538,6 +736,61 @@ class TypeScriptParser(BaseParser):
             pending_decorators.clear()
             return node
 
+        def link_to_outer_function(fnode: Node) -> None:
+            """A function declared inside another one is part of it: link them,
+            so a change in a nested handler reaches the component."""
+            if open_funcs and open_funcs[-1].node.id != fnode.id:
+                outer = open_funcs[-1].node
+                fnode.metadata["nested_in"] = outer.id
+                edges.append(
+                    Edge(
+                        source=outer.id,
+                        target=fnode.id,
+                        edge_type=EdgeType.CALLS,
+                        metadata={"via": "nested"},
+                    )
+                )
+
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        def columns_of(name: str, idx: int) -> list[int]:
+            """Where line ``idx`` has ``name``, in comments and strings too."""
+            if idx not in names_on_line:
+                found = names_on_line[idx] = {}
+                for word in _WORD.finditer(lines[idx - 1]):
+                    text = word[0]
+                    if self.member_suffix:
+                        text = text.removesuffix(self.member_suffix)
+                    found.setdefault(text, []).append(word.start())
+            return names_on_line[idx].get(name, [])
+
+        def declare_value(value: FunctionValue, idx: int, depth_before: int) -> None:
+            """Add a function value; its end is already known."""
+            self._close_pending_siblings(open_funcs, depth_before, idx - 1)
+            if value.owner:
+                owner = f"{rel_module}.{value.owner}"
+                fnode = new_node(value.name, NodeType.METHOD, idx, parent=owner)
+            else:
+                fnode = new_node(value.name, NodeType.FUNCTION, idx)
+            if value.owner or value.on_window:
+                fnode.metadata["object"] = value.owner or "window"
+            if value.is_setter:
+                fnode.metadata["setter"] = True
+            if value.owner and value.on_window:  # `window.App = { ... }`
+                fnode.metadata["object_shared"] = True
+            if value.owner and value.is_arrow:
+                fnode.metadata["is_arrow"] = True
+            fnode.metadata["rank"] = _rank(value)
+            link_to_outer_function(fnode)
+            last = bisect_left(part_offsets, value.end) - 1
+            fnode.line_end = parts[last].line_number
+            start = value.start - line_offsets[idx - 1]
+            end = value.end - line_offsets[fnode.line_end - 1]
+            if any(at < start for at in columns_of(value.name, idx)) or any(
+                at >= end for at in columns_of(value.name, fnode.line_end)
+            ):
+                fnode.metadata["named_beside"] = True
+            open_funcs.append(_OpenFunction(fnode, depth_before, True, False, last))
+
         def declare_function(
             name: str,
             start: int,
@@ -557,19 +810,7 @@ class TypeScriptParser(BaseParser):
             """
             self._close_pending_siblings(open_funcs, depth_before, start - 1)
             fnode = new_node(name, self._classify_func(pending_decorators), start)
-            # A function declared inside another one is part of it: link them,
-            # so a change in a nested handler reaches the component.
-            if open_funcs and open_funcs[-1].node.id != fnode.id:
-                outer = open_funcs[-1].node
-                fnode.metadata["nested_in"] = outer.id
-                edges.append(
-                    Edge(
-                        source=outer.id,
-                        target=fnode.id,
-                        edge_type=EdgeType.CALLS,
-                        metadata={"via": "nested"},
-                    )
-                )
+            link_to_outer_function(fnode)
             self._harvest_calls(call_tail, fnode.id, edges)
             self._open_function(
                 open_funcs,
@@ -591,11 +832,20 @@ class TypeScriptParser(BaseParser):
             else:
                 self._harvest_calls(text, rel_module, edges, module_file=importer)
 
-        for idx in range(1, len(lines) + 1):
+        for position, (idx, line, call_text, _, value) in enumerate(parts):
             # ``line`` is code only; ``call_text`` also keeps template literals
-            line, call_text = cleaned[idx - 1]
             delta = line.count("{") - line.count("}")
-            next_text = code_lines[idx].strip() if idx < len(lines) else ""
+            following = parts[position + 1 : position + 2]
+            next_text = following[0].code.strip() if following else ""
+            self._close_ended_values(open_funcs, position)
+
+            # `const f = function (`, `window.f = (` or a method in an object.
+            # The segments that follow, up to its end, are its body.
+            if value:
+                pending_arrow = None
+                declare_value(value, idx, depth)
+                depth += delta
+                continue
 
             # Arguments of a multi-line decorator, e.g. `@Component({ ... })`
             if decorator_parens > 0:
@@ -713,7 +963,7 @@ class TypeScriptParser(BaseParser):
 
             # Method inside class. Control-flow lines such as `if (x) {` also
             # match the method pattern; they are handled as ordinary lines.
-            m_match = _METHOD_DECL.match(line) if class_stack else None
+            m_match = self._method_declaration(line) if class_stack else None
             mname = m_match.group("name") if m_match else ""
             if m_match and (mname not in _CALL_BLOCKLIST or mname == "constructor"):
                 cls_node, _ = class_stack[-1]
@@ -766,6 +1016,8 @@ class TypeScriptParser(BaseParser):
         # Anything still open runs to the end of the file; a signature whose
         # body never opened has no body.
         for open_func in open_funcs:
+            if open_func.last_segment is not None:
+                continue
             has_body = open_func.opened or open_func.expression
             open_func.node.line_end = len(lines) if has_body else 0
         for cls_node, _ in class_stack:
@@ -775,7 +1027,20 @@ class TypeScriptParser(BaseParser):
             node.line_end = node.line_end or node.line_start
             if node.name in default_names and not node.parent_class:
                 node.metadata["export_default"] = True
+            if node.id.removeprefix(f"{rel_module}.") in left_out:
+                node.metadata["shares_name"] = True
         self._mark_exported(nodes, code_lines)
+        in_code: dict[str, list[str]] = {}  # the text of each object
+        in_source: dict[str, list[str]] = {}
+        calls_text = "\n".join(calls for _, calls in cleaned)
+        for owner, span in {(v.owner, v.object_span) for v in values if v.owner}:
+            in_code.setdefault(owner, []).append(calls_text[slice(*span)])
+            first, last = (bisect_right(line_offsets, at) - 1 for at in span)
+            part = lines[first : last + 1]
+            part[-1] = part[-1][: span[1] - line_offsets[last]]
+            in_source.setdefault(owner, []).extend(part)
+        shared = {value.owner for value in values if value.is_mixed} | default_names
+        self._mark_objects(nodes, (calls_text, in_code), (source, in_source), shared)
         hashes = named_hashes(lines, [(n.id, n.line_start, n.line_end) for n in nodes])
         for node in nodes:
             node.metadata["body_hash"] = hashes[node.id]
@@ -783,10 +1048,111 @@ class TypeScriptParser(BaseParser):
         return nodes, edges
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @staticmethod
+    def _one_of_each_name(
+        values: list[FunctionValue], code: str
+    ) -> tuple[list[FunctionValue], set[str]]:
+        """The function values that get a node, and the names of the others.
+
+        Two functions of the same name would have the same id, and the last one
+        would hide the other. A function the line rules find comes first, as in
+        `function save() {}` with `window.save = () => save()` below it; then the
+        one with the fewest braces around it, and of those the last. The code of
+        the others counts as part of what is around them.
+        """
+        names = {value.owner or value.name for value in values}
+        taken: set[str] = set()  # by a function or class of the line rules
+        classes: set[str] = set()
+        for match in _DECLARATION.finditer(code) if names else ():
+            if match["name"] in names:
+                line = match[0]
+                if _CLASS_DECL.match(line):
+                    classes.add(match["name"])
+                is_open = line.count("(") > line.count(")")
+                if any(
+                    rule.match(line) for rule in (_FUNC_DECL, _ARROW_CONST, _CLASS_DECL)
+                ) or (is_open and _ARROW_OPEN.match(line)):
+                    taken.add(match["name"])
+        best: dict[tuple[str, str], tuple[bool, int]] = {}
+        for value in values:
+            key = (value.owner, value.name)
+            best[key] = min(best.get(key, _rank(value)), _rank(value))
+        kept: list[FunctionValue] = []
+        left_out: set[str] = set()
+        seen: set[tuple[str, str, bool]] = set()
+        for value in values:
+            name = f"{value.owner}.{value.name}".lstrip(".")
+            is_taken = value.owner in classes if value.owner else value.name in taken
+            if is_taken or _rank(value) > best[value.owner, value.name]:
+                left_out.add(name)
+                continue
+            kept.append(value)
+            # equally deep, as in `if (a) { var f = ... } else { var f = ... }`
+            key = (value.owner, value.name, value.is_setter)
+            if key in seen:
+                left_out.add(name)
+            seen.add(key)
+        return kept, left_out
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _link_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
+        """Point `App.save()` and `this.save()` at the methods of the object App.
+
+        Only objects of the same file are known here. Any other method call
+        keeps the bare name of the method.
+        """
+        by_id = {node.id: node for node in nodes}
+        owners = {
+            node.metadata["object"]: node.parent_class
+            for node in nodes
+            if "object" in node.metadata and node.parent_class
+        }
+
+        def around(node: Node | None) -> Iterator[Node]:
+            """The function itself, then the functions it is written in."""
+            seen: set[str] = set()
+            while node and node.id not in seen:
+                yield node
+                seen.add(node.id)
+                node = by_id.get(node.metadata.get("nested_in", ""))
+
+        def object_of_this(caller: Node | None) -> str:
+            for node in around(caller):
+                if "object" in node.metadata:
+                    # an arrow function has the `this` of the code around the object
+                    return "" if "is_arrow" in node.metadata else node.parent_class
+            return ""
+
+        def can_see(caller: Node | None, method: Node) -> bool:
+            """False for an object that is local to a function without the caller."""
+            home = method.metadata.get("nested_in")
+            return not home or any(node.id == home for node in around(caller))
+
+        for node in nodes:
+            node.metadata.pop("rank", None)
+        for edge in edges:
+            receiver = edge.metadata.pop("receiver", "")
+            if not receiver or not owners:
+                continue
+            caller = by_id.get(edge.source)
+            is_this = receiver == "this"
+            owner = object_of_this(caller) if is_this else owners.get(receiver, "")
+            method = f"{owner}.{edge.target.removesuffix(self.member_suffix)}"
+            if owner and method in by_id:
+                if is_this or can_see(caller, by_id[method]):
+                    edge.target = method
+        return edges
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
     # STACK-102: an exported function can be used by something outside the
     # files CBM reads (a framework, a URL), so the graph records which ones are.
-    @staticmethod
-    def _mark_exported(nodes: list[Node], code_lines: list[str]) -> None:
+    def _is_plain_script(self, code: str) -> bool:
+        """True when what the file declares at its top level is global."""
+        if ES_MODULE.search(code):
+            return False
+        return not _COMMON_JS.search(code) or bool(_ALSO_A_SCRIPT.search(code))
+
+    def _mark_exported(self, nodes: list[Node], code_lines: list[str]) -> None:
         """Set ``metadata["exported"]`` on what the file exports by name.
 
         A plain script exports nothing and shares everything: a page, or the host
@@ -794,7 +1160,7 @@ class TypeScriptParser(BaseParser):
         `module.exports = name` is the default export of a CommonJS file.
         """
         code = "\n".join(code_lines)
-        is_script = not _MODULE_SYNTAX.search(code)
+        is_script = self._is_plain_script(code)
         listed: set[str] = set()
         whole = ""
         for match in _EXPORT_LIST.finditer(code):
@@ -819,9 +1185,83 @@ class TypeScriptParser(BaseParser):
             ):
                 node.metadata["exported"] = True
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _mark_objects(
+        self,
+        nodes: list[Node],
+        in_code: tuple[str, dict[str, list[str]]],
+        in_source: tuple[str, dict[str, list[str]]],
+        shared: set[str],
+    ) -> None:
+        """Set ``metadata["object_shared"]`` on methods of an object used whole.
+
+        `register(App)`, `export { App }` and `Object.values(this)` give every
+        method to code that never says its name. Only `App.save` does. As in
+        ``_mark_exported``, a plain script shares all it has.
+
+        ``in_code`` and ``in_source`` are the code-only view and the text of the
+        file, each with the part inside the braces of every object. The view
+        can take code for a string, as after the apostrophe in JSX text, so the
+        text is searched as well, for what looks like code. ``shared`` holds the
+        objects known to be shared.
+        """
+        methods: dict[str, list[Node]] = {}
+        setters: set[str] = set()
+        for node in nodes:
+            if "setter" in node.metadata:
+                setters.add(node.id)
+            if "object" in node.metadata and node.parent_class:
+                methods.setdefault(node.metadata["object"], []).append(node)
+        if not methods:
+            return
+        # `this` anywhere in the braces: `run: debounce(function () { ... })` is
+        # called on the object too, though it is no method of its own here
+        code, objects = in_code
+        for name, parts in objects.items():
+            text = _BOUND_TO_THIS.sub("", self._as_written(" ".join(parts)))
+            if _THIS_AS_VALUE.search(text):
+                shared.add(name)
+        source, objects = in_source
+        for name, parts in objects.items():
+            text = _BOUND_TO_THIS.sub("", self._as_written("\n".join(parts)))
+            if name not in shared and "this" in _used_whole(text):
+                shared.add(name)
+        shared |= _used_whole(self._as_written(source))
+        code = self._as_written(code)
+        shared.update(match["name"] for match in _EXPORTED_VARIABLE.finditer(code))
+        for match in _EXPORT_LIST.finditer(code):
+            shared.update(_IDENTIFIER.findall(match["list"] or match["one"]))
+        for match in _VARIABLE_USED_WHOLE.finditer(code):
+            if match["name"] not in methods or match["name"] in shared:
+                continue
+            before = code[max(0, match.start() - 16) : match.start()]
+            if not _VARIABLE_KEYWORD.search(before):
+                shared.add(match["name"])
+        is_script = self._is_plain_script(code)
+        for name, held in methods.items():
+            for node in held:
+                if is_script or name in shared:
+                    node.metadata["object_shared"] = True
+                if node.id in setters:  # a getter of the same name has the same id
+                    node.metadata["setter"] = True
+
+    def _as_written(self, code: str) -> str:
+        return code.replace(self.member_suffix, "") if self.member_suffix else code
+
     # ─────────────────────────────────────────────────────────────────
     # Scope tracking (VIBE-102)
     # ─────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _close_ended_values(open_funcs: list[_OpenFunction], position: int) -> None:
+        """Pop the function values that ended before segment ``position``."""
+        for index, open_func in enumerate(open_funcs):
+            last = open_func.last_segment
+            if last is not None and last < position:
+                for inner in open_funcs[index + 1 :]:
+                    inner.node.line_end = inner.node.line_end or open_func.node.line_end
+                del open_funcs[index:]
+                return
+
     def _open_function(
         self,
         open_funcs: list[_OpenFunction],
@@ -842,7 +1282,7 @@ class TypeScriptParser(BaseParser):
             node.line_end = idx
         elif is_arrow:
             balance = self._bracket_balance(tail)
-            if tail.strip() and balance <= 0 and self._expression_ends(tail, next_text):
+            if tail.strip() and balance <= 0 and expression_ends(tail, next_text):
                 node.line_end = idx
                 return
             open_func = _OpenFunction(node, depth_before, False, True)
@@ -867,6 +1307,8 @@ class TypeScriptParser(BaseParser):
         stripped = line.strip()
         while open_funcs:
             top = open_funcs[-1]
+            if top.last_segment is not None:
+                break  # _close_ended_values closes it
             if top.expression:
                 top.balance += self._bracket_balance(line)
                 if depth < top.depth_before:
@@ -876,7 +1318,7 @@ class TypeScriptParser(BaseParser):
                     break
                 elif not stripped:
                     top.node.line_end = max(idx - 1, top.node.line_start)
-                elif self._expression_ends(stripped, next_text):
+                elif expression_ends(stripped, next_text):
                     top.node.line_end = idx
                 else:
                     break
@@ -923,20 +1365,52 @@ class TypeScriptParser(BaseParser):
                 break
             open_funcs.pop()
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
     @staticmethod
-    def _expression_ends(text: str, next_text: str) -> bool:
-        """True when a bracket-balanced expression stops at the end of ``text``.
+    def _method_declaration(line: str) -> re.Match[str] | None:
+        """The match for `run(row) {`, but not for `save(row, function (err) {`.
 
-        ``next_text`` is the following line, stripped. Code written without
-        semicolons relies on this: the expression goes on only if this line
-        ends, or the next one starts, with an operator.
+        In a declaration the list of parameters ends before the body opens. If it
+        goes on after this line, as in `run(@Body() {`, what is there has to tell.
         """
-        stripped = text.strip()
-        if stripped.endswith(";"):
+        match = _METHOD_DECL.match(line)
+        if match is None:
+            return None
+        parameters = line[match.end("name") :]
+        end = TypeScriptParser._closing_paren(parameters, 0)
+        if end >= 0:
+            declared = parameters[end + 1 :].lstrip().startswith((":", "{"))
+        elif match.group("name") == "constructor" or match.group("modifiers"):
+            declared = True
+        else:
+            declared = TypeScriptParser._has_parameters(parameters)
+        return match if declared else None
+
+    @staticmethod
+    def _has_parameters(text: str) -> bool:
+        """True when the list that ``text`` opens and does not close is one of
+        parameters: `(a, cb = function () {`, but not `(a, function () {`."""
+        levels: list[list[str]] = []  # what stands directly in each open bracket
+        for char in text:
+            if char in "([{":
+                levels.append([char])
+            elif char in ")]}":
+                if len(levels) > 1:
+                    levels.pop()
+                    levels[-1].append(")" if char == ")" else "_")
+            elif levels:
+                levels[-1].append(char)
+        outer, *inner = ("".join(level) for level in levels)
+        if _PARAMETER.search(outer):
             return True
-        if stripped.endswith(_CONTINUATION_ENDINGS):
-            return False
-        return not next_text.startswith(_CONTINUATION_STARTS)
+        before = outer
+        for level in inner:  # `{ a: { b = 1`, but not the body of `{ a() { b = 1`
+            if not before.rstrip().endswith(("(", ",", "...", ":", "{", "[")):
+                return False
+            if _INNER_DEFAULT.search(level):
+                return True
+            before = level
+        return False
 
     @staticmethod
     def _closing_paren(text: str, open_count: int) -> int:
@@ -970,12 +1444,15 @@ class TypeScriptParser(BaseParser):
 
         With ``module_file`` the call is made by the file's top-level code,
         which is no node: the edge is marked ``module_level`` and the builder
-        turns it into a dependency of the file.
+        turns it into a dependency of the file. ``receiver`` is what a method
+        is called on; ``_link_calls`` uses it and takes it out again.
         """
         found: list[tuple[str, dict]] = []
         for call in _CALL.finditer(text):
             if call.group("name") not in _CALL_BLOCKLIST:
-                found.append((call.group("name"), {}))
+                receiver = call.group("receiver")
+                metadata = {"receiver": receiver} if receiver else {}
+                found.append((call.group("name"), metadata))
         for tag in _JSX_TAG.finditer(text):
             found.append((tag.group("name"), {"via": "jsx"}))
         for name, metadata in found:

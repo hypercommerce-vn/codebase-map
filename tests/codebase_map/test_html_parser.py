@@ -59,6 +59,10 @@ def _lines(graph: Graph) -> dict[str, int]:
     return {node.id: node.line_start for node in graph.nodes.values()}
 
 
+def _spans(graph: Graph) -> dict[str, tuple[int, int]]:
+    return {node.id: (node.line_start, node.line_end) for node in graph.nodes.values()}
+
+
 def _changed(before: Graph, after: Graph) -> set[str]:
     """Functions whose fingerprint, which snapshot-diff compares, moved."""
     return {
@@ -391,7 +395,7 @@ class TestImpact:
             'import { other } from "./api.js";\n'
             "function save() {}\n"
             "function submit(on) {\n  save();\n"
-            """  el.innerHTML = `<b ${on ? 'data-action="save" disabled' : ''}></b>`;\n"""
+            """  el.innerHTML = `<b ${on ? 'data-action="save" x' : ''}></b>`;\n"""
             "}\n",
             "unknown",
         ),
@@ -399,6 +403,18 @@ class TestImpact:
             'import { save as Base, other } from "./api.js";\n'
             "function save() {}\n"
             "class Page extends Base.Row {\n  row = save();\n}\n",
+            "unknown",
+        ),
+        "renamed import as the base of a class that is a value": (
+            'import { save as Base, other } from "./api.js";\n'
+            "function save() {}\n"
+            "const make = () => class Page extends Base { row = save(); };\n",
+            "unknown",
+        ),
+        "renamed import as the decorator of a property": (
+            'import { save as put, other } from "./api.js";\n'
+            "function save() {}\n"
+            "class Page {\n  @put\n  row = save();\n}\n",
             "unknown",
         ),
         "renamed import put in an object on the line of a function": (
@@ -505,7 +521,8 @@ class TestImpact:
         ),
         "import that leads nowhere": (
             "<script>\nfunction save() {}\nsave();\n</script>\n"
-            '<script type="module">\nimport { save } from "/x/api.js";\nsave();</script>'
+            '<script type="module">\nimport { save } from "/x/api.js";\n'
+            "save();</script>"
         ),
         "renamed import passed on": (
             "<script>\nfunction save() {}\nsave();\n</script>\n"
@@ -836,3 +853,187 @@ class TestWithoutConfig:
         (project / "codebase-map.json").write_text(advice, encoding="utf-8")
         ids, out = self._generate(capsys)
         assert ids == {"app.run", "index.html.addRow", "index.html.sumRows"}
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestFunctionsWrittenAsValues:
+    """The three ways AI-written single-page tools declare their functions."""
+
+    def test_function_expression(self, project: Path) -> None:
+        graph = _page(
+            project,
+            """<script>
+const addRow = function () {
+  save();
+};
+const save = async function () {
+  await store.put(rows());
+};
+var rows = function* () { yield 1; };
+</script>
+""",
+        )
+        assert _spans(graph) == {
+            "index.html.addRow": (2, 4),
+            "index.html.save": (5, 7),
+            "index.html.rows": (8, 8),
+        }
+        assert _calls(graph) == {
+            ("index.html.addRow", "index.html.save"),
+            ("index.html.save", "index.html.rows"),
+        }
+
+    def test_window_function(self, project: Path) -> None:
+        graph = _page(
+            project,
+            """<button onclick="addRow()">Thêm</button>
+<script>
+(function () {
+  window.addRow = function () {
+    window.save();
+  };
+  window.save = () => {
+    document.title = "x";
+  };
+})();
+</script>
+<script>addRow();</script>
+""",
+        )
+        assert _spans(graph) == {
+            "index.html.addRow": (4, 6),
+            "index.html.save": (7, 9),
+        }
+        assert _calls(graph) == {("index.html.addRow", "index.html.save")}
+        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.addRow"]
+
+    def test_object_methods(self, project: Path) -> None:
+        """Called through the object, also from another script of the page."""
+        graph = _page(
+            project,
+            """<script>
+const App = {
+  rows: [],
+  init() {
+    this.load();
+    render();
+  },
+  save: function () {
+    localStorage.setItem("rows", JSON.stringify(App.rows));
+  },
+  load: () => {
+    App.save();
+  },
+};
+function render() {
+  save();
+}
+function save() {
+  form.load();
+}
+</script>
+<script>
+document.addEventListener("DOMContentLoaded", () => App.init());
+function start() {
+  window.App.save();
+}
+</script>
+""",
+        )
+        assert _spans(graph) == {
+            "index.html.App.init": (4, 7),
+            "index.html.App.save": (8, 10),
+            "index.html.App.load": (11, 13),
+            "index.html.render": (15, 17),
+            "index.html.save": (18, 20),
+            "index.html.start": (24, 26),
+        }
+        assert _calls(graph) == {
+            ("index.html.App.init", "index.html.App.load"),
+            ("index.html.App.init", "index.html.render"),
+            ("index.html.App.load", "index.html.App.save"),
+            ("index.html.render", "index.html.save"),
+            ("index.html.start", "index.html.App.save"),
+        }
+        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.App.init"]
+
+    def test_object_of_another_file(self, project: Path) -> None:
+        """A script that imports App does not mean the App of the other script."""
+        graph = _page(
+            project,
+            """<script>
+var App = {
+  save() {},
+};
+</script>
+<script type="module">
+import { App } from "./app.js";
+function go() { App.save(); }
+</script>
+""",
+        )
+        assert _calls(graph) == set()
+
+    def test_a_wrapper_in_another_script(self, project: Path) -> None:
+        graph = _page(
+            project,
+            """<script>
+window.save = () => save(1);
+</script>
+<script>
+function save(a) {
+  go();
+}
+</script>
+""",
+        )
+        assert _spans(graph) == {"index.html.save": (5, 7)}
+        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.save"]
+
+    def test_the_same_name_in_a_callback_of_another_script(self, project: Path) -> None:
+        """The function main finds stays; the code of the other one is kept."""
+        graph = _page(
+            project,
+            """<script>
+function lam() {
+  go();
+}
+function go() {}
+function stop() {}
+</script>
+<script>
+function start() {
+  run(() => {
+    const lam = function () {
+      const inner = () => stop();
+    };
+  });
+}
+</script>
+""",
+        )
+        assert _spans(graph)["index.html.lam"] == (2, 4)
+        assert graph.nodes["index.html.lam"].metadata["shares_name"]
+        assert graph.nodes["index.html.inner"].metadata["nested_in"] == (
+            "index.html.start"
+        )
+        assert _calls(graph) >= {
+            ("index.html.lam", "index.html.go"),
+            ("index.html.inner", "index.html.stop"),
+        }
+
+    def test_the_same_name_equally_deep_in_two_scripts(self, project: Path) -> None:
+        block = "<script>\n{\n  const lam = function () {};\n}\n</script>\n"
+        graph = _page(project, block + block)
+        assert _spans(graph)["index.html.lam"] == (8, 8)
+        assert graph.nodes["index.html.lam"].metadata["shares_name"]
+
+    def test_values_in_a_minified_library(self, project: Path) -> None:
+        """Its functions stay out of the graph, however they are written."""
+        library = "var a=function(t){return t},b={run:function(){return a(1)}};" * 200
+        graph = _page(
+            project,
+            f"<script>\n{library}\nvar b={{go:function(){{}}}};{library}\n"
+            "const App = {\n  init: function () {},\n};\n</script>\n",
+        )
+        assert set(_spans(graph)) == {"index.html.App.init"}
