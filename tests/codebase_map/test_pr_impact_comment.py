@@ -331,6 +331,19 @@ def view0():
             {"app/__init__.py": ""},
             "app.core.save",
         ),
+        (  # imported, and another function has the name
+            {"app/m.py": "from app.core import save\n", "app/b.py": CORE},
+            {},
+            "app.core.save",
+        ),
+        (  # through the module, and another function has the name
+            {
+                "app/m.py": "from app import core\n\nX = core.save()\n",
+                "app/b.py": CORE,
+            },
+            {},
+            "app.core.save",
+        ),
         (  # another method has the name
             {"app/core.py": METHODS, "app/v.py": METHOD_USER},
             {"app/core.py": METHODS.replace("def save", "def store", 1)},
@@ -344,7 +357,45 @@ def test_name_of_a_removed_function_still_in_use(
     before = {"app/core.py": CORE, **before}
     result = compare(before, {"app/core.py": NO_SAVE, **edits})
     assert result.risk == bot.UNKNOWN
-    assert (what, "removed, but its name is still in use") in result.gaps
+    assert (what, "removed, but something may still use it") in result.gaps
+
+
+def test_removed_method_that_python_calls(compare: Compare) -> None:
+    init = "    def __init__(self, a=1):\n        self.a = a\n\n"
+    code = f"class A:\n{init}    def go(self):\n        return 1\n\n\nclass B:\n{init}"
+    user = "from app.core import A, B\n\n\ndef view0():\n    return A(1), B(1)\n"
+    before = {"app/core.py": code, "app/v.py": user}
+    result = compare(before, {"app/core.py": code.replace(init, "", 1)})
+    why = "removed, but something may still use it"
+    assert (result.risk, result.gaps[0]) == (bot.UNKNOWN, ("app.core.A.__init__", why))
+
+
+def test_class_removed_with_all_its_uses(compare: Compare) -> None:
+    held = "class _A:\n    def __init__(self):\n        self.a = 1\n\n\n"
+    before = {"app/core.py": held + CORE.replace("1", "_A()", 1), "app/v.py": USER}
+    result = compare(before, {"app/core.py": CORE})
+    assert (result.changed, result.removed, result.gaps) == (1, 2, [])
+    assert result.risk == bot.LOW
+
+
+@pytest.mark.parametrize(
+    "before, after", [(CORE, CORE + "def (:\n"), (CORE + "def (:\n", CORE)]
+)
+def test_syntax_error_does_not_remove_or_add_functions(
+    compare: Compare, before: str, after: str
+) -> None:
+    result = compare({"app/core.py": before, "app/v.py": USER}, {"app/core.py": after})
+    assert (result.changed, result.removed) == (0, 0)
+    assert result.gaps == [("app/core.py", "could not be parsed")]
+    assert result.risk == bot.UNKNOWN
+
+
+def test_code_moved_into_the_tests_is_not_a_test(compare: Compare) -> None:
+    before = {"app/core.py": CORE, "app/v.py": USER, "server/s.py": "x = 1\n"}
+    result = compare(
+        before, {"app/core.py": CORE_CHANGED}, {"server/s.py": "tests/s.py"}
+    )
+    assert result.risk == bot.UNKNOWN
 
 
 def test_removed_function_whose_name_lives_elsewhere(compare: Compare) -> None:
@@ -406,6 +457,40 @@ class Child(Base):
         (
             {"app/core.py": CORE, "app/v.py": USER},
             {"app/core.py": "print()\n\n\n" + CORE_CHANGED},
+            {},
+            "app/core.py",
+            "code outside functions changed",
+        ),
+        (  # takes the place of the function above it
+            {"app/core.py": CORE, "app/v.py": USER},
+            {"app/core.py": CORE_CHANGED + "\n\nload = None\n"},
+            {},
+            "app/core.py",
+            "code outside functions changed",
+        ),
+        (
+            {"app/core.py": CORE, "app/v.py": USER},
+            {"app/core.py": CORE_CHANGED + "\n\nfrom json import loads as load\n"},
+            {},
+            "app/core.py",
+            "a new import may change",
+        ),
+        (  # `xml.dom` is not there without the first one
+            {
+                "app/core.py": "import xml.dom\nimport xml.sax\n\n\n" + CORE,
+                "app/v.py": USER,
+            },
+            {"app/core.py": "import xml.sax\n\n\n" + CORE_CHANGED},
+            {},
+            "app/core.py",
+            "an import was replaced or dropped",
+        ),
+        (  # fails on import when the key is missing
+            {"app/core.py": "import os\n\n\n" + CORE, "app/v.py": USER},
+            {
+                "app/core.py": "import os\n\nKEY = os.environ['KEY']\n\n\n"
+                + CORE_CHANGED
+            },
             {},
             "app/core.py",
             "code outside functions changed",

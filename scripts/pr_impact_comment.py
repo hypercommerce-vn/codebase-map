@@ -57,7 +57,7 @@ _TESTS = "tests/"
 _MAX_LISTED = 10
 
 
-@dataclass
+@dataclass(frozen=True)
 class Change:
     """One changed file; ``old_path`` is set when it was moved."""
 
@@ -146,6 +146,15 @@ class Side:
     def source(self, path: str) -> Source | None:
         return read_source(self.root / path) if path in self.files else None
 
+    def unparsed(self, path: str) -> bool:
+        """Whether the file is part of the map and its functions are not known."""
+        return path in self.files and self.source(path) is None
+
+    def file_of(self, user: str) -> str:
+        """The file of something `impact` lists: a function, a module or a file."""
+        node = self.nodes.get(user)
+        return node.file_path if node else self.modules.get(user, user)
+
 
 def load_side(root: Path) -> Side | None:
     """The project in ``root``; None when its map is missing, broken or empty."""
@@ -172,11 +181,11 @@ class Source:
     """A Python file, without its comments and docstrings."""
 
     code: str  # all of it, to see whether anything that runs differs
-    imports: dict[str, str]  # {name in this file: what it stands for}
+    imports: dict[str, str]  # {name in this file, or "a.b" of `import a.b`: origin}
     top: list[str]  # the other statements outside functions and classes
-    constants: dict[str, str]  # {statement in ``top``: the name it only defines}
+    constants: dict[str, str]  # {statement in ``top``: name it gives a fixed value}
     decorators: dict[str, str]  # {function or class: its decorators}
-    names: set[str]  # every name the file uses
+    names: set[str]  # every name the file uses, not those it only defines
 
 
 @lru_cache(maxsize=None)
@@ -205,8 +214,7 @@ def read_source(path: Path) -> Source | None:
             if isinstance(node, ast.ImportFrom):
                 origin = "." * node.level + (node.module or "") + ":"
             for alias in node.names:
-                name = alias.asname or alias.name.split(".")[0]
-                key = f"* {origin}" if alias.name == "*" else name
+                key = f"* {origin}" if alias.name == "*" else alias.asname or alias.name
                 source.imports[key] = origin + alias.name
         elif isinstance(node, definitions):
             source.decorators[node.name] = str(
@@ -214,31 +222,36 @@ def read_source(path: Path) -> Source | None:
             )
         else:
             source.top.append(text)
-            targets = getattr(node, "targets", None) or [getattr(node, "target", None)]
-            if (
-                isinstance(node, (ast.Assign, ast.AnnAssign))
-                and len(targets) == 1
-                and isinstance(targets[0], ast.Name)
-                and not any(isinstance(part, ast.Call) for part in ast.walk(node))
-            ):
-                source.constants[text] = targets[0].id
+            if isinstance(node, ast.Assign) and _is_fixed(node.value):
+                if len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    source.constants[text] = node.targets[0].id
     return source
+
+
+def _is_fixed(value: ast.expr) -> bool:
+    """Whether it is written out in full, so that it cannot fail or do anything."""
+    try:
+        ast.literal_eval(value)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        return False
+    return True
 
 
 def _outside_functions(old: Source, new: Source) -> str:
     """What changed outside functions that code which looks the same can feel."""
     added = [text for text in new.top if text not in old.top]
+    known = old.names | old.decorators.keys()  # names that already mean something
     if (
         [text for text in new.top if text in old.top] != old.top  # or in another order
         # A new constant matters only to code that names it, which is new too
-        or any(new.constants.get(text, "") in {"", *old.names} for text in added)
+        or any(new.constants.get(text, "") in {"", *known} for text in added)
         or any(new.decorators.get(k, v) != v for k, v in old.decorators.items())
     ):
         return "code outside functions changed, and uses of it are not counted"
     if any(new.imports.get(name) != what for name, what in old.imports.items()):
         return "an import was replaced or dropped"
     if any(
-        name.startswith("*") or name in old.names
+        name.startswith("*") or name.split(".")[0] in known
         for name in new.imports.keys() - old.imports.keys()
     ):
         return "a new import may change what a name stands for"
@@ -253,6 +266,10 @@ def is_document(path: str) -> bool:
     if file.name == "README.md" or (len(file.parts) == 1 and file.suffix == ".md"):
         return True
     return file.parts[0] in _DOCUMENT_DIRS and file.suffix.lower() in _DOCUMENTS
+
+
+def _is_test(change: Change) -> bool:
+    return all(p.startswith(_TESTS) for p in (change.path, change.old_path) if p)
 
 
 def risk_level(count: int) -> str:
@@ -302,7 +319,7 @@ def assess(
         # Nothing the count misses could change the level
         result.gaps = []
         result.indirect = False
-    elif result.gaps or any(not path.startswith(_TESTS) for path in result.not_read):
+    elif result.gaps or not all(map(_is_test, set(code) - set(read))):
         # The count is a minimum. It cannot show that the risk is low.
         result.reason = "part of the effect could not be counted"
         if level == LOW:
@@ -322,6 +339,9 @@ def _count(result: Assessment, read: list[Change], base: Side, head: Side) -> No
     before, after = base.nodes, head.nodes
     changed = [n for i, n in after.items() if _body(n) != _body(before.get(i))]
     removed = [n for i, n in before.items() if i not in after]
+    # Functions do not come and go because a file cannot be parsed
+    changed = [n for n in changed if not base.unparsed(n.file_path)]
+    removed = [n for n in removed if not head.unparsed(n.file_path)]
     result.changed, result.removed = len(changed), len(removed)
 
     affected: set[str] = set()
@@ -332,17 +352,16 @@ def _count(result: Assessment, read: list[Change], base: Side, head: Side) -> No
         for node in nodes:
             match = side.engine.impact_report(node.id, depth=DEPTH).matches[0]
             for item in match.affected:
-                user = side.nodes.get(item)
-                if user:
+                if item in side.nodes:
                     affected.add(item)
-                    with_affected.add(user.file_path)
+                    with_affected.add(side.file_of(item))
                 else:
-                    importers.add(side.modules.get(item, item))
+                    importers.add(side.file_of(item))
             affected.update(match.module_level)
             result.indirect |= bool(match.open_ends)
             unlinked = match.mentions["total"] or match.through_family
-            if side is base and _still_used(node, head):
-                doubts.append((node.id, "removed, but its name is still in use"))
+            if side is base and _still_used(node, base, head):
+                doubts.append((node.id, "removed, but something may still use it"))
             elif match.status == "unknown" or unlinked:
                 doubts.append((node.id, "may have users the bot cannot see"))
     # An import is a use of its own only where no function was found to use it
@@ -358,25 +377,30 @@ def _count(result: Assessment, read: list[Change], base: Side, head: Side) -> No
     result.gaps += doubts
 
 
-def _still_used(removed: Any, head: Side) -> bool:
-    """Whether some code still names a function that is gone."""
+def _still_used(removed: Any, base: Side, head: Side) -> bool:
+    """Whether code that is still there may use a function that is gone."""
+    name = removed.name
+    if name.startswith("__") and name.endswith("__"):
+        # Python calls it, for example `A.__init__` in `A()`, as long as A is there
+        owner = removed.id.rpartition(".")[0]
+        return not removed.parent_class or owner in head.nodes
     if any(edge.target == removed.id for edge in head.engine.graph.edges):
         return True
-    if all(node.name != removed.name for node in head.nodes.values()):
-        return removed.name in head.names
-    # Another function has that name. Elsewhere the name can mean that one, but
-    # the file the function was in has to import it.
-    own = head.source(removed.file_path)
-    return bool(own and removed.name in own.names - own.imports.keys())
+    if all(node.name != name for node in head.nodes.values()):
+        return name in head.names
+    # Another function has that name, so elsewhere the name can mean that one. The
+    # files that used this one must import it anew, or not have the name any more.
+    match = base.engine.impact_report(removed.id, depth=1).matches[0]
+    files = {base.file_of(user) for user in (*match.affected, *match.module_level)}
+    sources = map(head.source, files)
+    return any(own and name in own.names - own.imports.keys() for own in sources)
 
 
 def _gap(change: Change, base: Side, head: Side, seen: set[str]) -> str:
     """Why the functions that differ are not all that changed in this file."""
-    old, new = base.source(change.base_path), head.source(change.path)
-    if (change.base_path in base.files and not old) or (
-        change.path in head.files and not new
-    ):
+    if base.unparsed(change.base_path) or head.unparsed(change.path):
         return "could not be parsed"
+    old, new = base.source(change.base_path), head.source(change.path)
     if old and (new is None or change.old_path):
         return "removed or moved, so uses of its constants are not counted"
     if old and new:
