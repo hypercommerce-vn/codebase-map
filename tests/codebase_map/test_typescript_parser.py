@@ -1150,12 +1150,15 @@ class TestCallsThatTakeAFunction:
             "save(this.a ? [a] : function (err) {",
             "save((row) => pick(row), function (err) {",
             "save(a === b, function (err) {",
+            "save({ a: () => { b = 1, c = function () {",
+            "save({ a() { b = 1; }, done() {",
         ],
     )
     def test_no_method_and_the_call_is_kept(self, tmp_path: Path, call: str) -> None:
+        close = "}" * (call.count("{") - call.count("}"))
         source = (
             "class A {\n  run() {\n"
-            f"    {call}\n      done();\n    }}{' }' if '{ a' in call else ''});\n"
+            f"    {call}\n      done();\n    {close});\n"
             "    after();\n  }\n  end() {}\n}\n"
         )
         nodes, edges = _parse(tmp_path, source)
@@ -1243,6 +1246,8 @@ class TestCallsThatTakeAFunction:
             ("run(id, { a, onDone = pick(function () {", "}) } = {}"),
             ("run({ done: onDone = function () {", "} }"),
             ("run({ api = { get() {", "} } }"),
+            ("run({ a, b: { c = function () {", "} } }"),
+            ("run({ a, b: [{ c = function () {", "} }] }"),
             ("run([a, cb = function () {", "}]"),
             ("run(...[a, cb = function () {", "}]"),
         ],

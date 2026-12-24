@@ -209,7 +209,6 @@ _IN_TEMPLATE_TEXT = re.compile(r"[`\\]|\$\{")
 _TEMPLATE_TOKEN = re.compile(r"\s+|[\w$]+|//|/\*|=>|\+\+|--|.")
 _STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
 _TAG_START = re.compile(r"</?[\w$.]*[\s/>]")
-_WORD = re.compile(r"[\w$]")
 _REGEX = re.compile(r"/(?:[^/\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+/")
 _REGEX_MAY_FOLLOW = set("(,=:[!&|?{};+-*%~^")
 _REGEX_KEYWORDS = ("return", "typeof", "case", "throw", "await", "yield", "void")
@@ -1388,8 +1387,14 @@ class TypeScriptParser(BaseParser):
         outer, *inner = ("".join(level) for level in levels)
         if _PARAMETER.search(outer):
             return True
-        pattern_opens = outer.rstrip().endswith(("(", ",", "...")) and inner
-        return bool(pattern_opens and _INNER_DEFAULT.search(inner[0]))
+        before = outer
+        for level in inner:  # `{ a: { b = 1`, but not the body of `{ a() { b = 1`
+            if not before.rstrip().endswith(("(", ",", "...", ":", "{", "[")):
+                return False
+            if _INNER_DEFAULT.search(level):
+                return True
+            before = level
+        return False
 
     @staticmethod
     def _closing_paren(text: str, open_count: int) -> int:

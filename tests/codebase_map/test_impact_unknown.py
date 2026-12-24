@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -1109,9 +1110,11 @@ class TestFunctionsWrittenAsValues:
 
     @pytest.mark.parametrize("kind", ["script", "page"])
     @pytest.mark.parametrize("case", USED)
-    def test_a_use_without_a_call(self, tmp_path, kind, case) -> None:
+    @pytest.mark.parametrize("name", ["f", "save_all"])
+    def test_a_use_without_a_call(self, tmp_path, kind, case, name) -> None:
         code, lines = self.USED[case]
-        report = self._ask(tmp_path, kind, code, "f")
+        code = re.sub(r"\bf\b", name, code)
+        report = self._ask(tmp_path, kind, code, name)
         assert_not_reassuring(report)
         assert codes(report) == {"mentioned"}
         first = 2 if kind == "script" else 3
