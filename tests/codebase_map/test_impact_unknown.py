@@ -512,6 +512,42 @@ class TestSeveralFunctionsWithOneName:
         }
         assert ask(tmp_path, files, "b.GET").status == "none_found"
 
+    @pytest.mark.parametrize("last", ["b", "weird.c"])
+    def test_a_python_function_under_two_names(self, tmp_path, last) -> None:
+        lib = "def GET():\n    pass\n\n\ndef x():\n    pass\n"
+        text = "from a import GET\nfrom a import GET as fetch\n"
+        text += f"from {last} import x as run\n\nGET(1)\nfetch(2)\nrun()\n"
+        files = {"a.py": lib, "b.py": lib, "app.py": "from b import x\n"}
+        assert ask(tmp_path, {**files, "main.py": text}, "b.GET").status == "none_found"
+        text = text.replace("x as run", "GET as run")
+        report = ask(tmp_path, {**files, "main.py": text}, "b.GET")
+        assert report.status == ("affected" if last == "b" else "unknown")
+
+    def test_a_python_name_that_depends_on_the_system(self, tmp_path) -> None:
+        """The map knows only the last one."""
+        files = {
+            "mac.py": "class Mac:\n    pass\n\n\ndef x():\n    pass\n",
+            "unix.py": "class Unix:\n    pass\n",
+            "main.py": "import sys\nfrom mac import x\n\nif sys.platform:\n"
+            "    from mac import Mac as Result\nelse:\n"
+            "    from unix import Unix as Result\n\nResult()\nx()\n",
+        }
+        report = ask(tmp_path, files, "Mac")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.py:5"]
+
+    @pytest.mark.parametrize(
+        "name, status", [("__all__", "none_found"), ("JOBS", "unknown")]
+    )
+    def test_names_in_all_are_those_of_the_file(self, tmp_path, name, status) -> None:
+        lib = "def save():\n    pass\n\n\ndef x():\n    pass\n"
+        files = {
+            "api.py": lib,
+            "main.py": f'from api import x\n\n{name} = [\n    "x",\n    "save",\n]\n'
+            "\n\ndef save():\n    pass\n\n\nsave()\nx()\n",
+        }
+        assert ask(tmp_path, files, "api.save").status == status
+
     @pytest.mark.parametrize(
         "code",
         [
@@ -523,6 +559,18 @@ class TestSeveralFunctionsWithOneName:
             "class A {\n  run(cb = put(1)) {\n    save();\n  }\n}\n",
             "class A {\n  constructor(b = put(1)) {\n    save();\n  }\n}\n",
             "class A extends mix(put(Base)) {\n  x = save();\n}\n",
+            "class A extends put.Row {\n  x = save();\n}\n",
+            "class A { x = `${put(1)}`;\n  y = save();\n}\n",
+            "const Go = ({ a = <put /> }) => {\n  return save(a);\n};\n",
+            "const go = (cb = put(() => 1)) => {\n  save();\n};\n",
+            "const go = (\n  a,\n  cb = put(1)) => {\n  save();\n};\n",
+            "function go(url = `/x/${put(1)}`) {\n  return save(url);\n}\n",
+            "function go(a = '() {', cb = put(1)) {\n  save();\n}\n",
+            "/* const */ function go(cb = put(1)) {\n  save();\n}\n",
+            "function go(cb = { a: put }) {\n  save();\n}\n",
+            # other text that the parser does not search for calls
+            "import('./x.js').then(() => put(1)); save();\n",
+            "function Go() {\n  save();\n  return <p>http://a.vn {put(1)}</p>;\n}\n",
         ],
     )
     def test_a_call_in_a_signature(self, tmp_path, code) -> None:
@@ -538,9 +586,40 @@ class TestSeveralFunctionsWithOneName:
         line = 3 + code[: code.index("put")].count("\n")
         assert places(report) == [f"main.jsx:{line}"]
 
+    @pytest.mark.parametrize("value", ["GET(1)", "GET", "{ a: GET }"])
+    def test_a_default_value_under_its_own_name(self, tmp_path, value) -> None:
+        lib = "export function GET() {}\nexport function x() {}\n"
+        files = {
+            "a.js": lib,
+            "b.js": lib,
+            "main.ts": 'import { GET as put } from "./a.js";\n'
+            'import { GET } from "./b.js";\n'
+            f"function go(cb = {value}) {{\n  put();\n}}\n",
+        }
+        report = ask(tmp_path, files, "b.GET")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.ts:3"]
+
+    def test_a_comment_in_a_renamed_import(self, tmp_path) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main.js": 'import { save /* old */ as put } from "./api.js";\n'
+            "function save() {}\nsave();\nlater(put);\n",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert places(report) == ["main.js:1"]
+
     @pytest.mark.parametrize(
         "code",
         [
+            "function go(a: ComponentProps<typeof put>) { return put(a); }\n",
+            "function go(a: put, b = 1) { return put(a); }\n",
+            "function go(a) {\n  return put<Array<Row>>(a);\n}\n",
+            "const go = (\n  a,\n) => put(a);\n",
+            "class A {\n  @put()\n  run() {\n    save();\n  }\n}\n",
+            "class A {\n  @put\n  run() {\n    save();\n  }\n}\n",
+            "function go(\n  a = put(1),\n) {\n  return a;\n}\n",
             "function go(a) { return put(a); }\n",
             "const go = (a) => { if (a) { put(a); } };\n",
             "class A {\n  run() { put(1); }\n}\n",
@@ -550,7 +629,7 @@ class TestSeveralFunctionsWithOneName:
     def test_a_call_after_the_signature_has_an_edge(self, tmp_path, code) -> None:
         files = {
             "api.js": "export function save() {}\nexport function x() {}\n",
-            "main.js": 'import { save as put } from "./api.js";\n'
+            "main.ts": 'import { save as put } from "./api.js";\n'
             f"function save() {{}}\n{code}",
         }
         report = ask(tmp_path, files, "api.save")

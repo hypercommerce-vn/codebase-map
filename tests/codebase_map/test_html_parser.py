@@ -387,6 +387,18 @@ class TestImpact:
     # Each has a use of `save` from api.js next to a `save` of its own, or hides it
     API = "export function save() {}\nexport function other() {}\n"
     SAME_ANSWER = {
+        "member of a renamed import as the base class": (
+            'import { save as Base, other } from "./api.js";\n'
+            "function save() {}\n"
+            "class Page extends Base.Row {\n  row = save();\n}\n",
+            "unknown",
+        ),
+        "renamed import put in an object on the line of a function": (
+            'import { save as put, other } from "./api.js";\n'
+            "function save() {}\n"
+            "const submit = () => { save(); return { a: put }; };\n",
+            "unknown",
+        ),
         "renamed import called in a signature": (
             'import { save as put, other } from "./api.js";\n'
             "function save() {}\n"
