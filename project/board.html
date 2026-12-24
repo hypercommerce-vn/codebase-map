@@ -777,7 +777,7 @@ a:hover { text-decoration: underline; }
           <li>✅ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 merged 23/12 (<code>02c9341</code>) · rà soát độc lập 2 vòng</li>
           <li>⏳ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · PR #183 · báo an toàn sai trên 17 app mẫu 73/129 → 0/129 · trên mã thật còn sai 2/80 (JavaScript), 5/266 (Python) · chờ CEO merge</li>
           <li>⬜ STACK-103 (3 SP) · STACK-104 (2 SP)</li>
-          <li>⏳ Ngoài kế hoạch: bot bình luận PR không còn ghi "Low" khi chưa chắc · PR #184 · chờ CEO duyệt</li>
+          <li>⏳ Ngoài kế hoạch: bot bình luận PR không còn ghi "Low" khi chưa chắc · PR #184 · review gate 95% · chờ CEO duyệt</li>
         </ul>
       </div>
     </div>
@@ -1816,7 +1816,7 @@ a:hover { text-decoration: underline; }
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/184" target="_blank">#184</a></td>
         <td>fix(ci): stop the PR impact bot from calling unchecked PRs low risk</td>
         <td><code>claude/musing-turing-482061</code></td>
-        <td>Review gate: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round1_2026-12-24.md" target="_blank">72%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round2_2026-12-24.md" target="_blank">83%</a> → vòng 3 đang chấm · 1020 test qua</td>
+        <td>Review gate: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round1_2026-12-24.md" target="_blank">72%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round2_2026-12-24.md" target="_blank">83%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR184_Round3_2026-12-24.md" target="_blank"><strong>95%</strong></a> SHIPIT + NOTE · 1020 test qua</td>
         <td><span class="badge open">⏳ Chờ CEO duyệt</span></td>
       </tr>
     </tbody>
@@ -2126,7 +2126,7 @@ a:hover { text-decoration: underline; }
       </div>
       <div class="tl-item">
       <div class="tl-date">24/12/2026 · Bot PR</div>
-      <div class="tl-content"><strong>Bot bình luận PR không còn ghi rủi ro thấp khi chưa chắc</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/184" target="_blank">PR #184</a>, ⏳ chờ CEO duyệt): lỗi thấy khi làm STACK-103, cùng nguyên tắc với đợt 1. Trước đây bot chỉ đếm hàm nằm ngoài tệp bị sửa, nên PR #183 sửa 120 hàm vẫn ra "Low". Nay đếm hàm thêm, sửa, xoá cộng mọi thứ phụ thuộc vào chúng; không phân tích được hoặc có thể đếm sót thì ghi "Unknown" kèm lý do. Trên PR đã có: #183 Low → High, #176 Low → Medium or higher, #175 và #177 Low → Unknown.</div>
+      <div class="tl-content"><strong>Bot bình luận PR không còn ghi rủi ro thấp khi chưa chắc</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/184" target="_blank">PR #184</a>, ⏳ chờ CEO duyệt): lỗi thấy khi làm STACK-103, cùng nguyên tắc với đợt 1. Trước đây bot chỉ đếm hàm nằm ngoài tệp bị sửa, nên PR #183 sửa 120 hàm vẫn ra "Low". Nay đếm hàm thêm, sửa, xoá cộng mọi thứ phụ thuộc vào chúng; không phân tích được hoặc có thể đếm sót thì ghi "Unknown" kèm lý do. Trên PR đã có: #183 Low → High, #176 Low → Medium or higher, #175 và #177 Low → Unknown. Review gate 3 vòng: 72% → 83% → 95%, SHIPIT + NOTE.</div>
     </div>
   </div>
 
