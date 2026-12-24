@@ -30,7 +30,7 @@ from codebase_map.fingerprint import HASH_LENGTH
 from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
 from codebase_map.parsers.base import decode_source
 from codebase_map.parsers.html_parser import HTML_EXTENSIONS, is_map_content, split_page
-from codebase_map.parsers.typescript_parser import call_text
+from codebase_map.parsers.script_text import ScriptText
 
 MAX_PLACES = 5  # places kept per name; the total is always kept
 
@@ -300,7 +300,9 @@ _OTHER_TOKENS = re.compile(
 )
 
 # `a as b` in an import or export list, `a: b` in a require or an exports object
-_RENAMED = re.compile(r"([\w$]+)(?:(?:\s|/\*.*?\*/)+as\s+|\s*:\s*)([\w$]+)", re.DOTALL)
+_RENAMED = re.compile(
+    r"([\w$]+)(?:(?:\s|/\*(?:(?!\*/).)*\*/)+as\s+|\s*:\s*)([\w$]+)", re.DOTALL
+)
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # What an export statement gives a name by itself: `{ a, b: b }` and `= a`, but not
 # `{ all: [a] }`, `{ b: x.a }` or `{ b: a || c }`, where `a` is used
@@ -323,18 +325,13 @@ _CALLED = re.compile(
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
+_PART = re.compile(r"(?<![\w.)\]])<[A-Z][\w$]*\.")  # `<Card.Row />` has no edge
 # A component in JSX that the parser links; not `Map<Row>` or `<Row.Cell />`
 _ELEMENT = re.compile(r"(?<![\w.)\]])<(?=[A-Z][\w$]*(?:[\s/>]|$))")
 _MAX_IN_BRACES = 200  # how far back the "{" of `${...}` is looked for
 _UNQUOTED = re.compile(r"[^{}\"'`]*")
 _F_STRING = re.compile(r"(?<!\w)(?:[fF][rR]?|[rR][fF])$")  # what is before the quote
 _DECLARES = re.compile(r"\b(?:def|class|function\s*\*?|const|let|var)\s+$")
-# `class Page extends Base` before the name of the base class, which has an edge
-_EXTENDS = re.compile(r"\bclass\s+[\w$]+\s+extends\s+$")
-# The type of a parameter, `cb: Save`, but not a value: `cb = { a: save }`
-_IN_TYPE = re.compile(r"(?:\btypeof\s+|(?<![|&])[:|&]\s*)[\w.]*$")
-_IN_VALUE = re.compile(r"(?<![=!<>])=(?![=>])\s*[\[{(][^\]})]*$")
-_MAX_DECLARATION = 200  # how far back these are looked for
 # `__all__ = ["save"]` names the functions of the file itself
 _ALL = re.compile(r"\n__all__\s*(?:\+?=|\.extend\()\s*[\[(][^\])]*$")
 _MAX_ALL = 4000
@@ -569,34 +566,27 @@ def _names_in(
     resolved = {imports[name][0] for _, name in in_file.imported if name in imports}
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
-    read: list[str] = []  # the text of a script that has the calls, once needed
+    originals = set(aliases.values())  # `Card` of `import { Card as Base }`
+    read: Optional[ScriptText] = None  # what the parser makes of a script
 
-    def is_read(line: int, start: int) -> bool:
-        """True where the parser looks for calls; elsewhere there is no edge."""
-        if python or not script:
-            return True
-        if not read:
-            read.extend(call_text(source.text, in_file.declared))
-        column = start - lines[line - 1] - 1
-        return read[line - 1][column : column + 1] == text[start]
+    def is_linked(line: int, start: int, called: bool) -> bool:
+        """True where the parser makes an edge, or where the name is a type.
 
-    def is_declared(line: int, start: int, end: int) -> bool:
-        """True for `Base` in `class Page extends Base` and for `@Base`.
-
-        They have an edge but are no calls. `extends Base.Row` has none.
+        ``called`` is for a call or an element. Only a declaration is asked for
+        its types: `function run(row: Row) {`.
         """
-        first = lines[line - 1]
-        if text[first:start].strip() == "@":
+        nonlocal read
+        if python or not script:
+            return called
+        if read is None:
+            read = ScriptText(source.text, in_file.declared)
+        column = start - lines[line - 1] - 1
+        if called and read.is_searched(line, column):
             return True
-        first = max(first, start - _MAX_DECLARATION)
-        return text[end : end + 1] != "." and bool(_EXTENDS.search(text, first, start))
-
-    def is_type(line: int, start: int) -> bool:
-        """True for `Save` in `function run(cb: Save) {`, where it is no use."""
-        if not source.path.endswith(_TYPED) or is_read(line, start):
-            return False
-        before = text[max(0, start - _MAX_DECLARATION) : start]
-        return bool(_IN_TYPE.search(before)) and not _IN_VALUE.search(before)
+        if read.is_linked(line, column):
+            return True
+        typed = source.path.endswith(_TYPED) and read.in_signature(line)
+        return typed and not read.is_value(line, column)
 
     for name, positions in places.items():
         for start in positions:
@@ -619,7 +609,7 @@ def _names_in(
                         linked = _is_linked_call(span, start, end, python)
                         items = {function, name} & index.names
                         if linked and items & index.shared:
-                            linked = is_read(line, start)
+                            linked = is_linked(line, start, True)
                         if python and name in in_file.names:
                             first = max(0, start - _MAX_ALL)
                             linked = linked or _ALL.search(text, first, start)
@@ -670,10 +660,8 @@ def _names_in(
                 linked = _CALLED.match(text, end) or (
                     not source.page and _ELEMENT.match(text, start - 1)
                 )
-                if shared and linked:
-                    linked = is_read(line, start)
-                if shared and not linked and in_file.is_header(line):
-                    linked = is_declared(line, start, end) or is_type(line, start)
+                if shared:
+                    linked = is_linked(line, start, bool(linked))
                 yield function, line, False, (source.page or shared) and not linked
                 member = text[start - 1] == "." and text[start - 3 : start] != "..."
                 if name not in index.names or not member:
@@ -694,15 +682,14 @@ def _names_in(
                     # The markup: `onclick="api.save()"`, `{{ save(row) }}`. The
                     # edges are those of the scripts and say nothing about it.
                     loose = True
-                elif _CALLED.match(text, end) or text[start - 1] == "<":
-                    loose = not is_read(line, start) and not is_declared(
-                        line, start, end
-                    )
                 else:
-                    loose = not in_file.is_header(line)
-                    if script and not loose:  # `run(cb = save) {`, `cb: Save`
-                        loose = not is_type(line, start)
-                        loose = loose and not is_declared(line, start, end)
+                    called = bool(_CALLED.match(text, end)) or text[start - 1] == "<"
+                    if called and name in originals and _PART.match(text, start - 1):
+                        called = False
+                    if script:
+                        loose = not is_linked(line, start, called)
+                    else:
+                        loose = not called and not in_file.is_header(line)
             yield name, line, False, loose
 
 

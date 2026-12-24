@@ -393,6 +393,18 @@ class TestImpact:
             "class Page extends Base.Row {\n  row = save();\n}\n",
             "unknown",
         ),
+        "renamed import as the base of a class that is a value": (
+            'import { save as Base, other } from "./api.js";\n'
+            "function save() {}\n"
+            "const make = () => class Page extends Base { row = save(); };\n",
+            "unknown",
+        ),
+        "renamed import as the decorator of a property": (
+            'import { save as put, other } from "./api.js";\n'
+            "function save() {}\n"
+            "class Page {\n  @put\n  row = save();\n}\n",
+            "unknown",
+        ),
         "renamed import put in an object on the line of a function": (
             'import { save as put, other } from "./api.js";\n'
             "function save() {}\n"

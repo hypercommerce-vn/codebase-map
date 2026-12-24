@@ -21,7 +21,7 @@ from codebase_map.config import Config, SourceConfig
 from codebase_map.features import FeatureStore, compute_impact, format_impact_text
 from codebase_map.graph.builder import GraphBuilder
 from codebase_map.graph.impact import ImpactReport
-from codebase_map.graph.mentions import MAX_PLACES
+from codebase_map.graph.mentions import _RENAMED, MAX_PLACES
 from codebase_map.graph.models import Graph
 from codebase_map.graph.query import QueryEngine
 
@@ -599,6 +599,90 @@ class TestSeveralFunctionsWithOneName:
         report = ask(tmp_path, files, "b.GET")
         assert_not_reassuring(report)
         assert places(report) == ["main.ts:3"]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize("last", [".ts", ".jsx"])
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # classes and decorators that the parser does not link
+            "const make = () => class A extends put { a = save(); };\n",
+            "class A { static B = class C extends put {};\n  a = save();\n}\n",
+            "class A {\n  @put\n  a = save();\n}\n",
+            "class A {\n  @put()\n  a = save();\n}\n",
+            # values among the types
+            "function go(on, k = on ? 1 : put) {\n  save();\n}\n",
+            "function go(k = pick({ a: put })) {\n  save();\n}\n",
+            "class A extends mix({ a: put }) {\n  a = save();\n}\n",
+            "const go = () => { save(); later(put); };\n",
+            "const go = (\n" + "  a,\n" * 59 + "  b = put(1)) => {\n  save();\n};\n",
+        ],
+    )
+    def test_uses_on_the_line_of_a_declaration(self, tmp_path, last, code) -> None:
+        files = {
+            "api.js": "export function save() {}\nexport function x() {}\n",
+            "main" + last: 'import { save as put } from "./api.js";\n'
+            f"function save() {{}}\n{code}",
+        }
+        report = ask(tmp_path, files, "api.save")
+        assert_not_reassuring(report)
+        assert len(places(report)) == 1
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "export const go = (user: User) => {\n  return new User();\n};\n",
+            "async function go(id: string): Promise<User> {\n  return new User();\n}\n",
+            "const Go: FC<User> = () => {\n  return new User();\n};\n",
+            "class A implements User {\n  a = new User();\n}\n",
+            "class A {\n  @Input() user: User;\n  a = new User();\n}\n",
+            "const go = (\n  id: string,\n): Promise<User> => {\n"
+            "  return new User();\n};\n",
+        ],
+    )
+    def test_a_type_in_a_declaration_is_no_use(self, tmp_path, code) -> None:
+        lib = "export class User {}\nexport function x() {}\n"
+        files = {
+            "entity.ts": lib,
+            "model.ts": lib,
+            "app.ts": 'import { x } from "./model";\nx();\n',
+            "main.ts": f'import {{ User }} from "./entity";\n{code}',
+        }
+        assert ask(tmp_path, files, "model.User").status == "none_found"
+        report = ask(tmp_path, files, "entity.User")
+        assert report.status == "affected"
+        assert places(report) == []
+
+    @pytest.mark.parametrize("renamed", [True, False])
+    def test_a_part_of_a_component(self, tmp_path, renamed) -> None:
+        """`<Card.Row />` has no edge; `<Base>`, a renamed `Card`, has one."""
+        lib = "export function Card() {}\nexport function x() {}\n"
+        code = 'import { Card } from "./b";\n'
+        outer = "Card"
+        if renamed:
+            code = 'import { Card as Base } from "./ui";\n' + code
+            outer = "Base"
+        code += "export function Go() {\n"
+        code += f"  return <{outer}><Card.Row /></{outer}>;\n}}\n"
+        files = {
+            "ui.ts": lib,
+            "b.ts": lib,
+            "app.ts": 'import { x } from "./b";\n'
+            'import { x as y } from "./ui";\nx(y());\n',
+            "main.tsx": code,
+        }
+        if renamed:
+            assert_not_reassuring(ask(tmp_path, files, "b.Card"))
+        else:
+            assert ask(tmp_path, files, "ui.Card").status == "none_found"
+
+    def test_many_comments_after_a_renamed_import(self) -> None:
+        """The time must not double with every comment."""
+        text = "save /* a */,\n} from './api.js';\n" + "/* ---- */\n" * 26
+        start = time.perf_counter()
+        assert _RENAMED.match(text) is None
+        assert time.perf_counter() - start < 1
+        assert _RENAMED.match("save /* a */ /*b*/ as put").group(2) == "put"
 
     def test_a_comment_in_a_renamed_import(self, tmp_path) -> None:
         files = {
