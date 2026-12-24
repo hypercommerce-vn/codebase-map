@@ -83,12 +83,13 @@ class SourceText:
     # names of calls on an object, in top-level code, that have no edge
     missed: set[str] = field(default_factory=set)
     # HC-AI | ticket: FDD-TOOL-CODEMAP
-    # STACK-103: (line, column, word) of every name that has an edge of its own
+    # STACK-103: (line, column, word) of each name with an edge of its own; the
+    # (function name, line) from where a function goes on to an unknown place, also
+    # under another name; and the names of the functions that top-level code hands
+    # on, for such an edge explains no other place
     linked: set[tuple[int, int, str]] = field(default_factory=set)
-    # ... and where a function that has an edge is also put somewhere unknown
-    open: set[tuple[int, int, str]] = field(default_factory=set)
-    # the variables and attributes that functions are kept in (``_KeptIn``)
-    kept: Any = None
+    open: set[tuple[str, int]] = field(default_factory=set)
+    handed: set[str] = field(default_factory=set)
     page: bool = False  # part of an HTML page CBM read
 
 
@@ -348,6 +349,8 @@ def find_mentions(
     values: set[str] = set()
     for source in texts:
         in_file = _FileIndex(index, source)
+        for name, line in source.open:
+            found.setdefault(name, set()).add((0, source.path, line))
         for part in _parts(source):
             for name, line, weak, loose in _names_in(part, index, in_file, values):
                 if not loose and in_file.explains(name, line):
@@ -424,7 +427,7 @@ class _GraphIndex:
                 owner, _, name = edge.target.rpartition(".")
                 if owner and name in self.names:
                     self.missed.setdefault(edge.source, set()).add(name)
-            elif edge.source != edge.target:
+            elif edge.source != edge.target and edge.metadata.get("via") != "value":
                 self.used.setdefault(edge.source, set()).add(target.name)
         self.module_calls = {
             path: {graph.nodes[i].name for i in info.get("calls", ())}
@@ -445,28 +448,15 @@ class _FileIndex:
         self._methods = {node.name for node in self.nodes if node.parent_class}
         self.definitions = {(node.name, node.line_start) for node in self.nodes}
         self._starts = [node.line_start for node in self.nodes]
-        self._outer: list[int] = []  # the closest node before that may hold this one
-        for node in self.nodes:
-            at = len(self._outer) - 1
-            while at >= 0 and self.nodes[at].line_end < node.line_start:
-                at = self._outer[at]
-            self._outer.append(at)
         self._module_calls = index.module_calls.get(source.path, set())
+        self._module_calls = self._module_calls - source.handed
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
 
-    # HC-AI | ticket: FDD-TOOL-CODEMAP
-    # STACK-103: a class of 2000 methods must not be read 2000 times
     def _around(self, line: int) -> list[Node]:
-        """The nodes that hold this line, the outer ones first."""
-        found = []
-        at = bisect_right(self._starts, line) - 1
-        while at >= 0:
-            if line <= self.nodes[at].line_end:
-                found.append(self.nodes[at])
-            at = self._outer[at]
-        return found[::-1]
+        last = bisect_right(self._starts, line)
+        return [node for node in self.nodes[:last] if line <= node.line_end]
 
     def in_scope(self, name: str, line: int) -> bool:
         """True when a bare ``name`` can mean a function of this Python file.
@@ -498,18 +488,6 @@ class _FileIndex:
         if around or name in self._module_missed:
             return False
         return name in self._module_calls
-
-    # HC-AI | ticket: FDD-TOOL-CODEMAP
-    def reaches(self, name: str, line: int) -> bool:
-        """True when the code of this line itself has an edge to ``name``.
-
-        An edge of the class around a method does not count: reading a table in
-        the method is news.
-        """
-        around = self._around(line)
-        if not around:
-            return name in self._module_calls
-        return name in self._index.used.get(around[-1].id, ())
 
     def is_header(self, line: int) -> bool:
         """True on a line that declares or decorates: `class A(Base):`."""
@@ -548,18 +526,13 @@ def _names_in(
     """
     text = "\n" + source.text  # so that the first line also follows a line break
     aliases, modules = source.aliases, source.modules
-    kept, linked = source.kept, source.linked
     more = {*aliases, *modules}
-    if kept:
-        more.update(kept.names, kept.members)
-        search = _KeptSearch(kept, in_file, text, source.external)
-    words = index.words if "".join(more).isascii() else _WORDS
+    words = _WORDS if more else index.words
     lines, places = _positions(text, index.wanted, more, words)
     if not places:
         return
 
     python = source.path.endswith(_PYTHON)
-    asked: dict[str, set[int]] = {}  # modules used as a value, for the scopes
     script = source.path.endswith(_SCRIPT)
     if python:
         tokens = _PYTHON_TOKENS
@@ -586,19 +559,13 @@ def _names_in(
             at = bisect_right(starts, start) - 1
             span = spans[at] if at >= 0 and start < spans[at].end() else None
             line = bisect_left(lines, start)
-            if linked and (line, start - lines[line - 1] - 1, name) in linked:
-                if (line, start - lines[line - 1] - 1, name) in source.open:
-                    yield name, line, False, True
-                continue
-            if kept:
-                for function in search.at(name, start, line, span, imports):
-                    yield function, line, False, True
+            # HC-AI | ticket: FDD-TOOL-CODEMAP
+            if (line, start - lines[line - 1] - 1, name) in source.linked:
+                continue  # the builder put it in ``open`` when that is not all
             if name in modules and modules[name] not in values:
                 if _is_value(text, start, end, span, python):
                     if not in_file.rebinds(name, line):
                         values.add(modules[name])
-                    elif kept:  # the scopes know better
-                        asked.setdefault(name, set()).add(line)
             if name in more and name not in aliases and name not in index.names:
                 continue
             if span is not None:
@@ -661,134 +628,6 @@ def _names_in(
                 elif not _CALLED.match(text, end) and text[start - 1] != "<":
                     loose = not in_file.is_header(line)
             yield name, line, False, loose
-
-    if kept:
-        for function, line in search.rest(asked):
-            yield function, line, False, True
-        values.update(modules[name] for name in search.values)
-
-
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-# STACK-103: `TABLE = {"a": save}` has an edge to `save`, but who takes it out of
-# TABLE is not known. Every place that may read TABLE is listed, unless the scopes
-# of Python say that the name is another variable there.
-_WRITTEN = re.compile(
-    r"\s*(?:(?:[-+*/|&^%@]|//|\*\*|<<|>>)?=(?!=)|\[[^\[\]\n]*\]\s*=(?!=)"
-    r"|\.(?:append|appendleft|add|insert|extend|extendleft|update|clear|remove"
-    r"|discard)\()"
-)
-_TYPED_FIELD = re.compile(r"\n[ \t]*[\w.]+$")
-# `getattr(bus, "handler")`, `vars(bus)["handler"]`: names an attribute in a string
-_LOOKED_UP = re.compile(
-    r"(?:\b(?:getattr|hasattr|methodcaller)\([^\n]*,|\battrgetter\("
-    r"|(?:\b__dict__|\bsession_state|\bglobals\(\)|\blocals\(\)|\bvars\([^()\n]*\))"
-    r"(?:\[|\.(?:get|pop)\())\s*$"
-)
-_DOTTED_PATH = re.compile(r"[\"'][\w.]*\w[.:]\w+[\"']")  # "app.TOOLS", "app:TOOLS"
-# A line that hands on or keeps what it reads, or is a part of a longer statement
-_MOVED = re.compile(
-    r"\s*(?:return|yield|for|async|with|await)\b|[^=!<>]=(?!=)|[,(\[{]\s*(?:\#.*)?$"
-)
-
-
-class _KeptSearch:
-    """Finds the places of one file that read what functions are kept in."""
-
-    def __init__(
-        self, kept: Any, in_file: _FileIndex, text: str, external: set[str]
-    ) -> None:
-        self._kept = kept
-        self._in_file = in_file
-        self._text = text
-        self._external = external
-        self._asked: dict[str, set[int]] = {}
-        # (first word of the owner, line, functions if that word is a variable)
-        self._doubts: list[tuple[str, int, set[str]]] = []
-        self.values: set[str] = set()  # names of modules that are used as a value
-
-    def at(
-        self,
-        name: str,
-        start: int,
-        line: int,
-        span: Optional[re.Match],
-        imports: dict[str, tuple[str, bool]],
-    ) -> list[str]:
-        """The functions that are read here through an attribute.
-
-        The bare names are looked at together, in ``rest``.
-        """
-        kept, text, end = self._kept, self._text, start + len(name)
-        inside = span is not None
-        if inside and span.lastgroup != "string":
-            return []
-        if inside and _DOTTED_PATH.fullmatch(span.group()) and text[end] in "\"'":
-            return self._new(kept.members.get(name, ()), line, True)
-        member = text[start - 1] == "." and not text.endswith("...", 0, start)
-        if not member:
-            if name in kept.names and not _is_binding(text, start, end, True):
-                self._asked.setdefault(name, set()).add(line)
-            if (
-                inside
-                and name in kept.members
-                and _LOOKED_UP.search(text, max(0, span.start() - 120), span.start())
-            ):
-                if span.group().strip("\"'") == name:
-                    return self._new(kept.members[name], line, True)
-            return []
-        if name not in kept.members or _WRITTEN.match(text, end):
-            return []
-        if inside and not _in_braces(span, start):
-            return []
-        if _KEY.match(text, end) and _TYPED_FIELD.search(text, 0, start):
-            return []  # `self.handler: Callable`
-        match = _OWNER.search(text, max(0, start - 80), start)
-        owner = match.group(1) if match else ""
-        functions, other = kept.member(owner, name)
-        if owner and functions and _is_package(owner, imports, self._external):
-            functions, other = set(), functions | other
-        if other:
-            self._doubts.append((owner.split(".")[0], line, other))
-        begin = text.rfind("\n", 0, start) + 1
-        stop = text.find("\n", start)
-        whole = text[begin : stop if stop >= 0 else len(text)]
-        return self._new(functions, line, bool(_MOVED.search(whole)))
-
-    def rest(self, modules: dict[str, set[int]]) -> Iterator[tuple[str, int]]:
-        """What is read by a bare name, once the scopes of the file are known."""
-        lines = {line for _, line, _ in self._doubts}
-        lines.update(*self._asked.values(), *modules.values())
-        if not lines:
-            return
-        roots = {root for root, _, _ in self._doubts}
-        wanted = {*self._asked, *modules, *roots}
-        outer: set[tuple[str, int]] = set()  # not a variable of a function there
-        for name, line, what, moved in self._kept.reads(wanted, lines):
-            if what != "class":
-                outer.add((name, line))
-            if name in self._asked:
-                for item in self._new(self._kept.functions(name, what), line, moved):
-                    yield item, line
-            if line in modules.get(name, ()) and what != "class":
-                self.values.add(name)
-        for root, line, functions in self._doubts:
-            if (root, line) not in outer:
-                for item in self._new(functions, line, True):
-                    yield item, line
-
-    def _new(self, functions: set[str], line: int, moved: bool) -> list[str]:
-        """Those that the code of this line has no edge to, or that it passes on."""
-        if moved:
-            return sorted(functions)
-        return sorted(f for f in functions if not self._in_file.reaches(f, line))
-
-
-def _in_braces(span: re.Match, start: int) -> bool:
-    """True for a name in the braces of an f-string."""
-    text = span.string
-    prefix = text[max(0, span.start() - 2) : span.start()].lower()
-    opened = text.rfind("{", span.start(), start)
-    return "f" in prefix and opened > text.rfind("}", span.start(), start)
 
 
 def _closed(text: str) -> str:

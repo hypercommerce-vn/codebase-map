@@ -11,7 +11,7 @@ import builtins
 import os
 import re
 import sys
-from bisect import bisect_left
+from bisect import bisect_right
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -357,74 +357,39 @@ _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 # Fields of an expression or a statement that hold a value handed on as it is
+_ONE_VALUE = (ast.Return, ast.Yield, ast.Assign, ast.AnnAssign, ast.NamedExpr)
 _VALUE_FIELDS: dict[type, tuple[str, ...]] = {
-    ast.List: ("elts",),
-    ast.Tuple: ("elts",),
-    ast.Set: ("elts",),
+    **dict.fromkeys((ast.List, ast.Tuple, ast.Set), ("elts",)),
+    **dict.fromkeys((ast.ListComp, ast.SetComp, ast.GeneratorExp), ("elt",)),
+    **dict.fromkeys((*_ONE_VALUE, ast.DictComp), ("value",)),
     ast.Dict: ("values",),
-    ast.Return: ("value",),
-    ast.Yield: ("value",),
-    ast.Assign: ("value",),
-    ast.AnnAssign: ("value",),
-    ast.NamedExpr: ("value",),
     ast.Lambda: ("body",),
     ast.arguments: ("defaults", "kw_defaults"),
-    ast.ListComp: ("elt",),
-    ast.SetComp: ("elt",),
-    ast.GeneratorExp: ("elt",),
-    ast.DictComp: ("value",),
 }
 # Statements and patterns that give a name a value, with the field of the name.
-# The last ones are not in Python 3.9.
-_NAMING_FIELDS: dict[str, str] = {
-    "FunctionDef": "name",
-    "AsyncFunctionDef": "name",
-    "ClassDef": "name",
-    "ExceptHandler": "name",
-    "arg": "arg",
-    "MatchAs": "name",
-    "MatchStar": "name",
-    "MatchMapping": "rest",
-    "TypeVar": "name",
-    "ParamSpec": "name",
-    "TypeVarTuple": "name",
-}
-_NAMING = {
-    getattr(ast, kind): field
-    for kind, field in _NAMING_FIELDS.items()
-    if hasattr(ast, kind)
-}
+# Python 3.9 does not have those that are looked up by name.
+_NAMING = dict.fromkeys((*_DEFINITIONS, ast.ExceptHandler), "name")
+_NAMING[ast.arg] = "arg"
+for _kind in ("MatchAs", "MatchStar", "TypeVar", "ParamSpec", "TypeVarTuple"):
+    _NAMING[getattr(ast, _kind, ast.ClassDef)] = "name"
+_NAMING[getattr(ast, "MatchMapping", ast.ClassDef)] = (
+    "rest" if hasattr(ast, "MatchMapping") else "name"
+)
 # Calls whose arguments are types
 _TYPE_CALLS = {"NamedTuple", "NewType", "ParamSpec", "TypeAliasType", "TypeVar"}
 _TYPE_CALLS |= {"TypedDict", "assert_type"}
 
-# Code whose value can end up anywhere, with the field of that value
-_GIVES_AWAY = {ast.Return: "value", ast.Yield: "value", ast.YieldFrom: "value"}
-_GIVES_AWAY[ast.comprehension] = "iter"
-# Not in Python 3.9
-_GIVES_AWAY |= {
-    getattr(ast, kind): field
-    for kind, field in (("Match", "subject"), ("TypeAlias", "value"))
-    if hasattr(ast, kind)
-}
-_MOVES = {ast.For, ast.AsyncFor, ast.withitem, ast.NamedExpr, ast.arguments}
-_MOVES |= {*_GIVES_AWAY, *_FUNCTIONS, *_COMPREHENSIONS}
-# Methods that put what they are given into the object they are called on
-_ADDS = {"append", "appendleft", "add", "insert", "extend", "extendleft", "update"}
-_ADDS |= {"setdefault", "push", "put", "put_nowait", "__setitem__", "__ior__", "set"}
-# Methods that give out what is in the object
-_GIVES = {"get", "setdefault", "pop", "popleft", "values", "items", "__getitem__"}
-# Functions that keep or pass on an argument where a reader cannot be recognised
-_HIDES = {"setattr", "__setattr__", "patch", "object", "dict", "set_defaults"}
-_HIDES |= {"SimpleNamespace", "Namespace", "replace", "_replace", "heappush"}
-_HIDES |= {"insort", "insort_left", "insort_right", "setitem", "map", "partial"}
-_HIDES |= {"type"}  # `type("Bot", (), {"on_a": save})`
-# Functions whose result says something about a value and does not hold it
+# The calls that use a function on the spot: see ``_Scan._note_use``. This list is
+# closed. What is not in it keeps its warning, so add only what cannot store or
+# pass on the function it is given.
+# Built-in functions that only say something about a value
 _TELLS = {"isinstance", "issubclass", "len", "bool", "str", "repr", "callable"}
 _TELLS |= {"hasattr", "id", "hash", "print"}
-_SORTS = {"sorted", "min", "max", "sort", "groupby"}  # with `key=save`
-# A parameter with such a default gets what the function returns
-_INJECTS = {"Depends", "Security"}
+_SORTS = {"sorted", "min", "max"}  # with `key=save`
+_INJECTS = {"Depends", "Security"}  # FastAPI calls the function for a parameter
+# `setattr(bus, "on_a", save)`, `heapq.heappush(jobs, save)`: functions that are not
+# of the project and yet put what they are given into an object that may be
+_STORES = {"setattr", "heapq", "bisect", "operator", "functools"}
 _BUILTINS = frozenset(dir(builtins))
 
 
@@ -477,30 +442,38 @@ def _bind_imports(
         _bind(table, alias.asname or alias.name, _UNSURE if outside else what)
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
 class _Scan:
     """What one walk over a piece of code finds."""
 
     __slots__ = ("calls", "called", "values", "assignments", "bound", "imports")
-    __slots__ += ("shared", "receiver", "attributes", "inner", "moves")
+    __slots__ += ("receiver", "attributes", "nested", "used", "_dropped")
 
-    def __init__(self, root: ast.AST) -> None:
+    def __init__(self, root: ast.AST, decorators: bool = False) -> None:
         self.calls: list[ast.Call] = []
         self.called: list[tuple[ast.expr, str]] = []  # (what, target of the edge)
         self.values: list[ast.expr] = []  # names handed on, `save` or `api.save`
         self.assignments: list[ast.stmt] = []
-        self.moves: list[ast.AST] = []  # of the kinds in ``_MOVES``
+        self.nested: list[ast.AST] = []  # functions and comprehensions inside
+        # id of a value in ``values`` that is used on the spot -> the function that
+        # is called with it, None when there is nothing to check
+        self.used: dict[int, ast.expr | None] = {}
+        self._dropped: set[int] = set()  # calls whose result nobody gets
         self.imports: list[ast.Import | ast.ImportFrom] = []
         # Names given a value anywhere inside. Those of a nested function, a lambda
         # or a comprehension are not kept apart: such a name is not followed.
         self.bound: _Bound = {}
-        self.shared: set[str] = set()  # declared `global`
         self.receiver = _receiver(root)  # `self`, unless that is given another value
         self.attributes: set[str] = set()  # given a value: `self.save = x`
-        self.inner: list[ast.AST] | None = None  # see ``_in_function``
         types: set[int] = set()  # lists and tuples that hold types
+        if decorators:
+            for stmt in root.body:
+                self._note_injected(stmt.value, True)
         queue: list[ast.AST] = [root]
         for node in queue:  # grows while it is read
             kind = type(node)
+            if kind in _USES and not (decorators and kind is ast.Expr):
+                self._note_use(node, node is root)
             if kind is ast.Name:
                 if type(node.ctx) is not ast.Load:
                     _bind(self.bound, node.id, id(node))
@@ -533,11 +506,9 @@ class _Scan:
                 continue
             elif kind is ast.Global or kind is ast.Nonlocal:
                 self.bound.update(dict.fromkeys(node.names, _UNSURE))
-                if kind is ast.Global:
-                    self.shared.update(node.names)
                 continue
-            if kind in _MOVES:
-                self.moves.append(node)
+            if kind in _NESTED:
+                self.nested.append(node)
             if kind in _NAMING and node is not root:
                 name = getattr(node, _NAMING[kind])
                 if name:
@@ -545,11 +516,91 @@ class _Scan:
             for name in node._fields:
                 value = getattr(node, name, None)
                 if type(value) is list:
-                    queue.extend(item for item in value if isinstance(item, ast.AST))
+                    queue.extend([v for v in value if isinstance(v, ast.AST)])
                 elif name != "ctx" and isinstance(value, ast.AST):
                     queue.append(value)
         if self.bound.get(self.receiver) is _UNSURE:
             self.receiver = ""
+
+    def _note_use(self, node: Any, is_root: bool) -> None:
+        """Enter in ``used`` the values that ``node`` uses and does not pass on.
+
+        A node is seen before what is inside it.
+        """
+        used = self.used
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in _TELLS:
+                self._note_told(node.args, func)
+            sort = isinstance(func, ast.Attribute) and func.attr == "sort"
+            if sort or getattr(func, "id", "") in _SORTS:
+                for item in node.keywords:
+                    if item.arg == "key":
+                        used[id(item.value)] = None if sort else func
+            if id(node) in self._dropped:
+                for item in (*node.args, *(k.value for k in node.keywords)):
+                    used.setdefault(id(item), func)
+        elif isinstance(node, ast.Expr):
+            self._drop(node.value)
+        elif isinstance(node, (ast.If, ast.While)):
+            self._drop(node.test)
+        elif isinstance(node, ast.Compare):
+            self._note_told([node.left, *node.comparators], None)
+        elif isinstance(node, ast.ExceptHandler):
+            self._note_told([node.type], None)
+        elif isinstance(node, ast.Lambda):
+            # What `lambda: save()` calls runs when the lambda does
+            for item in () if is_root else ast.walk(node.body):
+                if isinstance(item, ast.Call):
+                    self._pass_on([item.func])
+                    used.pop(id(item.func), None)
+                    if id(node) in used:
+                        used[id(item.func)] = used[id(node)]
+        elif isinstance(node, ast.arguments):
+            for item in (*node.defaults, *node.kw_defaults):
+                if isinstance(item, ast.Call) and _last_word(item.func) in _INJECTS:
+                    self._note_injected(item, False)
+        elif isinstance(node, ast.arg):
+            if isinstance(node.annotation, ast.Subscript):
+                self._note_injected(node.annotation, False)
+        else:
+            for item in node.decorator_list:
+                self._note_injected(item, True)
+
+    def _drop(self, node: ast.AST) -> None:
+        """The value of this expression is at most tested."""
+        if isinstance(node, ast.Call):
+            self._dropped.add(id(node))
+        elif isinstance(node, ast.Await):
+            self._drop(node.value)
+        elif isinstance(node, ast.UnaryOp):
+            self._drop(node.operand)
+        elif isinstance(node, ast.BoolOp):
+            for item in node.values:
+                self._drop(item)
+
+    def _note_told(self, values: list[Any], func: ast.expr | None) -> None:
+        """`isinstance(x, (Order, Cart))`, `x in (save, load)`"""
+        for item in values:
+            if isinstance(item, (ast.Tuple, ast.List, ast.Set)):
+                self._note_told(item.elts, func)
+            else:
+                self.used[id(item)] = func
+
+    def _note_injected(self, node: ast.AST | None, decorator: bool) -> None:
+        """`Depends(get_db)` in a parameter or a decorator."""
+        if isinstance(node, ast.Subscript):
+            self._note_injected(node.slice, decorator)
+        elif isinstance(node, (ast.Tuple, ast.List)):
+            for item in node.elts:
+                self._note_injected(item, decorator)
+        elif isinstance(node, ast.Call):
+            values = [*node.args, *(item.value for item in node.keywords)]
+            if _last_word(node.func) in _INJECTS:
+                self.used.update((id(item), node.func) for item in values)
+            elif decorator:
+                for item in values:
+                    self._note_injected(item, True)
 
     def _pass_on(self, values: list[Any]) -> None:
         for value in values:
@@ -563,10 +614,19 @@ class _Scan:
                 self._pass_on(value.values)
 
 
+_NESTED = {*_FUNCTIONS, *_COMPREHENSIONS}
+_USES = {ast.Call, ast.Expr, ast.If, ast.While, ast.Compare, ast.ExceptHandler}
+_USES |= {ast.Lambda, ast.arguments, ast.arg}
+_USES |= {ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef}
+
+
+def _last_word(func: ast.AST) -> str:
+    return getattr(func, "attr", None) or getattr(func, "id", "")
+
+
 def _arguments(call: ast.Call, types: set[int]) -> list[ast.expr]:
     """What a call is given, without the types in `cast(Order, x)`."""
-    func = call.func
-    name = getattr(func, "attr", None) or getattr(func, "id", "")
+    name = _last_word(call.func)
     if name in _TYPE_CALLS:
         types.update(id(node) for node in ast.walk(call))
         return []
@@ -622,28 +682,26 @@ class _ValueUses:
     The parser gives it every piece of code it reads. Once the whole file is
     known, ``edges`` returns a CALLS edge with ``via: value`` for each name that
     may be a function. A name that has more than one meaning gets none. The builder
-    keeps the edges that lead to a function of the project (``_PythonNames``).
+    keeps the edges that lead to a function of the project (``PythonNames``).
     """
 
     def __init__(self, tree: ast.Module, module_id: str, source: str) -> None:
         self._tree = tree
         self._module_id = module_id
+        self._source = source
         self._lines = [] if source.isascii() else source.splitlines()
         self._pieces: list[_Piece] = []
         self._module: _Bound = {}
         self._classes: dict[str, _Bound] = {}
         self._attributes: dict[str, set[str]] = {}  # class -> set on its objects
         self._bodies: set[int] = set()  # pieces that are a module or class body
-        # `Class.name` or `name` of what one assignment puts a function in
-        self._kept: set[str] = set()
-        self._has_global = "global " in source
-        # Every import that gives a name of the module a value, and `import *`
-        self._imported: dict[str, list[tuple[str, bool, int]]] = {}
-        self._stars: list[tuple[str, bool, int]] = []
+        # `Class.name` or `name` of what one assignment makes of a function
+        self._made: set[str] = set()
+        self._stars: list[tuple[str, bool, int]] = []  # modules of `import *`
         star = 0
         for item in tree.body:
             if isinstance(item, (ast.Import, ast.ImportFrom)):
-                self._note_import(item)
+                self._note_star(item)
                 if item.names[0].name == "*":
                     # may replace any name that is there already
                     self._module.update(dict.fromkeys(self._module, _UNSURE))
@@ -655,13 +713,9 @@ class _ValueUses:
             if isinstance(item, _DEFINITIONS) and item.lineno < star:
                 self._module[item.name] = _UNSURE
 
-    def _note_import(self, node: ast.Import | ast.ImportFrom) -> None:
-        table: _Bound = {}
-        _bind_imports(table, node, self._module_id)
-        for name, what in table.items():
-            if what:
-                self._imported.setdefault(name, []).append(what)
+    def _note_star(self, node: ast.Import | ast.ImportFrom) -> None:
         if node.names[0].name == "*":
+            table: _Bound = {}
             node = ast.ImportFrom(node.module, [ast.alias(".")], node.level)
             _bind_imports(table, node, self._module_id)
             if table["."]:
@@ -717,7 +771,7 @@ class _ValueUses:
         for node in scan.imports:
             _bind_imports(scan.bound, node, self._module_id)
             if body and not within:
-                self._note_import(node)
+                self._note_star(node)
         self._pieces.append((owner_id, code, scan, within))
         if body:
             self._bodies.add(id(scan))
@@ -732,7 +786,9 @@ class _ValueUses:
             defaults = [item for item in args.defaults + args.kw_defaults if item]
             if any(type(item) is not ast.Constant for item in defaults):
                 outside = ast.Tuple(elts=defaults, ctx=ast.Load())
-                self._pieces.append((owner_id, outside, _Scan(outside), within))
+                values = _Scan(outside)
+                values.used = scan.used
+                self._pieces.append((owner_id, outside, values, within))
 
     # ── names ────────────────────────────────────────────────────────
     @staticmethod
@@ -787,7 +843,7 @@ class _ValueUses:
             return found if isinstance(found, tuple) and same else None
         if within and name in self._class_names(within):
             if not isinstance(code, _FUNCTIONS):
-                if _in_function(scan, value):
+                if any(_holds(node, value) for node in scan.nested):
                     return None  # does not see the names of the class
                 what = self._class_names(within)[name]
                 return self._target(what, f"{within.name}.{name}")
@@ -798,7 +854,7 @@ class _ValueUses:
     def _target(self, what: Any, name: str) -> tuple[str, bool, int] | None:
         if isinstance(what, tuple):
             return what
-        if what == _DEFINED or (what is not _UNSURE and name in self._kept):
+        if what == _DEFINED or (what is not _UNSURE and name in self._made):
             return f"{self._module_id}.{name}", True, self._module_id.count(".") + 1
         return None
 
@@ -823,68 +879,50 @@ class _ValueUses:
             return (f"{found[0]}.{rest}", *found[1:])
         return found
 
+    def _user(self, value: ast.AST, piece: _Piece) -> list[Any] | None:
+        """What uses a value on the spot, None when it may go on from there.
+
+        ``[]`` is sure. ``[target, known]`` is a function or class of another
+        package, if ``target`` is not in the project, which the builder knows.
+        """
+        scan = piece[2]
+        if id(value) not in scan.used:
+            return None
+        func = scan.used[id(value)]
+        if func is None:
+            return []
+        meaning = self._resolve(func, piece)
+        if meaning:
+            target, exact, known = meaning
+            # `bus` in `from ext import bus` is an object: `bus.on(save)` keeps it
+            if exact or target.count(".") != known:
+                return None
+            return None if target.split(".")[0] in _STORES else [target, known]
+        name = getattr(func, "id", "")
+        if name in scan.bound or name in self._module or self._stars:
+            return None
+        return [] if name in _BUILTINS and name not in _STORES else None
+
     def _exports(self) -> list[str] | None:
         """The names in ``__all__``, None when they are not simply listed."""
-        if "__all__" not in self._module:
-            return None
-        found: list[str] | None = None
+        at = self._module.get("__all__")
         for stmt in self._tree.body:
-            if isinstance(stmt, _DEFINITIONS + (ast.Import, ast.ImportFrom)):
-                continue
-            if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value:
-                if [_dotted(target) for target in _targets(stmt)] == ["__all__"]:
-                    items = getattr(stmt.value, "elts", [None])
-                    names = [_text_of(item) for item in items]
-                    if found is not None or "" in names:
-                        return None
-                    found = names
-            elif any(getattr(n, "id", "") == "__all__" for n in ast.walk(stmt)):
-                return None  # `__all__ += other.__all__`
-        return found
-
-    def is_body(self, scan: _Scan) -> bool:
-        return id(scan) in self._bodies
-
-    def has(self, within: ast.ClassDef, name: str) -> bool:
-        """True when the body of a class gives ``name`` a value."""
-        return name in self._class_names(within)
-
-    def is_variable(self, name: str) -> bool:
-        """True when ``name`` may be a variable of the module."""
-        return name in self._module or bool(self._stars)
-
-    def imported(self, value: ast.AST, piece: _Piece) -> list[tuple[str, bool, int]]:
-        """What `config.db` may be when `config` is imported."""
-        root, _, rest = _dotted(value).partition(".")
-        scan = piece[2]
-        if id(scan) not in self._bodies and root in scan.bound:
-            what = scan.bound[root]
-            found = [what] if isinstance(what, tuple) else []
-        else:
-            found = self._imported.get(root, [])
-        return [(f"{f[0]}.{rest}" if rest else f[0], *f[1:]) for f in found]
-
-    def callee(self, func: ast.AST, piece: _Piece) -> list[Any] | None:
-        """``[name, target, exact, known]`` of a call that is given a function.
-
-        None when a variable or an expression is called: that may be any function.
-        """
-        while isinstance(func, ast.Call):  # `register("a")(save)`
-            func = func.func
-        if not isinstance(func, (ast.Name, ast.Attribute)):
-            return None  # `HANDLERS[key](save)`
-        name = getattr(func, "attr", None) or getattr(func, "id", "")
-        found = self._resolve(func, piece)
-        if found or not isinstance(func, ast.Name):
-            return [name, *(found or ("", False, 0))]
-        if name in piece[2].bound or self.is_variable(name):
-            return None
-        return [name, name if name in _BUILTINS else "", False, 0]
+            if isinstance(stmt, ast.Assign) and id(stmt.targets[0]) == at:
+                items = getattr(stmt.value, "elts", [None])
+                names = [getattr(item, "value", None) for item in items]
+                if "__all__." not in self._source and all(
+                    isinstance(name, str) for name in names
+                ):
+                    return names
+        return None
 
     # ── the result ───────────────────────────────────────────────────
     def edges(self, import_map: dict[str, str]) -> list[Edge]:
         """The edges, and one record of what the names of the file stand for."""
-        self.note_globals()
+        # A name that a function declares `global` may be given a value there
+        for node in _statements(self._tree) if "global " in self._source else ():
+            if isinstance(node, ast.Global):
+                self._module.update(dict.fromkeys(node.names, _UNSURE))
         found: list[Edge] = []
         # Bodies first, for they tell which names are given a function
 
@@ -895,17 +933,10 @@ class _ValueUses:
             found += self._edges_of(piece)
         return [*found, self.record(import_map)]
 
-    def note_globals(self) -> None:
-        """A name that a function declares `global` may be given a value there."""
-        for node in _statements(self._tree) if self._has_global else ():
-            if isinstance(node, ast.Global):
-                self._module.update(dict.fromkeys(node.names, _UNSURE))
-
     def _edges_of(self, piece: _Piece) -> list[Edge]:
         owner_id, _code, scan, within = piece
         body = id(scan) in self._bodies
-        values = sorted(scan.values, key=_start) if body else scan.values
-        resolved = [(value, self._resolve(value, piece)) for value in values]
+        resolved = [(value, self._resolve(value, piece)) for value in scan.values]
         known = [
             (value, meaning)
             for value, meaning in resolved
@@ -914,41 +945,47 @@ class _ValueUses:
         if not known:
             return []
         found: dict[tuple, Edge] = {}
-        stored = _Storage(self, piece).of([value for value, _ in known])
+        names: dict[int, str] = {}  # id of a statement -> see ``_name_given``
+        given = [stmt for stmt in scan.assignments if body and stmt.value]
+        given.sort(key=lambda stmt: _start(stmt.value))
+        starts = [_start(stmt.value) for stmt in given]
         for value, meaning in known:
-            stmt, info, text = stored[id(value)]
-            named = self._name_given(stmt, value, within) if body and stmt else {}
-            key = (meaning, stmt and id(stmt), named.get("how"), text)
+            i = bisect_right(starts, _start(value)) if body else 0
+            stmt = given[i - 1] if i and _holds(given[i - 1].value, value) else None
+            if stmt and id(stmt) not in names:
+                names[id(stmt)] = self._name_given(stmt, within)
+            name, how = names.get(id(stmt), ""), ""
+            if name:  # `run = save`, `run = cache(save)`, `run = [save]`
+                how = "same" if stmt.value is value else "inside"
+                if any(item is value for item in _wrapped(stmt.value)):
+                    how = "call" if how == "inside" else how
+            key = (meaning, id(stmt), how)
             if key not in found:
                 metadata: dict[str, Any] = {"via": "value", "is": list(meaning[1:])}
                 metadata["at"] = []
                 if body and not within:
                     metadata["module"] = True
-                metadata.update(info, **named)
+                if name:
+                    metadata.update({"as": name, "how": how})
                 found[key] = Edge(owner_id, meaning[0], EdgeType.CALLS, metadata)
-            found[key].metadata["at"].append(self._place(value))
+            place = [*self._place(value), self._user(value, piece)]
+            found[key].metadata["at"].append(place)
         return list(found.values())
 
-    def _name_given(
-        self, stmt: ast.stmt, value: ast.AST, within: ast.ClassDef | None
-    ) -> dict[str, str]:
-        """``{"as": name, "how": ...}`` when the statement is all that gives a name
-        its value: "same" for `run = save`, "call" for `run = cache(save)`."""
+    def _name_given(self, stmt: ast.stmt, within: ast.ClassDef | None) -> str:
+        """The name that gets its value from this statement and nowhere else."""
         targets = _targets(stmt)
         if len(targets) != 1 or not isinstance(targets[0], ast.Name):
-            return {}
+            return ""
         name = targets[0].id
         table = self._class_names(within) if within else self._module
         if table.get(name) != id(targets[0]):
-            return {}
+            return ""
         if within and name in self._set_on(within):
-            return {}
+            return ""
         full = f"{within.name}.{name}" if within else name
-        self._kept.add(full)
-        if stmt.value is value:
-            return {"as": full, "how": "same"}
-        wrapped = any(item is value for item in _wrapped(stmt.value))
-        return {"as": full, "how": "call" if wrapped else "inside"}
+        self._made.add(full)
+        return full
 
     def _place(self, value: ast.AST) -> list[Any]:
         """``[line, column, word]`` of the last word of a name, in characters."""
@@ -970,9 +1007,8 @@ class _ValueUses:
         meaning as well. ``hidden``: ``[caller, target]`` of calls made through a
         name that is not the import or the function the target says. ``inner``:
         the imports inside functions. ``variables``: names of the module that are
-        given a value, ``maybe`` with the imports that are one of their meanings.
-        ``stars``: modules of `import *`. ``exports``: what `import *` takes from
-        this file, None for every name.
+        given a value. ``stars``: modules of `import *`. ``exports``: what one takes
+        from this file, None for every name.
         """
         unsure = [
             item.name
@@ -992,28 +1028,25 @@ class _ValueUses:
                 written = _dotted(func)
                 root, _, rest = written.partition(".")
                 if root in ("self", "cls"):
-                    if within and f"{within.name}.{rest}" in self._kept:
+                    if within and f"{within.name}.{rest}" in self._made:
                         if root != scan.receiver:
                             hidden.append([owner_id, target])
                     continue
                 imported = import_map.get(root)
-                if not imported and not {root, written} & self._kept:
+                if not imported and not {root, written} & self._made:
                     continue
                 meaning = self._meaning(root, func, piece)
                 if not meaning or (imported and meaning[0] != imported):
                     hidden.append([owner_id, target])
         names: dict[str, list[Any]] = {}
-        maybe: dict[str, list[Any]] = {}
         variables: list[str] = []
         for name, what in self._module.items():
             if isinstance(what, tuple):
                 names[name] = list(what)
             elif what != _DEFINED:
                 variables.append(name)
-                if name in self._imported:
-                    maybe[name] = [list(item) for item in self._imported[name]]
         metadata = {"via": "names", "imports": names, "unsure": unsure}
-        metadata.update(hidden=hidden, inner=inner, variables=variables, maybe=maybe)
+        metadata.update(hidden=hidden, inner=inner, variables=variables)
         metadata["exports"] = self._exports()
         metadata["stars"] = [list(item) for item in self._stars]
         return Edge(self._module_id, "", EdgeType.CALLS, metadata)
@@ -1021,188 +1054,6 @@ class _ValueUses:
 
 def _targets(stmt: Any) -> list[ast.expr]:
     return stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-
-
-# (start, end, kind, what) of code whose value goes somewhere
-_Region = tuple[tuple[int, int], tuple[int, int], str, Any]
-
-
-class _Storage:
-    """Says where a function is put when it is handed on (STACK-103).
-
-    A variable of the module or an attribute is an ``into`` of the result: the
-    builder looks for the places that read it. A call is in ``handed``. All else (a
-    variable of a function, a default, a returned value) is ``open``: the place
-    keeps its warning, because who gets the function from there is not known.
-    """
-
-    def __init__(self, uses: _ValueUses, piece: _Piece) -> None:
-        self._uses = uses
-        self._piece = piece
-        code, scan = piece[1], piece[2]
-        self._default = isinstance(code, ast.Tuple)  # see ``_ValueUses.add``
-        regions: list[_Region] = []
-
-        def add(value: ast.AST | None, kind: str, what: Any = None) -> None:
-            if value:
-                end = (value.end_lineno, value.end_col_offset)
-                regions.append((_start(value), end, kind, what))
-
-        for stmt in scan.assignments:
-            add(stmt.value, "assign", stmt)
-        for node in scan.moves:
-            kind = type(node)
-            if kind is ast.arguments:
-                for value in (*node.defaults, *node.kw_defaults):
-                    add(value, "default")
-            elif kind is ast.For or kind is ast.AsyncFor:
-                add(node.iter, "target", node.target)
-            elif kind is ast.withitem:
-                add(node.context_expr, "target", node.optional_vars)
-            elif kind is ast.NamedExpr:
-                add(node.value, "target", node.target)
-            elif kind in _GIVES_AWAY:
-                add(getattr(node, _GIVES_AWAY[kind]), "open")
-        if type(code) is ast.Lambda:
-            add(code.body, "open")
-        for call in scan.calls:
-            if call.args or call.keywords:
-                func = call.func
-                start = (func.end_lineno, func.end_col_offset)
-                end = (call.end_lineno, call.end_col_offset)
-                regions.append((start, end, "call", call))
-        regions.sort(key=lambda r: (r[0], (-r[1][0], -r[1][1])))
-        self._regions = regions
-
-    def of(self, values: list[ast.expr]) -> dict[int, tuple[Any, dict[str, Any], str]]:
-        """``{id of a value: (the assignment around it, the result, a key)}``."""
-        found: dict[int, tuple[Any, dict[str, Any], str]] = {}
-        same: dict[tuple, tuple[dict[str, Any], str]] = {}
-        regions, count, i = self._regions, len(self._regions), 0
-        stack: list[_Region] = []
-        for value in sorted(values, key=_start):
-            at = _start(value)
-            while i < count and regions[i][0] <= at:
-                while stack and stack[-1][1] <= regions[i][0]:
-                    stack.pop()
-                stack.append(regions[i])
-                i += 1
-            while stack and stack[-1][1] <= at:
-                stack.pop()
-            around = [r for r in reversed(stack) if at < r[1]]  # the closest first
-            stmt = next((r[3] for r in around if r[2] == "assign"), None)
-            first = [_is_first(r[3], value) for r in around if r[2] == "call"]
-            key = (*map(id, around), *first)
-            if key not in same:
-                self._into: set[Any] = set()
-                self._handed: list[Any] = []
-                self._open = False
-                self._look(value, around)
-                info: dict[str, Any] = {}
-                if self._into:
-                    info["into"] = sorted(self._into, key=str)
-                if self._handed:
-                    info["handed"] = self._handed
-                if self._open:
-                    info["open"] = True
-                same[key] = info, str(info)
-            found[id(value)] = stmt, *same[key]
-        return found
-
-    def _look(self, value: ast.expr, around: list[_Region]) -> None:
-        injected = False
-        for _, _, kind, what in around:
-            if kind == "call":
-                func = what.func
-                name = getattr(func, "attr", None) or getattr(func, "id", "")
-                if name in _TELLS and isinstance(func, ast.Name):
-                    return
-                if name in _SORTS and any(
-                    item.arg == "key" and _holds(item.value, value)
-                    for item in what.keywords
-                ):
-                    return
-                if name in _HIDES and not _is_first(what, value):
-                    self._open = True
-                elif name in _ADDS and isinstance(func, ast.Attribute):
-                    self._add(func.value)
-                callee = self._uses.callee(func, self._piece)
-                if callee is None:
-                    self._open = True
-                elif callee not in self._handed and callee[1] not in _BUILTINS:
-                    self._handed.append(callee)
-                injected = injected or name in _INJECTS
-            elif kind == "assign":
-                for target in _targets(what):
-                    self._put(target)
-            elif kind == "target":
-                self._put(what)
-            elif kind == "open" or not injected:
-                self._open = True
-        if self._default and not injected:
-            self._open = True
-
-    def _put(self, target: ast.AST | None) -> None:
-        """``target`` is given the value."""
-        within = self._piece[3]
-        if isinstance(target, (ast.Tuple, ast.List)):
-            for item in target.elts:
-                self._put(item)
-        elif isinstance(target, ast.Starred):
-            self._put(target.value)
-        elif isinstance(target, ast.Subscript):
-            self._add(target.value)
-        elif isinstance(target, ast.Attribute):
-            self._into.add(f".{target.attr}")
-            for module in self._uses.imported(target.value, self._piece):
-                self._into.add((f"{module[0]}.{target.attr}", *module[1:]))
-            if not _dotted(target):
-                self._open = True  # `sys.modules["app"].HANDLER = save`
-        elif isinstance(target, ast.Name):
-            if self._in_body() and within:
-                self._into.add(f".{target.id}")
-                if any("Enum" in _dotted(base) for base in within.bases):
-                    self._open = True  # `for item in Color` reads it as well
-            elif self._in_body() or target.id in self._piece[2].shared:
-                self._into.add(target.id)
-            else:
-                self._open = True
-
-    def _add(self, container: ast.AST) -> None:
-        """The value is put into the object that ``container`` is."""
-        while isinstance(container, ast.Subscript) or (
-            isinstance(container, ast.Call)
-            and isinstance(container.func, ast.Attribute)
-            and container.func.attr in _GIVES
-        ):  # `HOOKS.setdefault("a", [])`
-            if isinstance(container, ast.Call):
-                container = container.func
-            container = container.value
-        if isinstance(container, ast.Name):
-            name, within, scan = container.id, self._piece[3], self._piece[2]
-            if self._in_body() and within and self._uses.has(within, name):
-                self._into.add(f".{name}")
-            elif self._uses.is_variable(name) and (
-                self._in_body() or name not in scan.bound or name in scan.shared
-            ):
-                self._into.add(name)
-            else:
-                self._open = True
-        elif isinstance(container, ast.Attribute) and container.attr != "__dict__":
-            self._put(container)
-        else:
-            self._open = True
-
-    def _in_body(self) -> bool:
-        return self._uses.is_body(self._piece[2])
-
-
-def _is_first(call: ast.Call, value: ast.AST) -> bool:
-    return bool(call.args) and _holds(call.args[0], value)
-
-
-def _text_of(node: ast.AST) -> str:
-    return node.value if isinstance(getattr(node, "value", None), str) else ""
 
 
 def _wraps_itself(stmt: Any) -> ast.AST | None:
@@ -1221,202 +1072,6 @@ def _receiver(code: ast.AST) -> str:
     args = code.args.posonlyargs + code.args.args
     static = any(getattr(d, "id", "") == "staticmethod" for d in code.decorator_list)
     return args[0].arg if args and not static else ""
-
-
-def _in_function(scan: _Scan, value: ast.AST) -> bool:
-    """True when a function or a comprehension inside the code holds ``value``."""
-    if scan.inner is None:
-        kinds = _FUNCTIONS + _COMPREHENSIONS
-        scan.inner = [node for node in scan.moves if isinstance(node, kinds)]
-    return any(_holds(node, value) for node in scan.inner)
-
-
-def _own_names(code: ast.AST, module_id: str, wanted: set[str], walrus: bool) -> _Bound:
-    """The names that a function, a lambda, a comprehension or a class makes its own.
-
-    Those of a function inside it are not among them. An import is kept as such.
-    ``walrus`` says that `:=` is in the file, so an expression can give a name too.
-    """
-    table: _Bound = {}
-    outside: set[str] = set()  # declared `global` or `nonlocal`
-    comprehension = isinstance(code, _COMPREHENSIONS)
-    if comprehension:
-        queue: list[ast.AST] = [item.target for item in code.generators]
-    elif isinstance(code, ast.ClassDef):
-        queue = list(code.body)
-    else:
-        body = code.body if isinstance(code.body, list) else [code.body]
-        queue = [code.args, *body]
-    for item in getattr(code, "type_params", ()):
-        queue.append(item)
-    for node in queue:  # grows while it is read
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            imports: _Bound = {}
-            _bind_imports(imports, node, module_id)
-            for name, what in imports.items():
-                if name in wanted:
-                    _bind(table, name, what)
-            continue
-        if isinstance(node, (ast.Global, ast.Nonlocal)):
-            outside.update(node.names)
-            continue
-        name = getattr(node, _NAMING.get(type(node), ""), None)
-        if type(node) is ast.Name and type(node.ctx) is not ast.Load:
-            name = node.id
-        if name in wanted:
-            _bind(table, name, _DEFINED)
-        if isinstance(node, _DEFINITIONS + (ast.Lambda,)):
-            continue
-        if isinstance(node, _COMPREHENSIONS):
-            for item in ast.walk(node):  # `:=` gives the name to the function
-                if isinstance(item, ast.NamedExpr) and item.target.id in wanted:
-                    _bind(table, item.target.id, _DEFINED)
-            continue
-        for item in ast.iter_child_nodes(node):
-            if walrus or not isinstance(item, ast.expr) or type(item) in _TARGETS:
-                queue.append(item)
-    return {name: what for name, what in table.items() if name not in outside}
-
-
-_TARGETS = {ast.Name, ast.Tuple, ast.List, ast.Starred}
-
-# (name, line, what it is, whether the statement gives the value to another name)
-Read = tuple[str, int, Any, bool]
-IN_MODULE = "module"
-IN_CLASS = "class"
-
-
-class PythonFile:
-    """Looks up names in one file, where the text alone does not tell enough."""
-
-    def __init__(self, text: str, module_id: str) -> None:
-        self._tree = ast.parse(text)
-        self._module_id = module_id
-        self._text = text
-
-    @property
-    def names(self) -> dict[str, Any]:
-        """What ``_ValueUses`` records about the names of the module."""
-        uses = _ValueUses(self._tree, self._module_id, self._text)
-        uses.split_module()
-        uses.note_globals()
-        return uses.record({}).metadata
-
-    def reads(self, wanted: set[str], lines: set[int]) -> list[Read]:
-        """The names in ``wanted`` that are read on these lines and not local.
-
-        A parameter or a variable of a function is not reported. What the name is:
-        ``IN_MODULE``, ``IN_CLASS`` or, for an import inside a function, the tuple
-        of ``_bind_imports``.
-        """
-        word = re.compile("|".join(rf"\b{re.escape(name)}\b" for name in wanted))
-        order = sorted(lines)
-        found: list[Read] = []
-        # (node, names of the functions around, names of the class around, is it a
-        # type, does the statement move the value, line of the f-string around)
-        stack: list[tuple[Any, _Bound, _Bound, bool, bool, int]] = []
-        stack.append((self._tree, {}, {}, False, False, 0))
-
-        def report(name: str, line: int, at: tuple) -> None:
-            _node, hidden, in_class, _kind, moved, _line = at
-            if name in in_class:
-                found.append((name, line, IN_CLASS, moved))
-            what = hidden.get(name, IN_MODULE)
-            if what is IN_MODULE or isinstance(what, tuple):
-                found.append((name, line, what, moved))
-
-        while stack:
-            at = stack.pop()
-            node, hidden, in_class, typed, moved, line = at
-            if hasattr(node, "lineno") and not line:
-                if not _on_lines(node, order):
-                    continue
-            if type(node) is ast.Name:
-                if type(node.ctx) is ast.Load and node.id in wanted:
-                    report(node.id, line or node.lineno, at)
-                continue
-            if type(node) is ast.Constant:
-                if typed and isinstance(node.value, str):
-                    for name in dict.fromkeys(word.findall(node.value)):
-                        report(name, line or node.lineno, at)
-                continue
-            if type(node) is ast.Call:
-                stack += [
-                    (arg, hidden, in_class, typed, True, line)
-                    for arg in (*node.args, *(item.value for item in node.keywords))
-                ]
-                stack.append((node.func, hidden, in_class, typed, moved, line))
-                continue
-            if type(node) is ast.JoinedStr:
-                line = line or node.lineno  # Python 3.9 has wrong lines inside
-            if isinstance(node, _GIVING):
-                moved = True
-            elif isinstance(node, ast.stmt):
-                moved = False
-            outside = (hidden, in_class, typed, moved, line)
-            if isinstance(node, _DEFINITIONS + _COMPREHENSIONS + (ast.Lambda,)):
-                own = _own_names(node, self._module_id, wanted, ":=" in self._text)
-                if isinstance(node, ast.ClassDef):
-                    inside = (hidden, own, False, False, line)
-                else:
-                    inside = ({**hidden, **own}, {}, False, moved, line)
-                for name, value in ast.iter_fields(node):
-                    items = value if isinstance(value, list) else [value]
-                    scope = outside
-                    if name in ("body", "elt", "key", "value", "generators"):
-                        scope = inside
-                    if name == "returns":
-                        scope = (hidden, in_class, True, moved, line)
-                    for i, item in enumerate(items):
-                        if name == "generators":  # the first `in` is read outside
-                            first = outside if i == 0 else inside
-                            stack.append((item.iter, *first))
-                            stack += [(part, *inside) for part in item.ifs]
-                        elif isinstance(item, ast.AST):
-                            stack.append((item, *scope))
-                continue
-            skipped = _only_written(node)
-            for name, value in ast.iter_fields(node):
-                items = value if isinstance(value, list) else [value]
-                scope = outside
-                if name == "annotation":
-                    scope = (hidden, in_class, True, moved, line)
-                for item in items:
-                    if isinstance(item, ast.AST) and item is not skipped:
-                        stack.append((item, *scope))
-        return found
-
-
-# Statements and expressions after which another name may hold what they read
-_GIVING = (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Return, ast.NamedExpr)
-_GIVING += (ast.Yield, ast.YieldFrom, ast.For, ast.AsyncFor, ast.With, ast.AsyncWith)
-# Methods that change an object and give nothing back
-_WRITES = {"append", "appendleft", "add", "insert", "extend", "extendleft", "update"}
-_WRITES |= {"clear", "remove", "discard"}
-
-
-def _on_lines(node: ast.AST, lines: list[int]) -> bool:
-    """True when one of the sorted ``lines`` is in the code, decorators included."""
-    first = node.lineno
-    if isinstance(node, _DEFINITIONS) and node.decorator_list:
-        first = min(first, node.decorator_list[0].lineno)
-    i = bisect_left(lines, first)
-    return i < len(lines) and lines[i] <= node.end_lineno
-
-
-def _only_written(node: ast.AST) -> ast.AST | None:
-    """The table in `T.append(x)`, `T["a"].append(x)` and `T[key] = x`.
-
-    What is in the table is not read there.
-    """
-    adds = isinstance(node, ast.Attribute) and node.attr in _WRITES
-    if not adds:
-        if not isinstance(node, ast.Subscript) or type(node.ctx) is ast.Load:
-            return None
-    table = node.value
-    while isinstance(table, ast.Subscript) and isinstance(table.slice, ast.Constant):
-        table = table.value
-    return node.value if isinstance(table, ast.Name) else None
 
 
 class PythonParser(BaseParser):
@@ -1829,7 +1484,12 @@ class PythonParser(BaseParser):
         if not calls:
             return []
         holder = ast.Module(body=calls, type_ignores=[])
-        return self._extract_call_edges(holder, owner_id, import_map, module_id, within)
+        scan = _Scan(holder, decorators=True)
+        if self._uses:
+            self._uses.add(owner_id, holder, scan, within)
+        return self._extract_call_edges(
+            holder, owner_id, import_map, module_id, within, scan=scan
+        )
 
     def _class_level_edges(
         self,

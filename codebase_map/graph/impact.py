@@ -249,8 +249,8 @@ def _match_text(
     if match.mentions["total"]:
         if match.status == AFFECTED:
             lines.append(
-                f"  The list may be incomplete. '{node.name}', or a table or name "
-                "that holds it, is also at these places, which CBM could not link:"
+                f"  The list may be incomplete. '{node.name}' is also used at these "
+                "places, and CBM cannot tell what they lead to:"
             )
         lines += [f"  - {r.message}" for r in match.reasons if r.code == "mentioned"]
         if match.mentions in shown:

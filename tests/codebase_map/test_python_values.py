@@ -4,10 +4,16 @@
 `Depends(get_db)`, `{"a": on_a}` and `load = cache(_load)` name a function without
 calling it. Each case says which edges CBM has to find, or that there is none: a
 link to the wrong function is worse than "unknown".
+
+CBM does not look for what gets the function from there, so ``impact`` names the
+place with a warning. ``TestUsedOnTheSpot`` has the few exceptions. Whoever adds one
+there has to be sure that the function cannot be stored or passed on.
 """
 
 from __future__ import annotations
 
+import builtins
+import keyword
 import sys
 from pathlib import Path
 
@@ -15,6 +21,7 @@ import pytest
 
 from codebase_map.config import Config, SourceConfig
 from codebase_map.features import FeatureMap, FeatureStore
+from codebase_map.graph import mentions
 from codebase_map.graph.builder import GraphBuilder
 from codebase_map.graph.impact import NodeImpact
 from codebase_map.graph.models import EdgeType, Graph, NodeType
@@ -54,45 +61,43 @@ def answer(graph: Graph, node_id: str) -> NodeImpact:
     return QueryEngine(graph).impact_report(node_id).matches[0]
 
 
+def places(graph: Graph, target: str) -> list[str]:
+    """Where ``impact`` warns that there may be more users of ``target``."""
+    found = answer(graph, target)
+    assert found.status != "none_found"
+    assert found.may_be_incomplete or not found.mentions["at"]
+    return found.mentions["at"]
+
+
 class TestHandedOn:
     @pytest.mark.parametrize(
-        "code, open_places",
+        "code",
         [
-            ("Depends(save)", 0),
-            ("Button(command=save)", 0),
-            ('st.button("x", on_click=save)', 0),
-            ("Thread(target=save).start()", 0),
-            ("first = sorted(rows, key=save)", 0),
-            ("executor.submit(save, 1)", 0),
-            ("run(lambda: save)", 0),
-            ("run(*[save], **{'key': save})", 0),
-            ("obj.handler = save", 0),
-            ('REGISTRY["a"] = save', 0),
-            # Who gets it from here is not known, so the place keeps its warning
-            ("list(map(save, rows))", 0),
-            ("partial(save, 1)", 0),
-            ("tools = [save]", 1),
-            ("tools = (1, save)", 1),
-            ("tools = {save}", 1),
-            ('tools = {"a": save}', 1),
-            ('tools = {"a": {"b": [save]}}', 1),
-            ("handler = save", 1),
-            ("handler: object = save", 1),
-            ("handler = save if rows else None", 1),
-            ("handler = given or save", 1),
-            ("return save", 1),
-            ("return [save, 1]", 1),
-            ("yield save", 1),
-            ("for item in (save, 1):\n        item()", 1),
+            "Button(command=save)",
+            "executor.submit(save, 1)",
+            "partial(save, 1)",
+            "run(*[save], **{'key': save})",
+            "tools = [save]",
+            "tools = (1, save)",
+            "tools = {save}",
+            'tools = {"a": save}',
+            'tools = {"a": {"b": [save]}}',
+            "handler = save",
+            "handler: object = save",
+            "handler = save if rows else None",
+            "handler = given or save",
+            "obj.handler = save",
+            'rows["a"] = save',
+            "return save",
+            "return [save, 1]",
+            "yield save",
+            "run(lambda: save)",
+            "for item in (save, 1):\n        item()",
         ],
     )
-    def test_every_way_to_hand_a_function_on(self, tmp_path, code, open_places) -> None:
-        files = {
-            **LIB,
-            "app.py": "from lib import save\n\nREGISTRY = {}\n\n\n"
-            f"def go(rows):\n    {code}\n",
-        }
-        graph = build(tmp_path, files)
+    def test_every_way_to_hand_a_function_on(self, tmp_path, code) -> None:
+        text = f"from lib import save\n\n\ndef go(rows):\n    {code}\n"
+        graph = build(tmp_path, {**LIB, "app.py": text})
         assert users(graph, "lib.save") == {"app.go"}
         edge = next(
             e
@@ -100,7 +105,7 @@ class TestHandedOn:
             if e.target == "lib.save" and e.edge_type is EdgeType.CALLS
         )
         assert edge.metadata == {"via": "value"}
-        assert answer(graph, "lib.save").mentions["total"] == open_places
+        assert places(graph, "lib.save") == ["app.py:5"]
 
     @pytest.mark.parametrize(
         "header, value",
@@ -350,7 +355,7 @@ class TestNotLinked:
         assert users(graph, "lib.save") == {"app.go"}
         form = answer(graph, "forms.Form.save")
         assert form.status == "unknown"
-        assert form.mentions["at"] == ["app.py:6"]
+        assert form.mentions["at"] == ["app.py:5", "app.py:6"]
 
     def test_two_names_on_one_line(self, tmp_path) -> None:
         code = (
@@ -465,48 +470,7 @@ class TestWrapped:
         }
         graph = build(tmp_path, files)
         assert users(graph, "app.auth") == {"app.py"}
-        assert answer(graph, "app.auth").mentions["at"] == ["main.py:5"]
-
-
-class TestKept:
-    """Functions in a table: whoever reads the table may call them."""
-
-    @pytest.mark.parametrize(
-        "header, use",
-        [
-            ("from table import HANDLERS", "HANDLERS[key]()"),
-            ("from table import HANDLERS as H", "H[key]()"),
-            ("import table", "table.HANDLERS[key]()"),
-        ],
-    )
-    def test_reading_a_table_is_a_mention(self, tmp_path, header, use) -> None:
-        files = {
-            **LIB,
-            "table.py": 'from lib import save\n\nHANDLERS = {"a": save}\n',
-            "app.py": f"{header}\n\n\ndef go(key):\n    {use}\n",
-        }
-        found = answer(build(tmp_path, files), "lib.save")
-        assert found.status == "affected"
-        assert found.module_level == ["table.py"]
-        assert found.may_be_incomplete
-        assert found.mentions["at"] == ["app.py:5"]
-
-    def test_on_an_object(self, tmp_path) -> None:
-        code = (
-            "from lib import load, save\n\n\nclass Bus:\n    first = [load]\n\n"
-            "    def fill(self):\n        self.handlers = {'a': save}\n\n"
-            "    def send(self, key):\n        self.handlers[key]()\n"
-            "        self.first[0]()\n"
-        )
-        graph = build(tmp_path, {**LIB, "app.py": code})
-        assert answer(graph, "lib.save").mentions["at"] == ["app.py:11"]
-        assert answer(graph, "lib.load").mentions["at"] == ["app.py:12"]
-
-    def test_a_variable_of_the_same_name_is_not_the_table(self, tmp_path) -> None:
-        code = "from lib import save\n\nTABLE = [save]\n\n\ndef go(TABLE):\n"
-        code += "    return TABLE\n"
-        graph = build(tmp_path, {**LIB, "app.py": code})
-        assert answer(graph, "lib.save").mentions["total"] == 0
+        assert places(graph, "app.auth") == ["app.py:5"]
 
 
 class TestLambda:
@@ -623,175 +587,6 @@ class TestInTheGraph:
         assert diff.edges_added == [] and diff.edges_removed == []
 
 
-def places(graph: Graph, target: str) -> list[str]:
-    """Where ``impact`` warns that there may be more users of ``target``."""
-    found = answer(graph, target)
-    assert found.status != "none_found"
-    assert found.may_be_incomplete == bool(found.mentions["at"])
-    return found.mentions["at"]
-
-
-TABLE = "from lib import save\n\nTOOLS = {'a': save}\n"
-GO = "\n\ndef go(key):\n    TOOLS[key]()\n"
-DEPS = "from lib import save\n\nDb = Annotated[int, Depends(save)]\n"
-
-
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-class TestReadersOfATable:
-    """Every place that may read what holds a function is named, or nothing is
-    said to be complete. A name is another one only when the scopes say so."""
-
-    @pytest.mark.parametrize(
-        "code, line",
-        [
-            ("def read(db: Db):\n    pass\n", 3),
-            ("async def read(db: Db, n: int = 1) -> int:\n    pass\n", 3),
-            ("def read(n: int,\n         db: Db):\n    pass\n", 4),
-            ("def read(*, Dbx=1, db: Db = None):\n    pass\n", 3),
-            ("def read(db: 'Db'):\n    pass\n", 3),
-            ("def read(db: 'list[Db]') -> int:\n    pass\n", 3),
-            ("def read() -> Db:\n    pass\n", 3),
-            ("class Args:\n    db: Db\n", 4),
-            ("def read(db=Db):\n    pass\n", 3),
-            ("def read(db=run(Db)):\n    pass\n", 3),
-            ("@router.get('/', deps=[Db])\ndef read():\n    pass\n", 3),
-            ("class Agent:\n    db = Db\n", 4),
-            ("class Agent:\n    def f(self):\n        pass\n\n    db = Db\n", 7),
-            ('class Agent:\n    """(Db): x"""\n\n    db = Db\n', 6),
-            ("class Agent:\n    # as Db\n\n    def f(self):\n        Db()\n", 7),
-            ("def f():\n    # for Db in x\n    return Db\n", 5),
-            ("def f():\n    Agent(\n        Db=Db,\n    )\n", 5),
-            ("def f():\n    Agent(Db=Db)\n", 4),
-            ("def f():\n    print('for Db in x', Db)\n", 4),
-            ("def f():\n    return f'{Db}'\n", 4),
-            ("def f():\n    return [x for x in Db]\n", 4),
-            ("def f():\n    def g(Db):\n        pass\n\n    return Db\n", 7),
-            ("def f():\n    [Db for Db in x]\n    return Db\n", 5),
-            ("def f():\n    global Db\n    Db()\n    Db = 1\n", 5),
-        ],
-    )
-    def test_a_use_that_only_looks_like_another_name(
-        self, tmp_path, code, line
-    ) -> None:
-        reader = f"from app import Db\n\n{code}"
-        graph = build(tmp_path, {**LIB, "app.py": DEPS, "r.py": reader})
-        assert users(graph, "lib.save") == {"app.py"}
-        assert f"r.py:{line}" in places(graph, "lib.save")
-
-    @pytest.mark.parametrize(
-        "code",
-        [
-            "from app import Db\n\n\ndef f(Db):\n    return Db\n",
-            "from app import Db\n\n\ndef f(*Db):\n    return Db\n",
-            "from app import Db\n\n\ndef f():\n    Db = 1\n    return Db\n",
-            "from app import Db\n\n\ndef f(x):\n    for Db in x:\n        run(Db)\n",
-            "from app import Db\n\n\ndef f(x):\n    with x as Db:\n        run(Db)\n",
-            "from app import Db\n\n\ndef f(x):\n    return [Db for Db in x]\n",
-            "from app import Db\n\nf = lambda Db: Db\n",
-            "from app import Db\n\n\ndef f():\n    from other import Db\n\n    Db()\n",
-            "from app import Db\n\n\ndef f(Db):\n    def g():\n        Db()\n",
-            "from other import Db\n\n\ndef f():\n    return Db\n",
-            "from sqlalchemy import Db\n\n\ndef f():\n    return Db\n",
-            "Db = 1\n\n\ndef f():\n    return Db\n",
-            "import other\n\n\ndef f():\n    return other.Db\n",
-            "import flask\n\n\ndef f():\n    return flask.Db\n",
-            'from app import Db\n\n\ndef f():\n    """Uses Db."""  # Db\n',
-            "from app import Db\n\n\ndef f():\n    run(Db=1)\n",
-        ],
-    )
-    def test_another_variable_of_that_name(self, tmp_path, code) -> None:
-        files = {**LIB, "app.py": DEPS, "other.py": "Db = 1\n", "r.py": code}
-        assert places(build(tmp_path, files), "lib.save") == []
-
-    @pytest.mark.parametrize(
-        "files",
-        [
-            {"r.py": "from app import *\n\nx = TOOLS\n"},
-            {"a.py": "from app import *\n", "r.py": "from a import *\n\nx = TOOLS\n"},
-            {"r.py": "import app\n\nx = app.TOOLS\n"},
-            {"r.py": "import app as a\n\nx = a.TOOLS\n"},
-            {"r.py": "def f():\n    import app\n    return app.TOOLS\n"},
-            {"r.py": "def f():\n    from app import TOOLS\n    return TOOLS\n"},
-            {
-                "r.py": "try:\n    from app import TOOLS\nexcept E:\n    TOOLS = 1\n"
-                "f(TOOLS)\n"
-            },
-            {"r.py": "from app import TOOLS as T\n\nx = T\n"},
-            {
-                "p/__init__.py": "from .q import B as C\n",
-                "p/q/__init__.py": "from app import TOOLS as B\n",
-                "r.py": "from p import C as D\n\nx = D\n",
-            },
-            {
-                "p/__init__.py": "from app import TOOLS\n",
-                "r.py": "import p\n\nx = p.TOOLS\n",
-            },
-            {
-                "p/__init__.py": "from app import *\n",
-                "r.py": "from p import TOOLS\n\nx = TOOLS\n",
-            },
-            {"r.py": "from backend.app import TOOLS\n\nx = TOOLS\n"},
-        ],
-    )
-    def test_through_the_imports(self, tmp_path, files) -> None:
-        graph = build(tmp_path, {**LIB, "app.py": TABLE, **files})
-        assert users(graph, "lib.save") == {"app.py"}
-        assert any(place.startswith("r.py:") for place in places(graph, "lib.save"))
-
-    @pytest.mark.parametrize(
-        "code",
-        [
-            "import pkg.table\n\n\ndef go(key):\n    pkg.table.TOOLS[key]()\n",
-            "import pkg.table as t\n\n\ndef go(key):\n    t.TOOLS[key]()\n",
-            "from pkg import table\n\n\ndef go(key):\n    table.TOOLS[key]()\n",
-            "from pkg import table as t\n\n\ndef go(key):\n    t.TOOLS[key]()\n",
-        ],
-    )
-    def test_through_a_module_of_a_package(self, tmp_path, code) -> None:
-        files = {**LIB, "pkg/__init__.py": "", "pkg/table.py": TABLE, "r.py": code}
-        assert places(build(tmp_path, files), "lib.save") == ["r.py:5"]
-
-    def test_star_import_without_the_table(self, tmp_path) -> None:
-        files = {
-            **LIB,
-            "app.py": "from lib import save\n\n__all__ = ['x']\nTOOLS = [save]\n",
-            "other.py": "TOOLS = [1]\n",
-            "r.py": f"from other import *\nfrom app import *{GO}",
-        }
-        assert places(build(tmp_path, files), "lib.save") == []
-
-    def test_an_enum_is_read_by_a_loop(self, tmp_path) -> None:
-        code = "from lib import save\n\n\nclass Kind(Enum):\n    A = partial(save)\n"
-        graph = build(tmp_path, {**LIB, "app.py": code})
-        assert places(graph, "lib.save") == ["app.py:5"]
-
-    def test_a_file_outside_the_sources(self, tmp_path) -> None:
-        files = {
-            "src/lib.py": LIB["lib.py"],
-            "src/app.py": TABLE,
-            "run.py": "from src.app import TOOLS as T\n\n\ndef go():\n    T['a']()\n",
-        }
-        source = SourceConfig(path="src", language="python", base_module="src")
-        config = Config(
-            project="x", sources=[source], project_root=write(tmp_path, files)
-        )
-        graph = GraphBuilder(config, use_cache=False).build()
-        assert "run.py:5" in places(graph, "src.lib.save")
-
-    @pytest.mark.parametrize(
-        "use", ["getattr(app, 'TOOLS')", "load('app.TOOLS')", "load('app:TOOLS')"]
-    )
-    def test_a_table_named_in_a_string(self, tmp_path, use) -> None:
-        reader = f"import app\n\n\ndef go():\n    {use}['a']()\n"
-        graph = build(tmp_path, {**LIB, "app.py": TABLE, "r.py": reader})
-        assert places(graph, "lib.save") == ["r.py:5"]
-
-    def test_a_reader_that_does_not_parse(self, tmp_path) -> None:
-        reader = "from app import TOOLS\n\n\ndef go(k:\n    TOOLS[k]()\n"
-        graph = build(tmp_path, {**LIB, "app.py": TABLE, "r.py": reader})
-        assert "r.py:5" in places(graph, "lib.save")
-
-
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 class TestPackageOrModule:
     """`bus` in `from shop import bus`: what `__init__` says comes first."""
@@ -817,6 +612,26 @@ class TestPackageOrModule:
         assert "main.go" not in users(graph, "shop.bus.publish")
         assert "main.py:5" in places(graph, "shop.bus.publish")
 
+    @pytest.mark.parametrize(
+        "core, linked",
+        [("__all__ = ['x']\nbus = 1\n", True), ("bus = 1\n", False)],
+    )
+    def test_a_star_import_of_the_package(self, tmp_path, core, linked) -> None:
+        files = {"shop/__init__.py": "from .core import *\n", "shop/core.py": core}
+        graph = build(tmp_path, {**self.FILES, **files})
+        assert ("main.go" in users(graph, "shop.bus.publish")) is linked
+        assert "main.py:5" in places(graph, "shop.bus.publish")
+
+    def test_the_folder_of_the_importer_comes_first(self, tmp_path) -> None:
+        files = {
+            "one/db.py": "def get_db():\n    pass\n",
+            "two/db.py": "def get_db():\n    pass\n",
+            "two/app.py": "from db import get_db\n\nTOOLS = [get_db]\n",
+        }
+        graph = build(tmp_path, files)
+        assert users(graph, "two.db.get_db") == {"two/app.py"}
+        assert users(graph, "one.db.get_db") == set()
+
     def test_a_class_of_the_package(self, tmp_path) -> None:
         init = "from .core import Bus as bus\n"
         graph = build(tmp_path, {**self.FILES, "shop/__init__.py": init})
@@ -839,213 +654,6 @@ class TestPackageOrModule:
         files = {**self.FILES, "shop/__init__.py": init, "main.py": use}
         graph = build(tmp_path, files)
         assert users(graph, "shop.bus.publish") == {"main.go"}
-
-
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-class TestAttributes:
-    USE = "\n\ndef fire(bot, key):\n    bot.%s\n"
-
-    @pytest.mark.parametrize(
-        "code, use",
-        [
-            ("class Bot:\n    handler = staticmethod(save)\n", "handler()"),
-            ("class Bot:\n    handler = property(save)\n", "handler"),
-            ("class Bot:\n    handler: object = field(default=save)\n", "handler()"),
-            ("class Bot:\n    table = {'a': save}\n", "table[key]()"),
-            ("class Bot:\n    table = []\n    table.append(save)\n", "table[0]()"),
-            ("def s(b):\n    b.handler = save\n", "handler()"),
-            ("def s(app):\n    app.state.notify = save\n", "state.notify()"),
-            ("def s(reg):\n    reg.hooks = [save]\n", "hooks[0]()"),
-            ("def s(reg):\n    reg.hooks['x'] = save\n", "hooks['x']()"),
-            ("def s(reg):\n    reg.a, reg.hooks = 1, save\n", "hooks()"),
-            ("class Bot:\n    def s(self):\n        self.h = cache(save)\n", "h()"),
-            ("def s(b):\n    b.hooks.on['x'].append(save)\n", "on['x'][0]()"),
-        ],
-    )
-    def test_read_in_another_file(self, tmp_path, code, use) -> None:
-        app = f"from lib import save\n\n\n{code}"
-        reader = f"import os\n{self.USE % use}"
-        graph = build(tmp_path, {**LIB, "app.py": app, "r.py": reader})
-        assert "r.py:5" in places(graph, "lib.save")
-
-    def test_a_child_gives_what_its_parent_reads(self, tmp_path) -> None:
-        base = "class Base:\n    def fire(self):\n        self.table['a']()\n"
-        child = (
-            "from base import Base\nfrom lib import save\n\n\n"
-            "class Child(Base):\n    table = {'a': save}\n"
-        )
-        graph = build(tmp_path, {**LIB, "base.py": base, "child.py": child})
-        assert places(graph, "lib.save") == ["base.py:3"]
-
-    @pytest.mark.parametrize(
-        "use", ["getattr(bot, 'handler')()", "vars(bot)['handler']()"]
-    )
-    def test_read_by_a_name_in_a_string(self, tmp_path, use) -> None:
-        app = "from lib import save\n\n\ndef s(b):\n    b.handler = save\n"
-        reader = f"def fire(bot):\n    {use}\n"
-        graph = build(tmp_path, {**LIB, "app.py": app, "r.py": reader})
-        assert places(graph, "lib.save") == ["r.py:2"]
-
-    @pytest.mark.parametrize(
-        "use",
-        [
-            "def f(handler):\n    handler()\n",
-            "def f(bot):\n    bot.handler = 1\n",
-            "def f(bot):\n    bot.handlers()\n",
-            "import flask\n\n\ndef f():\n    flask.handler()\n",
-            "def f():\n    print('.handler')\n",
-        ],
-    )
-    def test_not_that_attribute(self, tmp_path, use) -> None:
-        app = "from lib import save\n\n\ndef s(b):\n    b.handler = save\n"
-        graph = build(tmp_path, {**LIB, "app.py": app, "r.py": use})
-        assert places(graph, "lib.save") == []
-
-
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-class TestAddedByAMethod:
-    @pytest.mark.parametrize(
-        "code",
-        [
-            "HOOKS['a'] = save",
-            "HOOKS.append(save)",
-            "HOOKS.appendleft(save)",
-            "HOOKS.add(save)",
-            "HOOKS.insert(0, save)",
-            "HOOKS.extend([save])",
-            "HOOKS.extend((1, save))",
-            "HOOKS.update(a=save)",
-            "HOOKS.update({'a': save})",
-            "HOOKS.setdefault('x', []).append(save)",
-            "HOOKS['x'].append(save)",
-            "HOOKS.set(save)",
-            "HOOKS.append((1, save))",
-            "HOOKS |= {'a': save}",
-            "HOOKS += [save]",
-        ],
-    )
-    @pytest.mark.parametrize("inside", [False, True])
-    def test_answers_like_an_assignment(self, tmp_path, code, inside) -> None:
-        app = "from lib import save\n\nHOOKS = make()\n"
-        if inside:
-            app += f"\n\ndef put():\n    global HOOKS\n    {code}\n"
-        else:
-            app += f"{code}\n"
-        reader = "from app import HOOKS\n\n\ndef fire():\n    HOOKS[0]()\n"
-        graph = build(tmp_path, {**LIB, "app.py": app, "r.py": reader})
-        assert users(graph, "lib.save") == {"app.put" if inside else "app.py"}
-        assert places(graph, "lib.save") == ["r.py:5"]
-
-    @pytest.mark.parametrize(
-        "code",
-        [
-            "self.hooks['a'] = save",
-            "self.hooks.append(save)",
-            "self.hooks.setdefault('x', []).append(save)",
-            "self.hooks['x'].add(save)",
-            "self.hooks.update(a=save)",
-        ],
-    )
-    def test_on_an_object(self, tmp_path, code) -> None:
-        app = (
-            "from lib import save\n\n\nclass Bus:\n"
-            f"    def put(self):\n        {code}\n\n"
-            "    def fire(self):\n        for hook in self.hooks:\n"
-            "            hook()\n"
-        )
-        graph = build(tmp_path, {**LIB, "app.py": app})
-        assert users(graph, "lib.save") == {"app.Bus.put"}
-        assert places(graph, "lib.save") == ["app.py:9"]
-
-    @pytest.mark.parametrize(
-        "code",
-        [
-            "from reg import HOOKS\n\nHOOKS.append(save)\n",
-            "import reg\n\nreg.HOOKS.append(save)\n",
-            "import reg\n\n\ndef put():\n    reg.HOOKS['a'] = save\n",
-            "import backend.reg\n\nbackend.reg.HOOKS.append(save)\n",
-            "from backend.reg import HOOKS\n\nHOOKS.append(save)\n",
-        ],
-    )
-    def test_to_a_table_of_another_file(self, tmp_path, code) -> None:
-        reg = "HOOKS = []\n\n\ndef fire():\n    for hook in HOOKS:\n        hook()\n"
-        app = f"from lib import save\n{code}"
-        graph = build(tmp_path, {**LIB, "reg.py": reg, "app.py": app})
-        assert places(graph, "lib.save") == ["reg.py:5"]
-
-    def test_only_added_to(self, tmp_path) -> None:
-        app = "from lib import save\n\nHOOKS = []\nHOOKS.append(save)\n"
-        more = "from app import HOOKS\n\nHOOKS.append(1)\nHOOKS['a'] = 1\n"
-        more += "HOOKS['a'].append(1)\nHOOKS['a']['b'] = 1\n"
-        graph = build(tmp_path, {**LIB, "app.py": app, "r.py": more})
-        assert places(graph, "lib.save") == []
-
-
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-class TestNotFollowed:
-    """The function goes on from here to a place that is not looked for. There is
-    an edge, and the place says that there may be more."""
-
-    @pytest.mark.parametrize(
-        "code",
-        [
-            "def go(self):\n    hooks = {'a': save}\n    self.hooks = hooks\n",
-            "def go():\n    hooks = [1,\n             save]\n    return hooks\n",
-            "def go():\n    global H\n    h = save\n    H = h\n",
-            "def go():\n    hooks = []\n    hooks.append(save)\n    return hooks\n",
-            "def go(hooks):\n    hooks.append(save)\n",
-            "def go():\n    get_hooks()['a'] = save\n",
-            "def go(cb=save):\n    return cb\n",
-            "def go(*, cb=[save]):\n    return cb\n",
-            "def go():\n    return save\n",
-            "def go():\n    yield from [save]\n",
-            "def go(obj, name):\n    setattr(obj, name, save)\n",
-            "def go():\n    return type('T', (), {'cb': save})\n",
-            "def go():\n    type('T', (), {'cb': save})\n",
-            "def go(add):\n    add(save)\n",
-            "def go(makers):\n    makers['a'](save)\n",
-            "def go():\n    put(save)\n",
-            "def go(bus):\n    bus.put(save)\n",
-            "def go():\n    Box(save)\n",
-            "def go():\n    register('a')(save)\n",
-            "def go():\n    class T:\n        cb = save\n\n    return T\n",
-            "def go():\n    with ctx(save) as x:\n        return x\n",
-            "def go():\n    return [f for f in (save, 1)]\n",
-            "def go():\n    if (h := save):\n        run(h)\n",
-            "def go():\n    globals()['H'] = save\n",
-            "def go():\n    sys.modules['x'].H = save\n",
-        ],
-    )
-    def test_the_place_keeps_its_warning(self, tmp_path, code) -> None:
-        app = (
-            "from lib import save\nfrom other import Box, put, register\n"
-            f"from x import ctx, get_hooks\n\n\n{code}"
-        )
-        other = (
-            "class Box:\n    def __init__(self, cb):\n        self.cb = cb\n\n\n"
-            "def put(cb):\n    ALL.append(cb)\n\n\n"
-            "def register(name):\n    return put\n"
-        )
-        graph = build(tmp_path, {**LIB, "app.py": app, "other.py": other})
-        at = 1 + next(i for i, s in enumerate(app.split("\n")) if "save" in s and i)
-        assert users(graph, "lib.save") == {"app.go"}
-        assert f"app.py:{at}" in places(graph, "lib.save")
-
-    @pytest.mark.parametrize(
-        "code",
-        [
-            "def go(db=Depends(save)):\n    return db\n",
-            "def go(db: Annotated[int, Depends(save)]):\n    return db\n",
-            "def go(rows):\n    return sorted(rows, key=save)[0]\n",
-            "def go(rows):\n    same = isinstance(rows, save)\n    return same\n",
-            "def go():\n    run(save)\n",
-        ],
-    )
-    def test_the_function_does_not_go_on(self, tmp_path, code) -> None:
-        app = f"from lib import save\nfrom x import Annotated, Depends, run\n\n\n{code}"
-        graph = build(tmp_path, {**LIB, "app.py": app})
-        assert users(graph, "lib.save") == {"app.go"}
-        assert places(graph, "lib.save") == []
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -1074,8 +682,8 @@ class TestLimits:
         # Python counts columns in bytes. `form.save()` is not known, so only the
         # exact column tells that line 6 is the place of the edge.
         code = (
-            "from lib import save\n\n\ndef go(form):\n    form.save()\n"
-            "    run('đường dẫn', save)\n"
+            "import atexit\nfrom lib import save\n\ndef go(form):\n    form.save()\n"
+            "    atexit.register('đường dẫn', save)\n"
         )
         graph = build(tmp_path, {**LIB, "app.py": code})
         assert users(graph, "lib.save") == {"app.go"}
@@ -1104,35 +712,298 @@ class TestLimits:
         )
         graph = build(tmp_path, files)
         assert users(graph, "lib.save") == ({"app.go"} if linked else set())
-        assert ("app.py:5" in places(graph, "lib.save")) is not linked
+        assert places(graph, "lib.save") == ["app.py:5"]
 
-    def test_a_large_class_that_reads_one_table(self, tmp_path) -> None:
-        # The work has to grow with the size of the file, not with its square
-        def count(methods: int) -> int:
-            code = (
-                TABLE
-                + "\n\nclass Big:\n"
-                + "\n".join(
-                    f"    def m{i}(self, key):\n        return TOOLS[key]({i})\n"
-                    for i in range(methods)
-                )
-            )
-            root = tmp_path / str(methods)
-            root.mkdir()
-            write(root, {**LIB, "app.py": code})
-            builder = GraphBuilder(Config.auto_detect(root), use_cache=False)
-            calls = 0
 
-            def step(_frame, _event, _arg) -> None:
-                nonlocal calls
-                calls += 1
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+HEAD = (
+    "import atexit\nimport heapq\nimport streamlit as st\n"
+    "from fastapi import Depends, Security\nfrom ext import Tool, bus, order_paid\n"
+    "from lib import load, save\nfrom ours import REPO, ALL, Signal, add\n\n\n"
+)
+OURS = {
+    "ours.py": "ALL = []\n\n\ndef add(fn):\n    ALL.append(fn)\n\n\n"
+    "class Repo:\n    def add(self, fn):\n        self.fn = fn\n\n\n"
+    "class Signal:\n    def connect(self, fn):\n        self.fn = fn\n\n\n"
+    "REPO = Repo()\n"
+}
 
-            sys.setprofile(step)
-            try:
-                graph = builder.build()
-            finally:
-                sys.setprofile(None)
-            assert answer(graph, "lib.save").mentions["total"] == methods
-            return calls
 
-        assert count(400) < 5 * count(100)
+def warned(root: Path, code: str, head: str = HEAD) -> list[int]:
+    """Lines of ``code`` that keep a warning, once there is an edge to `save`."""
+    graph = build(root, {**LIB, **OURS, "app.py": head + code})
+    assert users(graph, "lib.save")
+    first = head.count("\n")
+    found = [place.rpartition(":") for place in places(graph, "lib.save")]
+    assert {path for path, _, _ in found} <= {"app.py"}
+    return [int(line) - first for _, _, line in found]
+
+
+class TestUsedOnTheSpot:
+    """The closed list: only here has the edge said everything."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # A dependency in a parameter or a decorator
+            "def go(db=Depends(save)):\n    return db\n",
+            "def go(db: int = Security(save, scopes=['a'])):\n    return db\n",
+            "def go(*, db=Depends(dependency=save)):\n    return db\n",
+            "def go(db: Annotated[int, Depends(save)]):\n    return db\n",
+            "@app.get('/', dependencies=[Depends(save)])\ndef go():\n    pass\n",
+            # Functions that only look
+            "def go(rows):\n    return sorted(rows, key=save)\n",
+            "def go(rows):\n    return max(rows, key=save), min(rows, key=save)\n",
+            "def go(rows):\n    rows.sort(key=save)\n",
+            "def go(row):\n    ok = isinstance(row, save)\n    return ok\n",
+            "def go(row):\n    return isinstance(row, (int, save))\n",
+            "def go():\n    return callable(save) and hasattr(save, 'x')\n",
+            "def go(row):\n    return row in (save, load)\n",
+            "def go():\n    try:\n        1\n    except (OSError, save):\n        1\n",
+            # Another package gets it, and nobody gets the result
+            "def go():\n    st.button('x', on_click=save)\n",
+            "def go():\n    if st.button('x', on_click=save):\n        pass\n",
+            "def go(x):\n    if x and not st.button('x', on_click=save):\n        1\n",
+            "def go():\n    Tool(save)\n",
+            "async def go():\n    await order_paid(save)\n",
+            "atexit.register(save)\n",
+            "print(save)\n",
+            # What a lambda calls goes where the lambda goes
+            "def go(rows):\n    return sorted(rows, key=lambda row: save(row))\n",
+            "def go():\n    st.button('x', on_click=lambda: save())\n",
+        ],
+    )
+    def test_no_warning(self, tmp_path, code) -> None:
+        assert warned(tmp_path, code) == []
+
+    @pytest.mark.parametrize(
+        "code, line",
+        [
+            # A dependency with a name can be used anywhere
+            ("Db = Depends(save)\n", 1),
+            ("Db = Annotated[int, Depends(save)]\n", 1),
+            ("class Form:\n    db: int = Depends(save)\n", 2),
+            ("def go(db=make(Depends(save))):\n    return db\n", 1),
+            ("def go(db=[Depends(save)]):\n    return db\n", 1),
+            ("def go(db: Annotated[int, x(Depends(save))]):\n    return db\n", 1),
+            ("def go(db=save):\n    return db\n", 1),
+            ("def go():\n    db = Depends(save)\n    return db\n", 2),
+            ("@app.get('/', on=save)\ndef go():\n    pass\n", 1),
+            ("@atexit.register(save)\ndef go():\n    pass\n", 1),
+            ("@atexit.register(save)\nclass Form:\n    pass\n", 1),
+            # The function is among what is sorted or stored
+            ("def go():\n    return sorted([save, load])\n", 2),
+            ("def go():\n    return max(save, load)\n", 2),
+            ("def go(rows):\n    rows.add(key=save)\n", 2),
+            ("def go(rows):\n    return filter(save, rows)\n", 2),
+            ("def go(rows):\n    return groupby(rows, key=save)\n", 2),
+            ("def go(sorted):\n    return sorted([], key=save)\n", 2),
+            ("def go(callable):\n    callable(save)\n", 2),
+            ("def go():\n    return callable, save\n", 2),
+            ("def go(b):\n    setattr(b, 'on_a', save)\n", 2),
+            ("def go(jobs):\n    heapq.heappush(jobs, save)\n", 2),
+            ("def go(b):\n    object.__setattr__(b, 'on_a', save)\n", 2),
+            # Someone gets the result
+            ("tool = Tool(save)\n", 1),
+            ("def go():\n    return Tool(save)\n", 2),
+            ("def go():\n    Tool(save).start()\n", 2),
+            ("def go():\n    st.write(Tool(save))\n", 2),
+            ("def go():\n    if (b := Tool(save)):\n        pass\n", 2),
+            ("def go():\n    with Tool(save) as tool:\n        tool()\n", 2),
+            ("def go():\n    [Tool(save) for _ in 'ab']\n", 2),
+            ("def go():\n    st.tabs([save])\n", 2),
+            # It is not sure what is called
+            ("def go():\n    bus.subscribe(save)\n", 2),
+            ("def go():\n    st.sidebar.button('x', on_click=save)\n", 2),
+            ("def go(st):\n    st.button('x', on_click=save)\n", 2),
+            ("def go():\n    unknown(save)\n", 2),
+            (
+                "def go(rows, r):\n    rows.sort(key=lambda x: r(lambda: save()))\n",
+                2,
+            ),
+        ],
+    )
+    def test_nearly_the_same(self, tmp_path, code, line) -> None:
+        assert warned(tmp_path, code) == [line]
+
+    def lines_without_a_warning(self, root: Path, monkeypatch, lines) -> list[str]:
+        monkeypatch.setattr(mentions, "MAX_PLACES", len(lines))
+        head = (
+            "from lib import save\nfrom fastapi import Body, Depends, Header, Query\n"
+        )
+        head += "from fastapi import Security\n"
+        files = {**LIB, "app.py": head + "\n".join(lines) + "\n"}
+        graph = build(root, files)
+        assert users(graph, "lib.save")
+        found = graph.metadata["mentions"]["save"]["at"]
+        return [x for i, x in enumerate(lines, 4) if f"app.py:{i}" not in found]
+
+    def test_no_other_builtin_is_on_the_list(self, tmp_path, monkeypatch) -> None:
+        names = sorted(name for name in dir(builtins) if name.isidentifier())
+        names = [name for name in names if not keyword.iskeyword(name)]
+        plain = [f"x = {name}(save)" for name in names]
+        with_key = [f"x = {name}(y, key=save)" for name in names]
+        found = self.lines_without_a_warning(tmp_path, monkeypatch, plain + with_key)
+        looks = "bool callable hasattr hash id isinstance issubclass len print repr str"
+        assert found == [
+            *(f"x = {name}(save)" for name in looks.split()),
+            *(f"x = {name}(y, key=save)" for name in ("max", "min", "sorted")),
+        ]
+
+    def test_no_other_default_is_on_the_list(self, tmp_path, monkeypatch) -> None:
+        names = ("Body", "Depends", "Header", "Query", "Security", "make")
+        lines = [f"def go{i}(x={name}(save)): 1" for i, name in enumerate(names)]
+        found = self.lines_without_a_warning(tmp_path, monkeypatch, lines)
+        assert found == [lines[1], lines[4]]
+
+    @pytest.mark.parametrize("name", ["heapq", "bisect", "operator", "functools"])
+    def test_a_module_that_stores(self, tmp_path, name) -> None:
+        head = f"from lib import save\nimport {name}\nfrom {name} import put\n"
+        code = f"{name}.put(x, save)\nput(x, save)\n"
+        assert warned(tmp_path, code, head) == [1, 2]
+
+    @pytest.mark.parametrize(
+        "name, use",
+        [
+            ("atexit.py", "import atexit\n\natexit.register(save)\n"),
+            ("tools/ext.py", "from ext import Tool\n\nTool(save)\n"),
+            (
+                "fastapi.py",
+                "from fastapi import Depends\n\n\ndef f(a=Depends(save)): 1\n",
+            ),
+        ],
+    )
+    def test_a_file_of_the_project_has_that_name(self, tmp_path, name, use) -> None:
+        code = f"from lib import save\n{use}"
+        graph = build(tmp_path, {**LIB, name: "x = 1\n", "app.py": code})
+        line = next(i for i, s in enumerate(code.split("\n"), 1) if "(save)" in s)
+        assert places(graph, "lib.save") == [f"app.py:{line}"]
+
+    @pytest.mark.parametrize(
+        "head",
+        [
+            "from ours import *\nfrom lib import save\n",
+            "from lib import save\nfrom ours import print\n",
+            "from lib import save\n\nif X:\n    print = make()\n",
+            "from lib import save\n\n\ndef print(fn):\n    return fn\n\n\n",
+        ],
+    )
+    def test_a_builtin_that_may_be_replaced(self, tmp_path, head) -> None:
+        code = "print(save)\n\n\ndef go():\n    print(save)\n"
+        assert warned(tmp_path, code, head) == [1, 5]
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestTheFunctionGoesOn:
+    """Everything else: who gets the function from here is not known."""
+
+    @pytest.mark.parametrize(
+        "code, line",
+        [
+            ("TOOLS = {'a': save}\n", 1),
+            ("st.session_state['tools'] = {'a': save}\n", 1),
+            ("st.session_state.tools = [save]\n", 1),
+            ("bus.hooks['a'] = save\n", 1),
+            ("ALL.append(save)\n", 1),
+            ("ALL.setdefault('a', []).append(save)\n", 1),
+            ("ALL += [save]\n", 1),
+            ("A, B = save, 1\n", 1),
+            ("quick = partial(save)\n", 1),
+            ("GIVEN = [lambda: save()]\n", 1),
+            ("LOOP = [f for f in (save, 1)]\n", 1),
+            ("class Form:\n    clean = staticmethod(save)\n", 2),
+            ("class Kind(Enum):\n    SAVE = (save,)\n", 2),
+            ("def go():\n    global ON\n    ON = save\n", 3),
+            ("def go():\n    hooks = {'a': save}\n    return hooks\n", 2),
+            ("def go():\n    class T:\n        on = save\n\n    return T\n", 3),
+            ("def go(self, n):\n    getattr(self, n)(save)\n", 2),
+            (
+                "def go(self, n):\n    getattr(\n        self,\n        n,\n"
+                "    )(\n        save,\n    )\n",
+                6,
+            ),
+            ("order_paid.connect(save)\n", 1),
+            ("Signal().connect(save)\n", 1),
+            ("REPO.add(save)\n", 1),
+            ("add(save)\n", 1),
+            ("def go(root):\n    root.after(10, save)\n", 2),
+            ("def go(self):\n    self.root.after(10, save)\n", 2),
+            ("def go(self):\n    super().__init__(save)\n", 2),
+            ("def go():\n    register('a')(save)\n", 2),
+            ("def go():\n    yield from [save]\n", 2),
+            ("def go(x):\n    match x:\n        case 1:\n            return save\n", 4),
+        ],
+    )
+    def test_the_place_keeps_its_warning(self, tmp_path, code, line) -> None:
+        if "match" in code and sys.version_info < (3, 10):
+            pytest.skip("not in this Python")
+        assert warned(tmp_path, code) == [line]
+
+    def test_a_method(self, tmp_path) -> None:
+        code = (
+            "class Win:\n    def __init__(self, root):\n"
+            "        root.after(10, self.tick)\n\n    def tick(self):\n        pass\n"
+        )
+        graph = build(tmp_path, {"app.py": code})
+        assert users(graph, "app.Win.tick") == {"app.Win.__init__"}
+        assert places(graph, "app.Win.tick") == ["app.py:3"]
+
+    @pytest.mark.parametrize(
+        "files",
+        [
+            {"app.py": "from lib import save as keep\n\nTOOLS = [keep]\n"},
+            {"app.py": "import lib as tools\n\nTOOLS = [tools.save]\n"},
+            {
+                "pkg/__init__.py": "from lib import save as keep\n",
+                "app.py": "from pkg import keep\n\nTOOLS = [keep]\n",
+            },
+            {
+                "pkg/__init__.py": "from .a import store as keep\n",
+                "pkg/a.py": "from lib import save as store\n",
+                "app.py": "import pkg\n\nTOOLS = [pkg.keep]\n",
+            },
+        ],
+    )
+    def test_under_another_name(self, tmp_path, files) -> None:
+        graph = build(tmp_path, {**LIB, **files})
+        assert users(graph, "lib.save") == {"app.py"}
+        assert places(graph, "lib.save") == ["app.py:3"]
+
+    def test_a_call_of_the_same_function_does_not_hide_it(self, tmp_path) -> None:
+        assert warned(tmp_path, "def go(b):\n    save()\n    b.on = save\n") == [3]
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestAnEdgeExplainsOnePlace:
+    """An edge of a handed-on function says nothing about the same name elsewhere."""
+
+    def test_in_all(self, tmp_path) -> None:
+        code = "__all__ = ['save', 'keep']\n\nfrom lib import save\n\n%s\n"
+        only_all = build(tmp_path / "a", {**LIB, "app.py": code % "print(save)"})
+        alias = build(tmp_path / "b", {**LIB, "app.py": code % "keep = save"})
+        assert places(only_all, "lib.save") == ["app.py:1"]
+        assert places(alias, "lib.save") == ["app.py:5", "app.py:1"]
+
+    @pytest.mark.parametrize("inside", [False, True])
+    def test_another_function_of_that_name(self, tmp_path, inside) -> None:
+        lines = ["print(save)", "form.save.delay()", "getattr(form, 'save')()"]
+        if inside:
+            body = "".join(f"    {line}\n" for line in lines)
+            code = f"from lib import save\n\ndef go(form):\n{body}"
+        else:
+            code = "from lib import save\nfrom x import form\n\n" + "\n".join(lines)
+        forms = "class Form:\n    def save(self):\n        pass\n"
+        graph = build(tmp_path, {**LIB, "forms.py": forms, "app.py": code})
+        assert users(graph, "lib.save") == {"app.go" if inside else "app.py"}
+        assert places(graph, "forms.Form.save") == ["app.py:5", "app.py:6"]
+
+    def test_through_a_wrapped_function(self, tmp_path) -> None:
+        # `load()` has an edge to `_load`. The string is another use.
+        files = {
+            "data.py": "def _load():\n    pass\n\n\nload = cache(_load)\n",
+            "app.py": "import data\n\n\ndef go():\n    data.load()\n"
+            "    getattr(data, '_load')()\n",
+        }
+        graph = build(tmp_path, files)
+        assert users(graph, "data._load") == {"data.py", "app.go"}
+        assert places(graph, "data._load") == ["data.py:5", "app.py:6"]
