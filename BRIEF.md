@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.8 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html và PR #183 `impact` ba trạng thái, đã merge · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, đã gộp `main` mới, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, đang làm đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.8 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html và PR #183 `impact` ba trạng thái, đã merge · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, đã gộp `main` mới, review gate vòng 1 bị chặn, đã sửa, chờ vòng 2 · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, đang làm đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -29,6 +29,7 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Top 10: Vite React · Next.js · TanStack Start · HTML/JS thuần · Python script · Node/TS · Desktop (Electron/Tauri) · Expo · React + FastAPI · Python web.
 - Số đo xuất phát trên 14 app mẫu (trước → sau PR #151): báo an toàn sai 89/97 → 58/97; nối đúng lời gọi giữa hai hàm 6/79 → 40/79; đúng địa chỉ API 0/21 ở cả hai. Số ghi trước đó (61/69 → 31/69) tính bằng đáp án thiếu, đã đính chính.
 - STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, merged 23/12 (`02c9341`). STACK-102 (`impact` trả thêm câu "chưa biết"): PR #183, merged 24/12 (`8622d0f`). Kế tiếp: STACK-103, nối hàm truyền như giá trị và hàm tạo qua lớp bọc.
+- Ngoài kế hoạch, cùng nguyên tắc đợt 1: bot "Codebase Map — PR Impact" không còn ghi "Low" khi chưa chắc (PR #184, `/review-gate` 3 vòng: 72% → 83% → **95%, SHIPIT + NOTE**, merged 24/12 `28bdaec`). Bot so bản đồ của bản gốc với bản PR, đếm hàm thêm, sửa, xoá cộng mọi thứ phụ thuộc trong 3 bước (dưới 10 Low, 10 đến 50 Medium, trên 50 High), và ghi "Unknown" kèm lý do khi thiếu bản đồ, không đọc tệp nào hoặc có thể đếm sót. Mã: `scripts/pr_impact_comment.py`, test: `tests/codebase_map/test_pr_impact_comment.py`.
 - Kế hoạch 31 SP, 14 PR, ba đợt: không báo an toàn sai → nối web TypeScript + Supabase → Python web + desktop. Đợt 2 cần design duyệt trước.
 - CEO đã duyệt: 10 combo và thứ tự ba đợt · thay CBM-LANG-P1, bỏ Java · dừng sau đợt 2 chờ 5 người dùng thử. PR #151 (CBM-VIBE tầng 1, gồm #145–#150 trừ #148) đã nhập `main` ngày 23/12 (`a065193`). Phần board/BRIEF của tầng 1 còn ở PR #166, đang xung đột.
 
@@ -74,7 +75,8 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - `impact` với các hàm này: chỗ khai báo không bị tính là nơi dùng. Trả lời "chưa biết" khi hàm gắn trên `window`, hoặc khi object chứa nó được export, truyền đi hay đọc theo tên tính lúc chạy, vì lúc đó hàm có thể được gọi mà không nhắc tên.
 - Dự án TS sẵn có có thể có thêm node. Trên bộ mẫu trong `tests/` (111 tệp): 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Hai node mới là form action của SvelteKit; `tests/stacks/baseline.json` đã ghi mức tăng (nhận 106 → 108/152 hàm, tra tên lệch 1 → 0, báo an toàn sai vẫn 0/129).
 - Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/mentions.py`, `graph/impact.py`, `graph/builder.py`, `features.py` (sửa phương thức vẫn làm hết hạn bằng chứng của tính năng ở tệp khác), `exporters/html_exporter.py` (thanh bên liệt kê phương thức của object, giao diện giữ nguyên), cache 1.4.
-- 1.024 test qua, lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.725/2.739 hàm khớp tên và dòng.
+- `/review-gate` vòng 1: 84,6%, bị chặn (CTO 77, chiều C 17/25; Designer 96). Đã sửa đủ 11 lỗi của CTO và điểm tên phương thức ở thanh bên; **chưa chạy vòng 2**. Báo cáo: `docs/reference/reviews/ReviewGate_PR178_Round1_2026-12-24.md`.
+- 1.169 test qua (tính cả test của #184), lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.725/2.739 hàm khớp tên và dòng.
 - Chưa làm: `App.save()` gọi từ tệp khác qua import chưa thành cạnh, `impact` liệt kê là chỗ chưa nối được (PR #180 nối tiếp); chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`.
 
 ---
