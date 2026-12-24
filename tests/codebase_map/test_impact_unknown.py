@@ -1181,6 +1181,7 @@ class TestUsesInStringsAndTemplates:
             "class A { constructor(@A(b(1)) @B { put }: C) { put(1); } }": "unknown",
             "class A { @Input() a = put; go() { put(1); } }": "none_found",
             "function go(put): put is A { put(1); }": "unknown",
+            "function go(put): typeof Role.enum { put(1); }": "unknown",
             "function go(put): { a: 1 }[] | Map<A, { b: 1 }> { put(1); }": "unknown",
             f"function go(put): Result<{'|'.join('A' * 90)}> {{ put(1); }}": "unknown",
             "enum put { a }": "unknown",

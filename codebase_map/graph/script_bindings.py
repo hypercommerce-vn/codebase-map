@@ -179,7 +179,7 @@ class Bindings:
             ended = ended or (before == ">" and not generic)
             if token == "=>":
                 return True
-            if token in _STATEMENTS:
+            if token in _STATEMENTS and before != ".":  # `typeof Role.enum`
                 return False
             if token == "{" and ended and before not in _TYPE_WORDS:
                 return self._token(start) != "<"  # `on ? run(put) : <b>{a}</b>`
