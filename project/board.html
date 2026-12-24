@@ -1808,7 +1808,7 @@ a:hover { text-decoration: underline; }
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">#176</a></td>
         <td>feat(parser): read JavaScript inside HTML pages</td>
         <td><code>claude/sad-diffie-608c44</code></td>
-        <td>Review gate 3 vòng: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round1_2026-12-24.md" target="_blank">84%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round2_2026-12-24.md" target="_blank">85%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round3_2026-12-24.md" target="_blank"><strong>90%</strong></a> SHIPIT + NOTE · 2 lỗi chặn đã sửa · 677 tests</td>
+        <td>Review gate 3 vòng: <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round1_2026-12-24.md" target="_blank">84%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round2_2026-12-24.md" target="_blank">85%</a> → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Round3_2026-12-24.md" target="_blank"><strong>90%</strong></a> SHIPIT + NOTE · <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR176_Extra_2026-12-24.md" target="_blank">rà soát thêm</a> sau khi gộp #183: 88 → <strong>94/100</strong> · 3 lỗi chặn đã sửa · 934 tests</td>
         <td><span class="badge active">⏳ Chờ CEO duyệt</span></td>
       </tr>
     </tbody>
@@ -2114,7 +2114,7 @@ a:hover { text-decoration: underline; }
     </div>
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Parser</div>
-      <div class="tl-content"><strong>Codebase Map đọc được hàm JavaScript trong tệp <code>.html</code></strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a>, ⏳ chờ CEO duyệt): <code>generate</code> trên một công cụ chỉ có <code>index.html</code> ra đúng hàm và đúng số dòng, trước đây ra 0 node. Khai nguồn với <code>language: html</code>. Bỏ qua thẻ có <code>src</code>, JSON, thư viện đã nén và bản đồ do chính công cụ xuất ra; dự án Python/TS sẵn có giữ nguyên kết quả. Review gate vòng 3: 90%, SHIPIT + NOTE. Chưa làm: lệnh <code>diff &lt;ref&gt;</code> chỉ xét tệp <code>.py</code> (dùng <code>snapshot-diff</code>); chưa nhận hàm viết kiểu <code>const f = function () {}</code>.</div>
+      <div class="tl-content"><strong>Codebase Map đọc được hàm JavaScript trong tệp <code>.html</code></strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a>, ⏳ chờ CEO duyệt): <code>generate</code> trên một công cụ chỉ có <code>index.html</code> ra đúng hàm và đúng số dòng, trước đây ra 0 node. Khai nguồn với <code>language: html</code>. Bỏ qua thẻ có <code>src</code>, JSON, thư viện đã nén và bản đồ do chính công cụ xuất ra; dự án Python/TS sẵn có giữ nguyên kết quả. Review gate vòng 3: 90%, SHIPIT + NOTE; rà soát thêm: 94/100, không còn lỗi chặn. Chưa làm: lệnh <code>diff &lt;ref&gt;</code> chỉ xét tệp <code>.py</code> (dùng <code>snapshot-diff</code>); chưa nhận hàm viết kiểu <code>const f = function () {}</code>.</div>
     </div>
   </div>
 

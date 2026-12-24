@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.6 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html, review gate 90% vòng 3 SHIPIT + NOTE, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.7 | Cập nhật: 24/12/2026 (PR #176 đọc hàm JavaScript trong tệp .html, review gate 90% vòng 3, rà soát thêm 94/100, chờ CEO duyệt · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -59,9 +59,10 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - `generate` trên một công cụ chỉ có `index.html` trước đây ra 0 node. Nay mỗi thẻ `<script>` có JavaScript (kể cả `type="module"`) đi qua bộ phân tích JS sẵn có, giữ đúng số dòng của tệp HTML. Khai nguồn với `language: html`; nguồn `typescript`/`javascript` không đọc `.html`, nên dự án sẵn có giữ nguyên kết quả.
 - Bỏ qua: thẻ có `src`, thẻ JSON, script trong chú thích HTML, hàm của thư viện nén dán vào trang (có in cảnh báo), và bản đồ do chính Codebase Map xuất ra. Code của trang nằm cạnh thư viện vẫn giữ đủ.
 - Không có tệp cấu hình: thư mục chỉ có trang HTML được nhận tự động; thư mục có mã Python/TS thì `generate` in sẵn nội dung `codebase-map.json` để thêm trang vào bản đồ.
-- Mã: `codebase_map/parsers/html_parser.py` (mới), vài dòng trong `graph/builder.py`, `config.py`, `cli.py`. `typescript_parser.py` không sửa. 677 test qua, lint đạt bản CI ghim.
-- `/review-gate` 3 vòng: 84% → 85% → **90%, SHIPIT + NOTE** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Round{1,2,3}_2026-12-24.md`). Hai lỗi chặn đã sửa, có test: dòng viết gọn bị nhầm là mã nén, và chú thích kết thúc bằng dấu chấm làm mất lời gọi ở dòng kế tiếp. Các mục "nên sửa" của vòng 3 đã sửa nhưng chưa được chấm lại.
-- Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Chưa nhận hàm viết kiểu `const f = function () {}`, `window.f = function () {}` và phương thức trong object. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh.
+- Mã: `codebase_map/parsers/html_parser.py` (mới), vài dòng trong `graph/builder.py`, `config.py`, `cli.py`. và `graph/mentions.py`. `typescript_parser.py` không sửa. 934 test qua, lint đạt bản CI ghim.
+- `/review-gate` 3 vòng: 84% → 85% → **90%, SHIPIT + NOTE** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Round{1,2,3}_2026-12-24.md`). Hai lỗi chặn đã sửa, có test: dòng viết gọn bị nhầm là mã nén, và chú thích kết thúc bằng dấu chấm làm mất lời gọi ở dòng kế tiếp. 
+- Rà soát thêm theo yêu cầu CEO, sau khi gộp PR #183 (`impact` ba trạng thái): 88/100 có một lỗi chặn → **94/100, không còn lỗi chặn** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Extra_2026-12-24.md`). Lỗi chặn: `impact` có thể nói "none found" cho hàm mà trang HTML có dùng, khi trang có hàm trùng tên. Nay mã trong `<script>` được dò theo đúng quy tắc của tệp `.js`. Năm mẫu hẹp của lượt sau đã sửa, chưa có người khác đọc lại.
+- Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Chưa nhận hàm viết kiểu `const f = function () {}`, `window.f = function () {}` và phương thức trong object. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh, nhưng `impact` liệt kê là chỗ chưa nối được. Tệp `.js`: `impact` còn bỏ sót lời gọi trong chuỗi và hàm import đổi tên rồi truyền đi, khi có hàm trùng tên (có từ #183).
 
 ---
 
