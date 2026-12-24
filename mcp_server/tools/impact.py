@@ -7,6 +7,7 @@ from typing import Any
 
 import mcp.types as types
 
+from codebase_map.graph.impact import AFFECTED, ImpactReport
 from mcp_server import server as _server
 from mcp_server.graph_cache import CACHE, DEFAULT_GRAPH_FILE
 
@@ -18,10 +19,13 @@ MAX_DEPTH = 5
 TOOL = types.Tool(
     name="cbm_impact",
     description=(
-        "Show all nodes affected (transitively) if this function/class "
-        "changes. Use before a refactor to size the blast radius. User asks: "
-        "'what breaks if I change X', 'blast radius of X', 'is it safe to "
-        "delete X'."
+        "Show what is affected (transitively) if this function/class changes. "
+        "Use before a refactor to size the blast radius. User asks: 'what "
+        "breaks if I change X', 'blast radius of X', 'is it safe to delete X'. "
+        "The answer starts with one of three states: [AFFECTED] lists the "
+        "users; [NONE FOUND] means the project was searched and no caller was "
+        "seen; [UNKNOWN] means CBM cannot tell, with the reason and the places "
+        "to look at. Never report [UNKNOWN] as safe or as no impact."
     ),
     inputSchema={
         "type": "object",
@@ -29,8 +33,9 @@ TOOL = types.Tool(
             "name": {
                 "type": "string",
                 "description": (
-                    "Function or class name. Exact match preferred; falls "
-                    "back to fuzzy search."
+                    "Function or class name, or a node id. When several "
+                    "functions share the name, each is reported. A close name "
+                    "is used only when it is the only one, and the answer says so."
                 ),
             },
             "graph_file": {
@@ -54,19 +59,28 @@ TOOL = types.Tool(
 )
 
 
-def _risk_tier(count: int) -> str:
-    """Return a risk-tier hint matching the ``/cbm-impact`` slash command."""
-    if count <= 10:
-        return "Low risk — safe local change. One PR is fine."
-    if count <= 50:
+def _risk_line(report: ImpactReport) -> str:
+    """A risk-tier hint matching the ``/cbm-impact`` slash command.
+
+    STACK-102: only a list that can be trusted to be complete gets the low tier.
+    """
+    count = report.count
+    if count > 50:
+        return (
+            "HIGH RISK — split into smaller PRs: introduce the new API first, "
+            "migrate callers incrementally, remove the old surface last."
+        )
+    if count > 10:
         return (
             "Medium risk — keep this PR focused, add targeted tests for the "
             "affected nodes."
         )
-    return (
-        "HIGH RISK — split into smaller PRs: introduce the new API first, "
-        "migrate callers incrementally, remove the old surface last."
-    )
+    if report.may_be_incomplete or any(m.status != AFFECTED for m in report.matches):
+        return (
+            "Not rated — the list may be incomplete. Check the places marked ?? "
+            "and the reasons given before sizing this change."
+        )
+    return "Low risk — few places use it. One PR is fine; test those places."
 
 
 async def handle(arguments: dict[str, Any]) -> list[types.TextContent]:
@@ -74,25 +88,10 @@ async def handle(arguments: dict[str, Any]) -> list[types.TextContent]:
     graph_file = arguments.get("graph_file", DEFAULT_GRAPH_FILE)
     depth = max(MIN_DEPTH, min(int(arguments.get("depth", DEFAULT_DEPTH)), MAX_DEPTH))
 
-    engine = CACHE.get(graph_file)
-    affected = engine.impact(name, depth=depth)
-    count = len(affected)
-
-    if count == 0:
-        text = (
-            f"No impact found for '{name}'. Either the node has no dependents "
-            f"or it does not exist in the graph (try `cbm_search` first)."
-        )
-    else:
-        lines = [
-            f"Impact of '{name}' at depth {depth}: {count} node(s) affected",
-            f"Risk: {_risk_tier(count)}",
-            "",
-            "Affected nodes:",
-        ]
-        lines.extend(f"  !! {node_id}" for node_id in affected)
-        text = "\n".join(lines)
-
+    report = CACHE.get(graph_file).impact_report(name, depth=depth)
+    text = report.to_text()
+    if report.status == AFFECTED:
+        text += f"\n\nRisk at depth {depth}: {_risk_line(report)}"
     return [types.TextContent(type="text", text=text)]
 
 

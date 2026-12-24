@@ -243,19 +243,24 @@ def has_unmapped_pages(config: Config) -> bool:
 
 
 def pages_config_text(config: Config) -> str:
-    """YAML for the auto-detected sources plus the project's HTML pages.
+    """JSON config for the auto-detected sources plus the project's HTML pages.
 
-    Every source is listed because a config file replaces auto-detection.
+    Every source is listed because a config file replaces auto-detection. JSON,
+    because YAML needs PyYAML and zero-config mode runs without it.
     """
     pages = SourceConfig(".", language="html", exclude_dirs=[*DEFAULT_EXCLUDE_DIRS])
-    lines = [f"project: {json.dumps(config.project, ensure_ascii=False)}", "sources:"]
-    for source in [*config.sources, pages]:
-        lines.append(f"  - path: {json.dumps(source.path)}")
-        lines.append(f"    language: {source.language}")
-        if source.exclude:
-            lines.append(f"    exclude: {json.dumps(source.exclude)}")
-        lines.append(f"    exclude_dirs: {json.dumps(source.exclude_dirs)}")
-    return "\n".join(lines)
+    sources = [
+        {
+            "path": source.path,
+            "language": source.language,
+            "exclude": source.exclude,
+            "exclude_dirs": source.exclude_dirs,
+        }
+        for source in [*config.sources, pages]
+    ]
+    rows = ",\n".join(f"  {json.dumps(row, ensure_ascii=False)}" for row in sources)
+    project = json.dumps(config.project, ensure_ascii=False)
+    return f'{{"project": {project}, "sources": [\n{rows}\n]}}'
 
 
 def _project_files(root: Path) -> Iterator[Path]:

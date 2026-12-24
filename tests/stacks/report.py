@@ -33,20 +33,21 @@ def _row(name: str, scores: list[scoring.Score]) -> list[str]:
     def size(metric: str) -> int:
         return sum(len(s.lists[metric]) for s in scores)
 
-    states = {k: sum(s.impact[k] for s in scores) for k in scoring.IMPACT_STATES}
-    # "No node" makes the command print [OK] too, so it is a false "safe".
-    false_safe = states["false_safe"] + states["no_node"]
+    states = [sum(s.impact[k] for s in scores) for k in scoring.IMPACT_STATES]
     return [
         name,
         *(f"{total(t) - size(m)}/{total(t)}" for t, m in _FOUND.values()),
-        "/".join(str(n) for n in states.values()),
-        f"{false_safe}/{total('impact')}",
+        "/".join(str(n) for n in states),
+        f"{size('false_safe')}/{total('impact')}",
+        str(size("silent_partial")),
+        f"{size('needless_unknown')}/{total('uncalled')}",
         *("/".join(str(size(m)) for m in ms) for ms in _COUNTS.values()),
     ]
 
 
 def format_table(results: dict[str, scoring.Score]) -> str:
-    header = ["app", *_FOUND, "impact đủ/phần/sai/không node", "báo an toàn sai"]
+    header = ["app", *_FOUND, "impact đủ/phần/trật/chưa biết/an toàn sai"]
+    header += ["báo an toàn sai", "thiếu mà im", "chưa biết thừa"]
     rows = [header + list(_COUNTS)]
     rows += [_row(name, [score]) for name, score in results.items()]
     rows.append(_row(f"TỔNG ({len(results)} app)", list(results.values())))

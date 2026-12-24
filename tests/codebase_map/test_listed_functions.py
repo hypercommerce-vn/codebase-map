@@ -54,10 +54,13 @@ def _build(
 
 
 def _calls_from(graph: Graph, source: str) -> set[str]:
+    """The functions of the project that ``source`` calls."""
     return {
         edge.target
         for edge in graph.edges
-        if edge.source == source and edge.edge_type.value == "calls"
+        if edge.source == source
+        and edge.edge_type.value == "calls"
+        and edge.target in graph.nodes
     }
 
 
@@ -79,7 +82,7 @@ class TestFromAnotherFile:
         page += f"export function submit() {{\n  bookings.{method}();\n}}\n"
         page += f"function {method}() {{}}\n"
         graph = _build(tmp_path, {**LIB, "page.ts": page})
-        assert _calls_from(graph, "page.submit") == {function}
+        assert _calls_from(graph, "page.submit") == {function, f"page.{method}"}
 
     @pytest.mark.parametrize(
         ("exported", "imported"),
@@ -107,12 +110,12 @@ class TestFromAnotherFile:
 
     @pytest.mark.parametrize("method", ["port", "limit", "open", "save", "toString"])
     def test_other_properties_are_not_linked(self, tmp_path: Path, method: str) -> None:
-        """Not to the caller's own function with that name either."""
+        """Then the function of that name in the caller's file may be meant."""
         page = 'import { bookings } from "./lib/bookings";\n'
         page += f"export function submit() {{\n  bookings.{method}();\n}}\n"
         page += f"function {method}() {{}}\n"
         graph = _build(tmp_path, {**LIB, "page.ts": page})
-        assert _calls_from(graph, "page.submit") == {method}
+        assert _calls_from(graph, "page.submit") == {f"page.{method}"}
 
     def test_name_that_is_a_function_only_inside_another_one(
         self, tmp_path: Path
@@ -127,7 +130,7 @@ class TestFromAnotherFile:
                 "export function show() {\n  api.load();\n  inner.load();\n}\n",
             },
         )
-        assert _calls_from(graph, "page.show") == {"load"}
+        assert _calls_from(graph, "page.show") == set()
 
 
 class TestInTheSameFile:
@@ -157,7 +160,7 @@ class TestInTheSameFile:
                 "export const show = () => deps.get();\n",
             },
         )
-        assert _calls_from(graph, "app.check") == {"get"}
+        assert _calls_from(graph, "app.check") == set()
         assert _calls_from(graph, "page.show") == {"app.load"}
 
     def test_each_test_case_has_its_own_object(self, tmp_path: Path) -> None:

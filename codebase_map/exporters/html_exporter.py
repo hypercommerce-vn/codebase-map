@@ -231,8 +231,11 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; 
   background: rgba(99,102,241,.15); border-left: 2px solid var(--hc-primary);
 }}
 .node-item .type-icon {{ font-size: 11px; width: 18px; text-align: center; flex-shrink: 0; }}
-.node-item .node-name {{ color: var(--text-primary); font-weight: 500; }}
-.node-item .node-layer {{ font-size: 11px; color: var(--text-muted); margin-left: auto; }}
+.node-item .node-name {{
+  color: var(--text-primary); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}}
+.node-item .node-layer {{ font-size: 11px; color: var(--text-muted); margin-left: auto; flex-shrink: 0; }}
 .method-item {{
   font-size: 11px; padding: 3px 8px 3px 28px;
   color: var(--text-secondary); cursor: pointer; border-radius: 4px;
@@ -1149,6 +1152,12 @@ function buildDomainTree() {{
   return tree;
 }}
 
+// HC-AI | ticket: FDD-TOOL-CODEMAP
+// Without a class row above it, `save` of two objects would look the same.
+function standaloneName(n) {{
+  return n.parent_class ? `${{n.parent_class.split('.').pop()}}.${{n.name}}` : n.name;
+}}
+
 // CM-S1-01: Render domain tree
 const domainTreeEl = document.getElementById('domain-tree');
 const searchBox = document.getElementById('search-box');
@@ -1225,7 +1234,7 @@ function renderDomainTree(filter = '') {{
       const iconColor = TYPE_COLORS[cn.type] || '#484f58';
       html += `<div class="node-item" data-id="${{cn.id}}" onclick="selectNodeById('${{cn.id}}')">`;
       html += `<span class="type-icon" style="color:${{iconColor}}">${{icon}}</span>`;
-      html += `<span class="node-name">${{cn.name}}</span>`;
+      html += `<span class="node-name" title="${{cn.id}}">${{cn.name}}</span>`;
       html += `<span class="node-layer">${{cn.layer}}</span>`;
       html += `</div>`;
 
@@ -1249,7 +1258,7 @@ function renderDomainTree(filter = '') {{
       const iconColor = TYPE_COLORS[n.type] || '#484f58';
       html += `<div class="node-item" data-id="${{n.id}}" onclick="selectNodeById('${{n.id}}')">`;
       html += `<span class="type-icon" style="color:${{iconColor}}">${{icon}}</span>`;
-      html += `<span class="node-name">${{n.name}}</span>`;
+      html += `<span class="node-name" title="${{n.id}}">${{standaloneName(n)}}</span>`;
       html += `<span class="node-layer">${{n.layer}}</span>`;
       html += `</div>`;
     }});

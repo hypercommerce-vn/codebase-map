@@ -182,13 +182,19 @@ Limits. The parsers read source text; they do not run it or type-check it:
 - A dependency that exists only at run time is not seen: a screen calling an
   endpoint through `fetch("/api/…")`, or two features sharing a database
   table. List the endpoint's file under the feature that uses it.
-- In TypeScript and JavaScript, `api.save()` is resolved when `api` is an
-  object with its methods written in it (`const api = { save() {} }`), an
-  object that lists functions by name (`const api = { save, load: loadAll }`)
-  or a whole module (`import * as api`), in the same file or imported from
-  another. Calls through any other object (`repo.save()` with
-  `repo = new Repo()`, `this.http.get()`) are not resolved to a function. A
-  function passed by name without being called is not an edge unless it is
+- In TypeScript and JavaScript, `api.save()` is linked to the function it runs
+  when `api` is an object with its methods written in it
+  (`const api = { save() {} }`), an object that lists functions by name
+  (`const api = { save, load: loadAll }`) or a whole module
+  (`import * as api`), in the same file or imported from another. It is not
+  when `api` is any other object (`repo = new Repo()`, `this.http`,
+  `api.inner`), is written directly in `export default { … }`, or has the
+  function under a quoted key (`{ "save": save }`).
+- When the calling file itself declares or imports a function called `save`,
+  `api.save()` is linked to that one as well. This reports too much rather than
+  too little: CBM may not notice that a function of an object is replaced after
+  the object was declared.
+- A function passed by name without being called is not an edge unless it is
   declared inside the function that passes it. The file that is imported is
   still tracked, so a change to its top-level code counts.
 - Files that are not source code (styles, JSON data, images) are not tracked.
@@ -211,7 +217,7 @@ and needs only Python 3.9+; build it with `python3 scripts/build_cbm_vibe.py`.
 |---------|---------|
 | `generate` | Generate function dependency graph |
 | `query` | Look up function/class details |
-| `impact` | Show impact zone for a node |
+| `impact` | What depends on a node: affected, none found, or unknown with the reason (`--json` for tools) |
 | `search` | Search nodes by keyword |
 | `summary` | Graph statistics |
 | `diff` | Git diff impact analysis |

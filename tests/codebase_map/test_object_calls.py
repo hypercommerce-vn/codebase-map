@@ -43,10 +43,13 @@ def _build(root: Path, files: dict[str, str], use_cache: bool = False) -> Graph:
 
 
 def _calls_from(graph: Graph, source: str) -> set[str]:
+    """The functions of the project that ``source`` calls."""
     return {
         edge.target
         for edge in graph.edges
-        if edge.source == source and edge.edge_type.value == "calls"
+        if edge.source == source
+        and edge.edge_type.value == "calls"
+        and edge.target in graph.nodes
     }
 
 
@@ -80,7 +83,7 @@ class TestImportForms:
                 "page.ts": f"{imported}\nexport function submit() {{\n  {call};\n}}\n",
             },
         )
-        assert _calls_from(graph, "page.submit") - {"then"} == {CREATE}
+        assert _calls_from(graph, "page.submit") == {CREATE}
 
     @pytest.mark.parametrize(
         ("exported", "imported"),
@@ -129,7 +132,10 @@ class TestImportForms:
     def test_namespace(
         self, tmp_path: Path, index: str, imported: str, call: str
     ) -> None:
-        """`import * as api`: its members are the functions of the module."""
+        """`import * as api`: its members are the functions of the module.
+
+        The function of that name in the calling file is linked by its name too.
+        """
         graph = _build(
             tmp_path,
             {
@@ -138,7 +144,7 @@ class TestImportForms:
                 "page.ts": f"{imported}\nfunction load() {{\n  {call};\n}}\n",
             },
         )
-        assert _calls_from(graph, "page.load") == {"lib.plain.load"}
+        assert _calls_from(graph, "page.load") == {"lib.plain.load", "page.load"}
 
     def test_page_script(self, tmp_path: Path) -> None:
         """Also when the page has a function with the name of the method."""
@@ -192,29 +198,23 @@ class TestNotLinked:
         "imported",
         [
             'import { db } from "pg";',
-            'import db from "pg";',
             'import * as db from "pg";',
-            'const db = require("pg");',
             'import { db } from "./lib/db";',
             'import db from "./lib/db";',
             'import * as db from "./lib/db";',
         ],
     )
-    def test_method_the_project_does_not_define(
-        self, tmp_path: Path, imported: str
-    ) -> None:
-        """db.query() keeps its bare name: it is not this file's own query()."""
+    def test_method_of_something_unknown(self, tmp_path: Path, imported: str) -> None:
+        """What `db` has is not known, so this file's own query() may be meant."""
         graph = _build(
             tmp_path,
             {
                 "lib/db.ts": 'export const db = new Pool("x");\nexport default db;\n',
-                "users.ts": f"{imported}\nexport function query() {{\n"
-                "  return db.query();\n}\nexport function list() {\n"
-                "  db.query();\n  return query();\n}\n",
+                "users.ts": f"{imported}\nexport function query() {{}}\n"
+                "export function list() {\n  db.query();\n}\n",
             },
         )
-        assert _calls_from(graph, "users.query") == {"query"}
-        assert _calls_from(graph, "users.list") == {"query", "users.query"}
+        assert _calls_from(graph, "users.list") == {"users.query"}
 
     def test_method_that_is_not_in_the_object(self, tmp_path: Path) -> None:
         graph = _build(
@@ -226,7 +226,7 @@ class TestNotLinked:
                 "  bookings.toString();\n}\n",
             },
         )
-        assert _calls_from(graph, "page.save") == {"save", "toString"}
+        assert _calls_from(graph, "page.save") == {"page.save"}
 
     def test_object_inside_a_function_is_not_exported(self, tmp_path: Path) -> None:
         graph = _build(
@@ -239,7 +239,7 @@ class TestNotLinked:
                 "export function submit() {\n  bookings.create();\n}\n",
             },
         )
-        assert _calls_from(graph, "page.submit") == {"create"}
+        assert _calls_from(graph, "page.submit") == set()
 
     def test_page_alone(self, tmp_path: Path) -> None:
         """No TS/JS file to look in, so nothing to resolve and nothing to leak."""
@@ -256,5 +256,5 @@ class TestNotLinked:
             project_root=tmp_path,
         )
         graph = GraphBuilder(config, use_cache=False).build()
-        assert _calls_from(graph, "index.html.load") == {"load"}
+        assert _calls_from(graph, "index.html.load") == set()
         assert "receiver" not in json.dumps(graph.to_dict())

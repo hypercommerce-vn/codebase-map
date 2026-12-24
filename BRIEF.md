@@ -1,6 +1,6 @@
 # BRIEF.md — Codebase Map Session Brief
 > **Đọc file này ĐẦU TIÊN mỗi session. Cập nhật cuối mỗi session.**
-> Version: 6.8 | Cập nhật: 24/12/2026 (PR #182 nối lời gọi qua object liệt kê tên hàm, chờ CEO duyệt, merge sau #180 · PR #180 nối lời gọi phương thức object giữa các tệp TS/JS, chờ CEO duyệt, merge sau #178 · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, chờ CEO duyệt, merge sau #176 · PR #176 đọc hàm JavaScript trong tệp .html, đang qua review gate · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, bắt đầu đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
+> Version: 6.11 | Cập nhật: 25/12/2026 (PR #182, gồm cả #180, nối lời gọi qua đối tượng giữa các tệp TS/JS: đã gộp `main`, chờ CEO duyệt · PR #185 `impact` hết bỏ sót chỗ dùng trong chuỗi và tên import đổi, CEO duyệt và nhập 24/12 · PR #176 đọc hàm JavaScript trong tệp .html và PR #183 `impact` ba trạng thái, đã merge · PR #178 nhận thêm ba kiểu khai báo hàm JS/TS, merged `1bff0e1` · PR #186 nối hàm Python truyền như giá trị, CEO duyệt và nhập 24/12 · PR #187 parser hết mất hàm sau template lồng, review gate 84% → 92% → 91%, CEO duyệt và nhập 24/12 · CBM-STACK: CEO duyệt kế hoạch 10 combo vibecoding, đang làm đợt 1 · PR #173 sửa bản đồ trống khi tải lúc ẩn, merged · CBM-WEB website v0.1 CEO duyệt deploy 02/12, chờ tên miền + VPS · trước đó 22/04: INITIATIVE SEALED · S1+S2+S3 COMPLETE · 3 PyPI · 3 plugins)
 
 ---
 
@@ -28,7 +28,10 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Đề xuất: `docs/active/cbm-top-stacks/De_Xuat_Top10_Combo_2026-12.md`. Số liệu và script đo: `docs/active/cbm-top-stacks/do-luong/`.
 - Top 10: Vite React · Next.js · TanStack Start · HTML/JS thuần · Python script · Node/TS · Desktop (Electron/Tauri) · Expo · React + FastAPI · Python web.
 - Số đo xuất phát trên 14 app mẫu (trước → sau PR #151): báo an toàn sai 89/97 → 58/97; nối đúng lời gọi giữa hai hàm 6/79 → 40/79; đúng địa chỉ API 0/21 ở cả hai. Số ghi trước đó (61/69 → 31/69) tính bằng đáp án thiếu, đã đính chính.
-- STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, chờ CEO merge. Kế tiếp: STACK-102, `impact` trả thêm câu "chưa biết".
+- STACK-101 (bộ đo 17 app mẫu trong CI): PR #177, merged 23/12 (`02c9341`). STACK-102 (`impact` trả thêm câu "chưa biết"): PR #183, merged 24/12 (`8622d0f`). STACK-103 phần Python (nối hàm truyền như giá trị): PR #186, rà soát độc lập 3 vòng, 93/100, CEO duyệt và nhập 24/12; `docs/reference/reviews/ReviewGate_STACK103_Python_2026-12-24.md`. CBM không tìm nơi đọc bảng hàm: chỉ dòng cất hàm và cảnh báo danh sách có thể thiếu. Phần JS/TS của STACK-103 làm sau khi PR #182 (gồm cả #180) vào `main`, vì PR đó sửa cùng `typescript_parser.py` và `builder.py`. STACK-104: PR #176 (merged 24/12, `e2245af`) đã làm phần đọc `<script>` trong tệp HTML.
+- Sửa tiếp STACK-102, **PR #185** (✅ CEO duyệt và nhập 24/12, `0935440`): `impact` nói "none found" sai cho hàm trong tệp `.js`/`.ts` khi tệp dùng nó có hàm trùng tên, và chỗ dùng nằm trong chuỗi (`onclick="api.save()"`) hoặc qua tên import đổi (`save as put`). Nay trả "chưa biết" và chỉ ra dòng; chuỗi Python áp cùng quy tắc. Nhiễu: repo này thêm 3 chỗ trên 6.425, 17 app mẫu không đổi, `baseline.json` giữ nguyên. `/review-gate` đủ 3 vòng, **chưa đạt mốc 90%**: 87 → 86 → **77/100** (báo cáo: `docs/reference/reviews/ReviewGate_PR185_Round{1,2,3}_2026-12-24.md`). Rà soát thêm sau khi gộp #178, #186, #187: 80 → **92/100**, không còn lỗi chặn (`ReviewGate_PR185_Extra_2026-12-24.md`); 2.013 test qua. `parsers/script_text.py` nay hỏi thẳng bộ phân tích thay vì chép quy tắc, và không còn đoán tên nào là kiểu dữ liệu. Còn sót (có từ trước): template lồng có chữ không nằm trong nháy, tên không kèm `(` trong chuỗi có khoảng trắng, chuỗi ba nháy đứng đầu dòng trong Python.
+- Ngoài kế hoạch, cùng nguyên tắc đợt 1: bot "Codebase Map — PR Impact" không còn ghi "Low" khi chưa chắc (PR #184, `/review-gate` 3 vòng: 72% → 83% → **95%, SHIPIT + NOTE**, merged 24/12, `28bdaec`). Bot so bản đồ của bản gốc với bản PR, đếm hàm thêm, sửa, xoá cộng mọi thứ phụ thuộc trong 3 bước (dưới 10 Low, 10 đến 50 Medium, trên 50 High), và ghi "Unknown" kèm lý do khi thiếu bản đồ, không đọc tệp nào hoặc có thể đếm sót. Mã: `scripts/pr_impact_comment.py`, test: `tests/codebase_map/test_pr_impact_comment.py`.
+- Ngoài kế hoạch, cùng nguyên tắc đợt 1, **PR #187** (✅ đã qua `/review-gate`, CEO duyệt và nhập 24/12): parser JavaScript/TypeScript hết mất hàm nằm sau một template lồng, hết nhận nhầm `save(row, function (err) {` là phương thức, và `impact` thấy được chỗ dùng nằm sau template lồng. Cả ba từng làm `impact` nói "none found" sai. Đã gộp `main` có #178 và #186. Review gate 3 vòng: 84% (bị chặn: lúc gộp, hai hằng trùng tên làm hỏng một phần của #178) → 92% → **91%**, SHIPIT + NOTE, không còn lỗi chặn. Hai lỗi vòng 3 nêu đã sửa ở `a68343b`, **chưa có người khác đọc lại**. So 20.686 tệp với TypeScript: 30 tệp khác `main`, đều là cải thiện. Bản gộp với #186 (`8b3d58a`, không sửa logic): 1.734 test qua, câu trả lời trên 17 app mẫu không đổi so với `main`. Báo cáo: `docs/reference/reviews/ReviewGate_PR187_Round{1,2,3}_2026-12-24.md`.
 - Kế hoạch 31 SP, 14 PR, ba đợt: không báo an toàn sai → nối web TypeScript + Supabase → Python web + desktop. Đợt 2 cần design duyệt trước.
 - CEO đã duyệt: 10 combo và thứ tự ba đợt · thay CBM-LANG-P1, bỏ Java · dừng sau đợt 2 chờ 5 người dùng thử. PR #151 (CBM-VIBE tầng 1, gồm #145–#150 trừ #148) đã nhập `main` ngày 23/12 (`a065193`). Phần board/BRIEF của tầng 1 còn ở PR #166, đang xung đột.
 
@@ -54,48 +57,44 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 
 ---
 
-## 📄 CBM-HTML — Đọc hàm JavaScript trong tệp `.html` (⏳ PR #176, chờ CEO duyệt)
+## 📄 CBM-HTML — Đọc hàm JavaScript trong tệp `.html` (✅ PR #176, merged 24/12/2026, `e2245af`)
 
 - `generate` trên một công cụ chỉ có `index.html` trước đây ra 0 node. Nay mỗi thẻ `<script>` có JavaScript (kể cả `type="module"`) đi qua bộ phân tích JS sẵn có, giữ đúng số dòng của tệp HTML. Khai nguồn với `language: html`; nguồn `typescript`/`javascript` không đọc `.html`, nên dự án sẵn có giữ nguyên kết quả.
-- Bỏ qua: thẻ có `src`, thẻ JSON, script trong chú thích HTML, dòng đã nén (có in cảnh báo), và bản đồ do chính Codebase Map xuất ra.
-- Không có tệp cấu hình: thư mục chỉ có trang HTML được nhận tự động; thư mục có mã Python/TS thì phải khai thêm nguồn `html`.
-- Mã: `codebase_map/parsers/html_parser.py` (mới), vài dòng trong `graph/builder.py`, `config.py`, `cli.py`. `typescript_parser.py` không sửa. Nhánh đã gộp `main` sau khi PR #151 merge (`a065193`); 613 test qua, lint đạt bản CI ghim.
-- Rà soát độc lập 1 vòng: 2 lỗi chặn (dòng dài viết tay bị nhầm là mã nén; dữ liệu nhiều URL trên một dòng chạy hơn 30 giây), đã sửa và có test. Chưa chạy `/review-gate` 3 tầng.
-- Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Hàm viết kiểu `const f = function () {}`, `window.f = function () {}` và phương thức trong object: xem CBM-JSFN ngay dưới. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh.
+- Bỏ qua: thẻ có `src`, thẻ JSON, script trong chú thích HTML, hàm của thư viện nén dán vào trang (có in cảnh báo), và bản đồ do chính Codebase Map xuất ra. Code của trang nằm cạnh thư viện vẫn giữ đủ.
+- Không có tệp cấu hình: thư mục chỉ có trang HTML được nhận tự động; thư mục có mã Python/TS thì `generate` in sẵn nội dung `codebase-map.json` để thêm trang vào bản đồ.
+- Mã: `codebase_map/parsers/html_parser.py` (mới), vài dòng trong `graph/builder.py`, `config.py`, `cli.py`. và `graph/mentions.py`. `typescript_parser.py` không sửa. 934 test qua, lint đạt bản CI ghim.
+- `/review-gate` 3 vòng: 84% → 85% → **90%, SHIPIT + NOTE** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Round{1,2,3}_2026-12-24.md`). Hai lỗi chặn đã sửa, có test: dòng viết gọn bị nhầm là mã nén, và chú thích kết thúc bằng dấu chấm làm mất lời gọi ở dòng kế tiếp. 
+- Rà soát thêm theo yêu cầu CEO, sau khi gộp PR #183 (`impact` ba trạng thái): 88/100 có một lỗi chặn → **94/100, không còn lỗi chặn** (báo cáo: `docs/reference/reviews/ReviewGate_PR176_Extra_2026-12-24.md`). Lỗi chặn: `impact` có thể nói "none found" cho hàm mà trang HTML có dùng, khi trang có hàm trùng tên. Nay mã trong `<script>` được dò theo đúng quy tắc của tệp `.js`. Năm mẫu hẹp của lượt sau đã sửa, chưa có người khác đọc lại.
+- Chưa làm: `codebase-map diff <ref>` chỉ xét tệp `.py` (`graph/diff.py`) nên chưa báo thay đổi của `.html` lẫn `.ts`; dùng `snapshot-diff`. Hàm viết kiểu `const f = function () {}`, `window.f = function () {}` và phương thức trong object: xem CBM-JSFN ngay dưới. Lời gọi trong thuộc tính HTML (`onclick="save()"`) chưa thành cạnh, nhưng `impact` liệt kê là chỗ chưa nối được. Tệp `.js`: `impact` còn bỏ sót lời gọi trong chuỗi và hàm import đổi tên rồi truyền đi, khi có hàm trùng tên (có từ #183).
 
 ---
 
-## 🔎 CBM-JSFN — Nhận thêm ba kiểu khai báo hàm JS/TS (⏳ PR #178, chờ CEO duyệt, merge sau #176)
+## 🔎 CBM-JSFN — Nhận thêm ba kiểu khai báo hàm JS/TS (✅ PR #178, đã merge 24/12, `1bff0e1`)
 
 - Bộ phân tích TS/JS nay nhận `const f = function () {}` (kể cả `async`, `function*`), `window.f = function () {}` / `() => {}`, và phương thức trong `const App = { init() {}, save: function () {}, load: () => {} }`. Dùng được cho cả tệp `.ts`/`.js` lẫn trang `.html`.
 - Id phương thức là `module.App.init`, không trùng hàm `init` cấp cao nhất. `App.save()` và `this.save()` nối đúng phương thức khi object nằm cùng tệp, hoặc cùng trang HTML.
 - Không thành node: callback ẩn danh, thuộc tính cấu hình, kết quả của lời gọi hàm.
-- Dự án TS sẵn có có thể có thêm node. Trên bộ mẫu trong `tests/` (111 tệp): 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Hai node mới là form action của SvelteKit; `tests/stacks/baseline.json` đã ghi mức tăng (nhận 106 → 108/152 hàm).
-- Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `features.py` (sửa phương thức vẫn làm hết hạn bằng chứng của tính năng ở tệp khác), `exporters/html_exporter.py` (thanh bên liệt kê phương thức của object, giao diện giữ nguyên), cache 1.4.
-- 688 test qua, lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.725/2.739 hàm khớp tên và dòng. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
-- Chưa làm: chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`. `App.save()` gọi từ tệp khác: xem CBM-OBJCALL ngay dưới.
+- `impact` với các hàm này: chỗ khai báo không bị tính là nơi dùng. Trả lời "chưa biết" khi hàm gắn trên `window`, hoặc khi object chứa nó được export, truyền đi hay đọc theo tên tính lúc chạy, vì lúc đó hàm có thể được gọi mà không nhắc tên.
+- Dự án TS sẵn có có thể có thêm node. Trên bộ mẫu trong `tests/` (111 tệp): 174 → 176 node, 659 → 664 cạnh, không mất node hay cạnh nào. Hai node mới là form action của SvelteKit; `tests/stacks/baseline.json` đã ghi mức tăng (nhận 106 → 108/152 hàm, tra tên lệch 1 → 0, báo an toàn sai vẫn 0/129).
+- Mã: `parsers/function_values.py` (mới), `parsers/typescript_parser.py`, `parsers/html_parser.py`, `fingerprint.py`, `graph/mentions.py`, `graph/impact.py`, `graph/builder.py`, `features.py` (sửa phương thức vẫn làm hết hạn bằng chứng của tính năng ở tệp khác), `exporters/html_exporter.py` (thanh bên liệt kê phương thức của object, giao diện giữ nguyên), cache 1.4.
+- Hai hàm trùng tên trong một tệp: bản đồ giữ hàm mà `main` đã nhận, hoặc hàm nằm ngoài nhất, và `impact` nói rõ còn một hàm khác.
+- `/review-gate` 3 vòng: 84,6% (bị chặn) → 92,2% → **91,4%** (CTO 87, Designer 98), SHIPIT + NOTE theo thang điểm. Báo cáo: `docs/reference/reviews/ReviewGate_PR178_Round{1,2,3}_2026-12-24.md`. Vòng 3 còn một lỗi chặn (object dùng ở chỗ bộ đọc hiểu nhầm là chuỗi): đã sửa kèm test ở `da35c9a`, **chưa có người khác đọc lại**.
+- 1.274 test qua, lint đạt bản CI ghim. Đối chiếu trình biên dịch TypeScript trên 2.497 tệp thư viện: 2.730/2.739 hàm khớp tên và dòng. Chín dự án thật: không có câu "none found" mới nào.
+- Chưa làm: `App.save()` gọi từ tệp khác qua import chưa thành cạnh, `impact` liệt kê là chỗ chưa nối được (PR #180 và #182 nối tiếp, xem CBM-OBJCALL ngay dưới); chưa nhận `App.save = function () {}`, `export default { … }`, `module.exports = { … }`. Dấu nháy trong chữ JSX (`don't`) cùng dòng với một dấu nháy khác có thể làm sót hàm, và lời gọi nằm sau `//` trong chữ JSX không được `impact` thấy: cả hai có sẵn trên `main`.
 
 ---
 
-## 🔗 CBM-OBJCALL — Nối lời gọi phương thức object giữa các tệp TS/JS (⏳ PR #180, chờ CEO duyệt, merge sau #178)
+## 🔗 CBM-OBJCALL — Nối lời gọi qua đối tượng giữa các tệp TS/JS (⏳ PR #182, gồm cả #180, chờ CEO duyệt)
 
-- `bookings.create()` ở tệp có `import { bookings }` nay nối đúng phương thức `create` của object đó, nên `impact` liệt kê được nơi gọi ở tệp khác. Nhận import có tên, đổi tên, mặc định, `import * as`, `require`, bí danh đường dẫn, export lại qua `index.ts`, trang `.html` dùng `<script type="module">`, và lời gọi bị xuống dòng (`await api` / `.save()`).
-- Bỏ một loại cạnh sai có từ trước: `db.query()` của thư viện ngoài từng bị nối vào hàm `query` cùng tệp.
-- Bộ mẫu trong `tests/` (111 tệp) không đổi: 176 node, 664 cạnh. Đối chiếu trình biên dịch TypeScript trên khoảng 6.600 tệp mã thật: nối đúng 525/525 lời gọi phương thức object và 57/57 lời gọi qua `import * as` (trước đó là 0); không có cạnh thêm nào sai; 30 cạnh bị bỏ đều là cạnh sai.
-- Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/builder.py`, cache 1.5. Test: `tests/codebase_map/test_object_calls.py`.
-- 720 test qua, lint đạt bản CI ghim. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
-- Chưa làm: phương thức `static` của class; phương thức của đối tượng tạo bằng `new`. Object chỉ liệt kê tên hàm: xem CBM-OBJLIST ngay dưới.
-
----
-
-## 🔗 CBM-OBJLIST — Nối lời gọi qua object liệt kê tên hàm (⏳ PR #182, chờ CEO duyệt, merge sau #180)
-
-- Với `export const bookings = { create, cancel: cancelBooking }`, lời gọi `bookings.cancel()` nay nối đúng hàm `cancelBooking`: cùng tệp, cùng trang `.html`, hoặc qua import từ tệp khác. Hàm được liệt kê có thể nằm ở tệp thứ ba.
-- Object và thuộc tính không thành node; liệt kê tên hàm không tính là một lời gọi. Giá trị không phải hàm của dự án (`port`, `limit: 5`) không được nối. Một tệp có hai object trùng tên thì không đoán, để nguyên không nối.
-- Bộ mẫu trong `tests/` (111 tệp) không đổi: 176 node, 664 cạnh. Đối chiếu trình biên dịch TypeScript trên khoảng 6.600 tệp mã thật: 114/114 lời gọi từ tệp khác (trước là 0) và 37/37 lời gọi cùng tệp (trước là 32); thêm 48 cạnh, không cạnh nào sai, không mất cạnh nào.
-- Mã: `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/builder.py`, cache 1.6. Test: `tests/codebase_map/test_listed_functions.py`.
-- 745 test qua, lint đạt bản CI ghim. Chưa rà soát độc lập, chưa chạy `/review-gate` 3 tầng.
-- Chưa làm: object khai báo bên trong hàm; `module.exports = { cancel: cancelBooking }`; `export default { … }`; `api.bookings.create()`.
+- `bookings.create()` ở tệp có `import { bookings }` nay nối đúng phương thức `create` của đối tượng đó. Nhận import có tên, đổi tên, mặc định, `import * as`, `require`, export lại qua `index.ts`, và lời gọi xuống dòng trước `.create()`.
+- Với `export const bookings = { create, cancel: cancelBooking }`, lời gọi `bookings.cancel()` nối đúng hàm `cancelBooking`: cùng tệp, cùng trang `.html`, hoặc từ tệp khác. Đối tượng và thuộc tính không thành node; liệt kê tên hàm không tính là một lời gọi, `impact` vẫn nhắc dòng đó.
+- Không chắc thì không nối: tên import bị che (tham số, biến cục bộ, `catch`, `for`, destructuring), hai đối tượng trùng tên, thuộc tính bị gán đè (`api.save = khác`, `Object.assign(api, …)`), phần đứng trước `...khác`. Bản đầu của #180/#182 không xét tên bị che.
+- PR chỉ thêm cạnh, không bỏ cạnh nào của `main`. Hai bản đầu có bỏ cạnh bị coi là thừa (`db.query()` nối vào hàm `query` của tệp); rà soát thấy cách đó làm lệnh `features` giữ "verified" khi hàm đã đổi, nên bỏ hẳn. Cạnh thừa kiểu này vẫn như cũ, chỉ gây báo thừa.
+- Sửa kèm một lỗi có sẵn: `{ send: save, save: () => 2 }` viết một dòng từng làm `impact save` nói "none found" sai.
+- Đối chiếu trình biên dịch TypeScript trên mã thật: hai dự án 96/96 và 69/69 lời gọi qua import (trước là 0), bộ mã 5.183 tệp 56/233; không mất cạnh nào của `main`, không có câu "none found" mới. Bộ mẫu trong `tests/` không đổi, `baseline.json` giữ nguyên.
+- Mã: `parsers/script_scopes.py` (mới: một tên ở một chỗ là biến nào), `parsers/function_values.py`, `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/builder.py`, `graph/mentions.py`, cache 1.12. Test: `test_object_calls.py`, `test_listed_functions.py`, `test_receivers.py`, `test_links_stay.py` (cạnh cũ còn nguyên).
+- 2.369 test qua, lint đạt bản CI ghim. Rà soát độc lập sau khi gộp: 82/100, còn một lỗi chặn (`docs/reference/reviews/ReviewGate_PR182_Merge_2026-12-25.md`). Dựng bản đồ chậm hơn khoảng 5–10%.
+- Chưa làm: `api.bookings.create()`, phương thức `static` của class, đối tượng tạo bằng `new`, khoá trong ngoặc kép, `module.exports = { cancel: cancelBooking }`. Các chỗ này `impact` vẫn trả "chưa biết".
 
 ---
 
