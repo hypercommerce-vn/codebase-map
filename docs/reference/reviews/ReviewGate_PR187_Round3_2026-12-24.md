@@ -57,6 +57,21 @@ Nơi bị ảnh hưởng: `GraphBuilder`, `ImpactAnalyzer` và `HtmlParser`.
 - Ca N1 và ba biến thể ra `unknown`; hàm không ai dùng vẫn ra `none_found`.
 - Đánh dấu template trên tệp nén chậm nhất: 1,30 giây xuống 0,22 giây.
 
+## Gộp `main` có PR #186 sau gate (`8b3d58a`)
+
+PR #186 vào `main` (`7d5da6f`) sau vòng 3. Không phải sửa logic.
+
+| Tệp | Cách giải |
+|---|---|
+| `BRIEF.md`, `project/board.html` | giữ phần của `main`, thêm các dòng của #187 |
+| `codebase_map/graph/cache.py` | hai bên cùng đặt 1.10; nay là **1.11**, vì cache 1.10 của `main` chứa kết quả parser cũ |
+| `codebase_map/graph/mentions.py` | git tự gộp; đã đọc lại: phần của #186 chỉ áp cho Python, phần của #187 chỉ áp cho script, không có tên trùng |
+
+- 1.734 test qua, 13 bỏ qua, gồm test của #186; lint đạt.
+- 271 ca của gate đều đúng. Trên `main` mới, 61 ca đúng.
+- 21 dự án, 6.210 câu trả lời của `impact` so với `main` mới: không câu nào đổi, chỉ mất 3 phương thức giả ở npm.
+- Cache do `main` mới ghi được dựng lại, không bị đọc nhầm.
+
 ## Còn sai như trên `main` (hiếm)
 
 - Phép gán trong đối số: `save(a = b, function (err) {` vẫn bị nhận là phương thức.
