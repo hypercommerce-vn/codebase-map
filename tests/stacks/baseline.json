@@ -15,11 +15,7 @@
       "customers/services.py:create_customer>customers/models.py:Customer",
       "customers/services.py:list_customers>customers/models.py:Customer"
     ],
-    "missing_module_calls": [
-      "customers/urls.py:@module>customers/views.py:customer_create",
-      "customers/urls.py:@module>customers/views.py:customer_list",
-      "customers/urls.py:@module>customers/views.py:login_view"
-    ],
+    "missing_module_calls": [],
     "missing_endpoints": [
       "GET /customers",
       "POST /customers/new",
@@ -36,10 +32,7 @@
       "customers/models.py:Customer <- customers/services.py:list_customers",
       "customers/models.py:Customer <- customers/urls.py:@module",
       "customers/models.py:Customer <- customers/views.py:customer_create",
-      "customers/models.py:Customer <- customers/views.py:customer_list",
-      "customers/views.py:customer_create <- customers/urls.py:@module",
-      "customers/views.py:customer_list <- customers/urls.py:@module",
-      "customers/views.py:login_view <- customers/urls.py:@module"
+      "customers/models.py:Customer <- customers/views.py:customer_list"
     ],
     "impact_extra": [
       "customers/models.py:Customer <- customers/services.py:@module",
@@ -47,11 +40,7 @@
       "customers/services.py:list_customers <- customers/views.py:@module"
     ],
     "impact_no_node": [],
-    "impact_unknown": [
-      "customers/views.py:customer_create",
-      "customers/views.py:customer_list",
-      "customers/views.py:login_view"
-    ],
+    "impact_unknown": [],
     "impact_wrong": [
       "customers/models.py:Customer"
     ],
@@ -604,13 +593,7 @@
       "uncalled": 0
     },
     "missing_functions": [],
-    "missing_calls": [
-      "crm/ai.py:summarize_customers>crm/ai.py:format_line",
-      "crm/store.py:fetch_customers>crm/store.py:row_to_customer",
-      "main.py:build_parser>crm/commands.py:cmd_add",
-      "main.py:build_parser>crm/commands.py:cmd_list",
-      "main.py:build_parser>crm/commands.py:cmd_summarize"
-    ],
+    "missing_calls": [],
     "missing_module_calls": [],
     "missing_endpoints": [],
     "fp_endpoints": [],
@@ -619,33 +602,10 @@
       "crm/store.py:fetch_customers>customers",
       "crm/store.py:insert_customer>customers"
     ],
-    "impact_missing": [
-      "crm/ai.py:format_line <- crm/ai.py:summarize_customers",
-      "crm/ai.py:format_line <- crm/commands.py:cmd_summarize",
-      "crm/ai.py:format_line <- main.py:build_parser",
-      "crm/ai.py:summarize_customers <- main.py:build_parser",
-      "crm/ai.py:summarize_customers <- main.py:main",
-      "crm/commands.py:cmd_add <- main.py:build_parser",
-      "crm/commands.py:cmd_add <- main.py:main",
-      "crm/commands.py:cmd_list <- main.py:build_parser",
-      "crm/commands.py:cmd_list <- main.py:main",
-      "crm/commands.py:cmd_summarize <- main.py:build_parser",
-      "crm/commands.py:cmd_summarize <- main.py:main",
-      "crm/models.py:Customer <- crm/commands.py:cmd_list",
-      "crm/models.py:Customer <- crm/commands.py:cmd_summarize",
-      "crm/models.py:Customer <- crm/store.py:fetch_customers",
-      "crm/models.py:Customer <- main.py:build_parser",
-      "crm/store.py:connect <- main.py:build_parser",
-      "crm/store.py:fetch_customers <- main.py:build_parser",
-      "crm/store.py:fetch_customers <- main.py:main",
-      "crm/store.py:insert_customer <- main.py:build_parser",
-      "crm/store.py:insert_customer <- main.py:main",
-      "crm/store.py:row_to_customer <- crm/commands.py:cmd_list",
-      "crm/store.py:row_to_customer <- crm/commands.py:cmd_summarize",
-      "crm/store.py:row_to_customer <- crm/store.py:fetch_customers",
-      "crm/store.py:row_to_customer <- main.py:build_parser"
-    ],
+    "impact_missing": [],
     "impact_extra": [
+      "crm/ai.py:format_line <- crm/commands.py:@module",
+      "crm/ai.py:format_line <- main.py:@module",
       "crm/ai.py:summarize_customers <- crm/commands.py:@module",
       "crm/ai.py:summarize_customers <- main.py:@module",
       "crm/models.py:Customer <- crm/commands.py:@module",
@@ -656,13 +616,12 @@
       "crm/store.py:fetch_customers <- crm/commands.py:@module",
       "crm/store.py:fetch_customers <- main.py:@module",
       "crm/store.py:insert_customer <- crm/commands.py:@module",
-      "crm/store.py:insert_customer <- main.py:@module"
+      "crm/store.py:insert_customer <- main.py:@module",
+      "crm/store.py:row_to_customer <- crm/commands.py:@module",
+      "crm/store.py:row_to_customer <- main.py:@module"
     ],
     "impact_no_node": [],
-    "impact_unknown": [
-      "crm/ai.py:format_line",
-      "crm/store.py:row_to_customer"
-    ],
+    "impact_unknown": [],
     "impact_wrong": [],
     "silent_partial": [],
     "false_safe": [],
@@ -683,11 +642,7 @@
       "uncalled": 2
     },
     "missing_functions": [],
-    "missing_calls": [
-      "backend/app/routers/customers.py:add_customer>backend/app/database.py:get_db",
-      "backend/app/routers/customers.py:read_customers>backend/app/database.py:get_db",
-      "backend/app/services.py:list_customers>backend/app/models.py:Customer"
-    ],
+    "missing_calls": [],
     "missing_module_calls": [],
     "missing_endpoints": [
       "GET /api/customers",
@@ -704,18 +659,12 @@
       "frontend/src/api.ts:getCustomers>backend/app/routers/customers.py:read_customers",
       "frontend/src/api.ts:login>backend/app/routers/auth.py:login"
     ],
-    "missing_tables": [
-      "backend/app/services.py:list_customers>customers"
-    ],
+    "missing_tables": [],
     "impact_missing": [
-      "backend/app/database.py:get_db <- backend/app/routers/customers.py:add_customer",
-      "backend/app/database.py:get_db <- backend/app/routers/customers.py:read_customers",
       "backend/app/database.py:get_db <- frontend/src/CustomersPage.tsx:CustomersPage",
       "backend/app/database.py:get_db <- frontend/src/CustomersPage.tsx:handleAdd",
       "backend/app/database.py:get_db <- frontend/src/api.ts:createCustomer",
       "backend/app/database.py:get_db <- frontend/src/api.ts:getCustomers",
-      "backend/app/models.py:Customer <- backend/app/routers/customers.py:read_customers",
-      "backend/app/models.py:Customer <- backend/app/services.py:list_customers",
       "backend/app/models.py:Customer <- frontend/src/api.ts:createCustomer",
       "backend/app/models.py:Customer <- frontend/src/api.ts:getCustomers",
       "backend/app/routers/auth.py:login <- frontend/src/LoginPage.tsx:LoginPage",
@@ -746,9 +695,7 @@
       "backend/app/routers/customers.py:add_customer",
       "backend/app/routers/customers.py:read_customers"
     ],
-    "impact_wrong": [
-      "backend/app/database.py:get_db"
-    ],
+    "impact_wrong": [],
     "silent_partial": [],
     "false_safe": [],
     "needless_unknown": [
@@ -804,9 +751,7 @@
       "uncalled": 1
     },
     "missing_functions": [
-      "src/routes/customers/+page.server.ts:create",
-      "src/routes/customers/+page.svelte:refresh",
-      "src/routes/login/+page.server.ts:default"
+      "src/routes/customers/+page.svelte:refresh"
     ],
     "missing_calls": [
       "src/routes/api/customers/+server.ts:GET>src/lib/server/customers.ts:listCustomers",
@@ -849,9 +794,7 @@
     ],
     "impact_extra": [],
     "impact_no_node": [
-      "src/routes/customers/+page.server.ts:create",
-      "src/routes/customers/+page.svelte:refresh",
-      "src/routes/login/+page.server.ts:default"
+      "src/routes/customers/+page.svelte:refresh"
     ],
     "impact_unknown": [
       "src/lib/server/customers.ts:createCustomer",
@@ -868,9 +811,7 @@
     "needless_unknown": [
       "src/routes/api/customers/+server.ts:POST"
     ],
-    "name_lookup_differs": [
-      "src/routes/customers/+page.server.ts:create"
-    ],
+    "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
   },

@@ -26,6 +26,7 @@ from codebase_map.graph.mentions import (
     open_files,
 )
 from codebase_map.graph.models import Edge, EdgeType, Graph, Node
+from codebase_map.graph.python_names import PythonNames
 from codebase_map.parsers.base import BaseParser, decode_source
 from codebase_map.parsers.html_parser import (
     HTML_EXTENSIONS,
@@ -75,6 +76,13 @@ class GraphBuilder:
         self._texts: dict[str, SourceText] = {}
         self._failures: dict[str, str] = {}  # files a parser could not read
         self._ts_names: _TsNames | None = None
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # STACK-103: (posix path, edge) of the names Python files hand on, and one
+        # record per file of what its names stand for. They are not in the graph.
+        self._values: list[tuple[str, Edge]] = []
+        self._shared_ids: set[str] = set()  # module ids that several files have
+        # what ``find_unread`` says
+        self._unread: tuple[dict[str, Any], list[SourceText], set[str]]
 
     @property
     def cache_stats(self) -> CacheStats:
@@ -100,6 +108,8 @@ class GraphBuilder:
         self._resolve_self_references()
         self._resolve_typescript_calls()
         self._resolve_python_calls()
+        self._unread = find_unread(self.config, self._files, self._failures)
+        self._link_python_values()
         self._resolve_file_imports()
         self._collect_module_level_calls()
         self._deduplicate_edges()
@@ -188,7 +198,9 @@ class GraphBuilder:
             self._cache_stats.total_files += 1
             if rel.suffix == ".py":
                 module = parser.module_id(rel, source.base_module)
-                self._python_modules.setdefault(module, rel.as_posix())
+                path = self._python_modules.setdefault(module, rel.as_posix())
+                if path != rel.as_posix():
+                    self._shared_ids.add(module)
 
             # HC-AI | ticket: FDD-TOOL-CODEMAP
             # VIBE-102: read each file once. The hash drives the cache and is
@@ -204,8 +216,7 @@ class GraphBuilder:
                     cached_nodes, cached_edges = cached
                     for node in cached_nodes:
                         self.graph.add_node(node)
-                    for edge in cached_edges:
-                        self.graph.add_edge(edge)
+                    self._add_edges(rel, cached_edges)
                     self._cache_stats.cached_files += 1
                     self._record_file(rel, file_hash, lines, cached_nodes, parser)
                     continue
@@ -221,8 +232,7 @@ class GraphBuilder:
                 node.file_path = rel_path
                 self.graph.add_node(node)
 
-            for edge in edges:
-                self.graph.add_edge(edge)
+            self._add_edges(rel, edges)
 
             # Update cache with fresh parse results. A file that failed is not
             # cached, or the next build would take it for an empty one.
@@ -232,6 +242,13 @@ class GraphBuilder:
 
             self._cache_stats.parsed_files += 1
             self._record_file(rel, file_hash, lines, nodes, parser)
+
+    def _add_edges(self, rel: Path, edges: list[Edge]) -> None:
+        for edge in edges:
+            if edge.metadata.get("via") in ("value", "names"):
+                self._values.append((rel.as_posix(), edge))
+            else:
+                self.graph.add_edge(edge)
 
     def _record_file(
         self,
@@ -362,6 +379,72 @@ class GraphBuilder:
                 edge.target = resolved
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-103: a function that is handed on (`Depends(get_db)`, `{"a": on_a}`) is
+    # used by the code that does so, and a call to `load = cache(_load)` runs
+    # `_load`. Only names that surely mean one function of the project are linked;
+    # the others stay "mentions". So does a linked place, unless the function is used
+    # right there: what gets it from a table or a variable is not looked for.
+    def _link_python_values(self) -> None:
+        values = [item for item in self._values if item[1].metadata["via"] == "value"]
+        if not values:
+            return
+        names = PythonNames(
+            self.graph,
+            self._python_modules,
+            self._shared_ids,
+            self._values,
+            self._texts,
+            self._unread,
+        )
+        nodes = self.graph.nodes
+        known: set[tuple[str, str]] = set()
+        kept: list[Edge] = []
+        through: list[Edge] = []
+        for edge in self.graph.edges:
+            if edge.edge_type is EdgeType.IMPORTS or edge.target in nodes:
+                kept.append(edge)
+                if edge.edge_type is not EdgeType.IMPORTS:
+                    known.add((edge.source, edge.target))
+            elif edge.target.rpartition(".")[2] in names.given:
+                through.append(edge)
+            else:
+                kept.append(edge)
+        for edge in through:
+            path = edge.metadata.get("module_level", "")
+            caller = nodes.get(edge.source)
+            if caller and not path:
+                path = _posix(caller.file_path)
+            target = names.called(path, edge, caller)
+            if target:
+                edge.target, edge.edge_type = target, EdgeType.CALLS
+                edge.metadata = {**edge.metadata, "via": "value"}
+                if (edge.source, target) in known:
+                    continue
+                known.add((edge.source, target))
+                if edge.metadata.get("module_level"):
+                    self._texts[path].handed.add(nodes[target].name)
+            kept.append(edge)
+        for path, edge in values:
+            info = edge.metadata
+            target = names.find(edge.target, path, *info["is"])
+            if not target or not (info.get("module") or edge.source in nodes):
+                continue
+            text = self._texts[path]
+            for line, column, word, user in info["at"]:
+                text.linked.add((line, column, word))
+                if names.keeps(user):
+                    text.open.add((nodes[target].name, line))
+            if edge.source == target or (edge.source, target) in known:
+                continue
+            known.add((edge.source, target))
+            metadata = {"via": "value"}
+            if info.get("module"):
+                metadata["module_level"] = path
+                text.handed.add(nodes[target].name)
+            kept.append(Edge(edge.source, target, EdgeType.CALLS, metadata))
+        self.graph.edges = kept
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
     # VIBE-103: which project files each file imports at runtime. Stored per
     # file as ``imports`` in the snapshot metadata, so a change to a constant
     # in one file can be traced to the code that uses it. Type-only imports
@@ -409,13 +492,10 @@ class GraphBuilder:
                 kept.append(edge)
             elif edge.target in self.graph.nodes:
                 calls.setdefault(path, set()).add(edge.target)
-            elif path in self._texts and (
-                # in a page, also a name that one of its scripts imports
-                "." in edge.target
-                or path.endswith(HTML_EXTENSIONS)
-            ):
-                # `presets.zero.make()`: STACK-102 must not take another call to
-                # a function named `make` for this one
+            elif path in self._texts:
+                # `presets.zero.make()`, or `make()` that is imported from a file
+                # CBM did not find: STACK-102 must not take another call to a
+                # function named `make` for this one
                 self._texts[path].missed.add(edge.target.rpartition(".")[2])
         self.graph.edges = kept
         for path, targets in calls.items():
@@ -426,7 +506,7 @@ class GraphBuilder:
     # STACK-102: the parts of the project the graph says nothing about
     def _collect_unknowns(self) -> tuple[dict[str, Any], dict[str, Any]]:
         """``(unread files, names used without an edge)`` for the metadata."""
-        unread, others = find_unread(self.config, self._files, self._failures)
+        unread, others, _words = self._unread
         for path in self._failures:
             self._texts[path].parsed = False
         self._link_script_imports(others)

@@ -20,7 +20,7 @@ from codebase_map.cli import main
 from codebase_map.config import Config, SourceConfig
 from codebase_map.features import FeatureStore, compute_impact, format_impact_text
 from codebase_map.graph.builder import GraphBuilder
-from codebase_map.graph.impact import ImpactReport
+from codebase_map.graph.impact import ImpactReport, NodeImpact
 from codebase_map.graph.mentions import _RENAMED, MAX_PLACES
 from codebase_map.graph.models import Graph
 from codebase_map.graph.query import QueryEngine
@@ -44,6 +44,10 @@ def build(root: Path, use_cache: bool = False) -> Graph:
 
 def ask(root: Path, files: dict[str, str], query: str) -> ImpactReport:
     return QueryEngine(build(write(root, files))).impact_report(query)
+
+
+def codes_of(match: NodeImpact) -> set[str]:
+    return {reason.code for reason in match.reasons}
 
 
 def codes(report: ImpactReport) -> set[str]:
@@ -350,7 +354,7 @@ class TestSeveralFunctionsWithOneName:
             ("def go():\n    one.make()\n    two.t.make()\n", 7),
             ("def go():\n    pass\n\n\none.make()\ntwo.t.make()\n", 10),
             ("one.make()\ntwo.t.make()\n", 6),
-            ("def go():\n    one.make()\n    run(two.T.make)\n", 7),
+            ("def go():\n    one.make()\n    run(two.t.make)\n", 7),
         ],
     )
     def test_a_call_of_one_does_not_explain_a_use_of_the_other(
@@ -830,7 +834,7 @@ class TestMentioned:
     @pytest.mark.parametrize(
         "text",
         [
-            "from lib import other\nimport lib\n\nrun(lib.save)\n",
+            "from lib import other\nimport lib\n\nrun(lib.save.delay)\n",
             "import lib\n\n\n\nrun(getattr(lib, 'save'))\n",
             "import lib\n\n\n\ndef f(x: lib.save = None): pass\n",
             "import lib\n\n\n\nrun('python -c \"save(1)\" ')\n",
@@ -1511,6 +1515,342 @@ class TestGlobalScripts:
         report = ask(tmp_path, {**TestMentioned.LIB, "a.ts": text}, "save")
         assert_not_reassuring(report)
         assert places(report) == ["a.ts:2"]
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestFunctionsWrittenAsValues:
+    """`const f = function`, `window.f = ...` and methods in an object (CBM-JSFN).
+
+    Every case is asked twice: in a script that another file imports, and in a
+    `<script type="module">` of a page.
+    """
+
+    LIB = "export function used() {}\nexport function other() {}\n"
+    HEAD = 'import { used } from "./lib.js";\nused();\n'  # two lines
+
+    def _ask(self, root: Path, kind: str, code: str, name: str) -> ImpactReport:
+        code = f"{self.HEAD}{code}\n"
+        if kind == "script":
+            files = {
+                "app.js": f"{code}export function run() {{}}\n",
+                "main.js": 'import { run } from "./app.js";\nrun();\n',
+            }
+        else:
+            files = {"app.html": f'<script type="module">\n{code}</script>\n'}
+        write(root, {"lib.js": self.LIB, **files})
+        config = Config(
+            project="values",
+            sources=[
+                SourceConfig(path=".", language=language)
+                for language in ("typescript", "html")
+            ],
+            project_root=root,
+        )
+        report = QueryEngine(GraphBuilder(config, use_cache=False).build())
+        return report.impact_report(name)
+
+    UNUSED = {
+        "function expression": "const f = async function () {};",
+        "typed": "const f: Handler = function () {};",
+        "assigned again": "let f = function () {};\nf = null;",
+        "calls itself": "const f = function () { f(); };",
+        "method": "const App = { f() {}, go() {} };\nApp.go();",
+        "property": "const App = {\n  f: function () {},\n  go: () => 1,\n};\nApp.go()",
+        "method that calls itself": "const App = {\n  f() {\n    App.f();\n  },\n};",
+        "getter and setter": "const App = {\n  get f() {},\n  set f(v) {},\n};",
+        "named in a comment": "const App = {\n  f() {},\n}; // App.f() and App",
+        "bound method": (
+            "const App = {\n  f() {},\n  go() { later(this.go.bind(this)); },\n"
+            "};\nApp.go();"
+        ),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", UNUSED)
+    def test_the_declaration_is_not_a_use(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.UNUSED[case], "f")
+        assert (report.status, codes(report)) == ("none_found", set())
+
+    # code after the import, and the places that are listed (lines count from it)
+    USED = {
+        "passed on": ("const f = function () {};\nlater(f);", [2]),
+        "passed on, same line": ("const f = function () {}; later(f);", [1]),
+        "method passed on": ("const App = {\n  f() {},\n};\nlater(App.f);", [4]),
+        "method, same line": ("const App = { f() {}, go: () => later(App.f) };", [1]),
+        "in a string": (
+            "const App = {\n  f() {},\n};\nadd('<b onclick=\"App.f()\">');",
+            [4],
+        ),
+        "setter": ("const App = {\n  set f(v) {},\n};\nApp.f = 1;", [4]),
+        "getter": ("const App = {\n  get f() {},\n};\nlog(App.f);", [4]),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", USED)
+    def test_a_use_without_a_call(self, tmp_path, kind, case) -> None:
+        code, lines = self.USED[case]
+        report = self._ask(tmp_path, kind, code, "f")
+        assert_not_reassuring(report)
+        assert codes(report) == {"mentioned"}
+        first = 2 if kind == "script" else 3
+        file = "app.js" if kind == "script" else "app.html"
+        assert places(report) == [f"{file}:{first + line}" for line in lines]
+
+    WHOLE = {
+        "passed on": "const App = {\n  f() {},\n};\nregister(App);",
+        "exported": "export const App = {\n  f() {},\n};",
+        "in an export list": "const App = {\n  f() {},\n};\nexport { App as Main };",
+        "default export": "const App = {\n  f() {},\n};\nexport default App;",
+        "spread": "const App = {\n  f() {},\n};\nconst all = { ...App };",
+        "by a computed name": "const App = {\n  f() {},\n};\nApp[name]();",
+        "in a template": "const App = {\n  f() {},\n};\nlog(`${App}`);",
+        "through this": (
+            "const App = {\n  f() {},\n  go(name) { this[name](); },\n};\nApp.go();"
+        ),
+        "through this in a wrapped function": (
+            "const App = {\n  f() {},\n  go: debounce(function (k) { this[k](); }),\n"
+            "  start() { App.go(x); },\n};\nApp.start();"
+        ),
+        "through this in a quoted name": (
+            "const App = {\n  f() {},\n  'key-press'(k) { this[k](); },\n};"
+        ),
+        "through this in a computed name": (
+            "const App = {\n  f() {},\n  [event](k) { this[k](); },\n};"
+        ),
+        "bound to a function from elsewhere": (
+            "const App = {\n  f() {},\n  go() { init.bind(this)(); },\n};\nApp.go();"
+        ),
+        "copied to window": "const App = {\n  f() {},\n};\nwindow.App = App;",
+        "made on window": "window.App = {\n  f() {},\n};",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", WHOLE)
+    def test_the_object_is_used_as_a_whole(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.WHOLE[case], "f")
+        assert_not_reassuring(report)
+        assert codes(report) == {"object_shared"}
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "window.onload = function () { used(); };",
+            "window.onload = () => used();",
+            "(window as any).onload = async () => used();",
+        ],
+    )
+    def test_the_browser_may_call_it(self, tmp_path, kind, line) -> None:
+        report = self._ask(tmp_path, kind, line, "onload")
+        assert_not_reassuring(report)
+        assert codes(report) == {"on_window"}
+        [used] = self._ask(tmp_path, kind, line, "used").matches
+        assert [end["from_outside"] for end in used.open_ends] == [True]
+
+    # `f` is used by the function written after it
+    NEIGHBOURS = {
+        "regular expression": r"(s) => /\(/.test(s)",
+        "JSX text": "(r) => (<b>{r.name} :(</b>)",
+        "missing brace": "function () { if (x) { go(); }",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", NEIGHBOURS)
+    def test_a_use_in_the_next_method(self, tmp_path, kind, case) -> None:
+        code = f"const App = {{\n  f: {self.NEIGHBOURS[case]},\n  go: () => run(App.f),"
+        report = self._ask(tmp_path, kind, f"{code}\n}};\nApp.go();", "f")
+        assert_not_reassuring(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_a_wrapper_on_window_uses_the_function(self, tmp_path, kind) -> None:
+        code = "function save(a) {\n  used();\n}\nwindow.save = () => save(1);"
+        report = self._ask(tmp_path, kind, code, "save")
+        [save] = report.matches
+        assert (save.status, save.node.line_start) == (
+            "affected",
+            3 if kind == "script" else 4,
+        )
+
+    # code that has the look of a module, in a script that shares all it declares
+    NO_MODULE = [
+        "require(['x'], function () { App.boot(); });",
+        "customElements.define('x-app', class extends HTMLElement {});",
+        "if (typeof exports === 'object') { boot(exports); }",
+        "if (typeof module !== 'undefined') module.exports = { boot };",
+        "import('./x.js').then(boot);",
+        "const menu = {\n  import: 1,\n  export: 2,\n};",
+        "const menu = {\n  import() {},\n  export() {},\n};",
+        "const menu = { exports: [boot] };",
+    ]
+    APP = "const App = {\n  boot() {},\n  undo() {},\n};\nfunction undone() {}\n"
+
+    @pytest.mark.parametrize("name", ["undo", "undone"])
+    @pytest.mark.parametrize("line", NO_MODULE)
+    def test_a_plain_script_shares_what_it_declares(self, tmp_path, line, name) -> None:
+        report = ask(tmp_path, {"app.js": f"{self.APP}{line}\n"}, name)
+        assert_not_reassuring(report)
+
+    @pytest.mark.parametrize("line", [*NO_MODULE, "require('x');", "define(boot);"])
+    def test_a_script_of_a_page_shares_its_objects(self, tmp_path, line) -> None:
+        page = f"<script>\n{self.APP}{line}\n</script>\n<script>App[k]()</script>\n"
+        report = ask(tmp_path, {"index.html": page}, "undo")
+        assert_not_reassuring(report)
+        assert "object_shared" in codes(report)
+
+    # the parser takes the code around `App` or `this` for a string or a comment
+    HIDDEN = {
+        "apostrophes": "const v = <p>We've <Form app={App} /> and that's</p>;",
+        "spread": "const v = <p>We've <Form {...App} /> and that's</p>;",
+        "looked up": "const v = <p>We've {App[k]()} and that's</p>;",
+        "slashes": "const v = <i>Page {n} / {used(App)}</i>;",
+        "quotes": """const v = <p>"{used(App)}"</p>;""",
+        "templates": 'const v = `${q.map((x) => `<li id="${used(App)}">`)}`;',
+        "regular expression": """if (q) /["']/.test(q) && used(App, "x");""",
+        "line comment": "const v = <p>a // {used(App)}</p>;",
+        "block comment": "const v = <p>a /* {used(App)}</p>;",
+        "string on two lines": "const v = 'a \\\nb'; used(App); const w = 'c';",
+        "returned": """function v() { if (q) /["']/.test(q); return App; } // it's""",
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", HIDDEN)
+    def test_the_object_is_used_in_code_that_looks_like_text(
+        self, tmp_path, kind, case
+    ) -> None:
+        code = f"const App = {{\n  f() {{}},\n}};\n{self.HIDDEN[case]}"
+        report = self._ask(tmp_path, kind, code, "f")
+        assert_not_reassuring(report)
+        assert "object_shared" in codes(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("use", ["used(this)", "this[x]()"])
+    def test_this_is_used_in_code_that_looks_like_text(
+        self, tmp_path, kind, use
+    ) -> None:
+        inner = f'`<li id="${{{use}}}">`'
+        code = (
+            "const App = {\n  f() {},\n"
+            f"  go() {{ return `${{q.map((x) => {inner})}}`; }},\n}};\nApp.go();"
+        )
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "// App is what the page uses, see App.\n/* the App, and this */",
+            "q('App'); q(\"the App\");",
+            "function v() { return q(function () { return this; }); }",
+            "",
+        ],
+    )
+    def test_words_about_the_object_are_no_use(self, tmp_path, kind, text) -> None:
+        code = f"const App = {{\n  f() {{}}, // this one\n}}; q(this);\n{text}"
+        assert self._ask(tmp_path, kind, code, "f").matches[0].status == "none_found"
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "other", ["...Emitter.prototype", "__proto__: Base", "g() {}, ...mixin(q)"]
+    )
+    def test_an_object_built_on_another_one(self, tmp_path, kind, other) -> None:
+        """The other one may call `this.f()`, in a package CBM does not read."""
+        for members in (f"{other}, f() {{}}", f"f() {{}}, {other}"):
+            code = f"const App = {{ {members} }};\nApp.emit('x');"
+            assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_a_spread_inside_a_method_is_no_base(self, tmp_path, kind) -> None:
+        code = (
+            "const App = {\n  f(...a) { q(...a); return { ...q }; },\n"
+            "  get v() { return 1; },\n  set v(x) {},\n};"
+        )
+        assert self._ask(tmp_path, kind, code, "f").matches[0].status == "none_found"
+        assert "shares_name" not in codes(self._ask(tmp_path, kind, code, "v"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "tail", ["[used.mode]();", "[k]?.();", " || other;\nh.call(q);", "\n[k]();"]
+    )
+    def test_the_variable_is_not_the_object(self, tmp_path, kind, tail) -> None:
+        """One of the two runs, and nothing says which."""
+        code = f"const day = {{ f() {{}}, g() {{}} }}{tail}"
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "tail", [".bind(q)();", " || q;\nq(1);", "\n[1].forEach(q);", "`x`;", ".name;"]
+    )
+    def test_the_variable_is_not_the_function(self, tmp_path, kind, tail) -> None:
+        code = f"const f = function () {{ used(); }}{tail}"
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    # the first function is the one `main` finds, or the outermost
+    SAME_NAME = {
+        "in a callback": (
+            "export function f(x) {\n  used(x);\n}\n"
+            "other(() => {\n  const f = function () {};\n});"
+        ),
+        "both values": (
+            "export const f = function (x) {\n  used(x);\n};\n"
+            "other(() => {\n  const f = function () {};\n});"
+        ),
+        "on window": (
+            "other(() => {\n  function f() {}\n});\nwindow.f = function () {};"
+        ),
+        "equally deep": (
+            "if (q) {\n  var f = function () { used(); };\n} else {\n"
+            "  var f = function () {};\n}"
+        ),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", SAME_NAME)
+    def test_another_function_of_the_same_name(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.SAME_NAME[case], "f")
+        assert_not_reassuring(report)
+        assert "shares_name" in codes(report)
+        [match] = report.matches
+        line = {"on window": 4, "equally deep": 6}.get(case, 3) + (kind == "page")
+        assert match.node.line_start == line
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    def test_this_of_an_arrow_function_may_be_anything(self, tmp_path, kind) -> None:
+        code = (
+            "class Svc {\n  save() {}\n  api() {\n"
+            "    const api = { save: () => this.save() };\n    return api;\n  }\n}"
+        )
+        [method] = self._ask(tmp_path, kind, code, "Svc.save").matches
+        assert (method.status, codes_of(method)) == ("unknown", {"mentioned"})
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "code", ["function go() { App.save(); save(); }\ngo();", "App.save(); save();"]
+    )
+    def test_a_method_does_not_hide_another_function(
+        self, tmp_path, kind, code
+    ) -> None:
+        """`save` comes from a path CBM cannot follow, next to a linked App.save."""
+        write(
+            tmp_path,
+            {
+                "api.js": "export function save() {}\nexport function ping() {}\n",
+                "user.js": 'import { ping } from "./api.js";\nping();\n',
+            },
+        )
+        head = 'import { save } from "@x/y";\nconst App = {\n  save() {},\n};\n'
+        report = self._ask(tmp_path, kind, head + code, "save")
+        status = {match.node.id: match.status for match in report.matches}
+        assert status.pop("api.save") == "unknown"
+        assert list(status.values()) == ["affected"]
+
+    def test_the_call_next_to_a_linked_method_is_listed(self, tmp_path) -> None:
+        write(tmp_path, {"api.js": "export function save() {}\n"})
+        code = (
+            "const App = {\n  save() {},\n};\n"
+            "function go() {\n  App.save();\n  save();\n}\ngo();"
+        )
+        report = self._ask(tmp_path, "script", code, "api.save")
+        assert "app.js:8" in places(report)
 
 
 class TestCalledFromOutside:

@@ -408,8 +408,16 @@ class FeatureMap:
             node.id: _posix(node.file_path) for node in graph.nodes.values()
         }
         self._names_in_file: dict[str, set[str]] = {}
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # Functions held by a JS object or by `window`, per file. Other files
+        # reach them through the object, which is no edge, so whatever runs
+        # with the file's top-level code is taken to use them.
+        self._held_in_file: dict[str, list[str]] = {}
         for node in graph.nodes.values():
-            self._names_in_file.setdefault(_posix(node.file_path), set()).add(node.name)
+            path = _posix(node.file_path)
+            self._names_in_file.setdefault(path, set()).add(node.name)
+            if "object" in node.metadata and "nested_in" not in node.metadata:
+                self._held_in_file.setdefault(path, []).append(node.id)
         self._uses = self._dependencies()
         self.scopes: dict[str, FeatureScope] = {
             feature.id: self._scope(feature) for feature in store.features
@@ -463,6 +471,7 @@ class FeatureMap:
                 files.add(path)
                 info = self._files.get(path, {})
                 pending_files.extend(info.get("imports", ()))
+                pending_nodes.extend(self._held_in_file.get(path, ()))
                 pending_nodes.extend(
                     target
                     for target in info.get("calls", ())

@@ -18,7 +18,11 @@ from pathlib import Path
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node
-from codebase_map.parsers.typescript_parser import _CALL_BLOCKLIST, TypeScriptParser
+from codebase_map.parsers.typescript_parser import (
+    _CALL_BLOCKLIST,
+    ES_MODULE,
+    TypeScriptParser,
+)
 
 # The builder matches extensions case-sensitively; Windows tools write .HTM
 HTML_EXTENSIONS = (".html", ".htm", ".HTML", ".HTM")
@@ -64,7 +68,9 @@ _LIBRARY_DENSITY = 100
 _MINIFIED_SYNTAX = re.compile(
     r"\)\{|[^\s]=>[^\s]|[;{})](?:return|var|let|const|function|if|for|throw|this)\b"
 )
-_MINIFIED_NAME = re.compile(r"(?<![\w$.])(?P<name>[A-Za-z_$][\w$]?)(?=\()")
+_MINIFIED_NAME = re.compile(
+    r"(?<![\w$.])(?P<name>[A-Za-z_$][\w$]?)(?=\(|=(?:\{|(?:async )?function\b))"
+)
 _MINIFIED_SUFFIX = "__cbm_minified__"
 
 # What makes the JS parser slow on a page that embeds its data: unbroken runs
@@ -118,6 +124,8 @@ def is_map_content(raw: bytes) -> bool:
 class HtmlParser(TypeScriptParser):
     """Runs the TS/JS parser on the scripts written inside an HTML page."""
 
+    member_suffix = _MEMBER_SUFFIX
+
     def supported_extensions(self) -> list[str]:
         return list(HTML_EXTENSIONS)
 
@@ -132,11 +140,14 @@ class HtmlParser(TypeScriptParser):
         imported: list[Edge] = []  # calls of what the script itself imports
         minified: dict[str, int] = {}
         code, code_line = "", 1  # the page's scripts, each on its own lines
+        parsed: list[tuple[list[Node], list[Edge]]] = []
         for first_line, body in _inline_scripts(source):
             code += "\n" * (first_line - code_line) + body
             code_line = first_line + body.count("\n")
             padded = "\n" * (first_line - 1) + _prepare(body)
-            found = super()._parse_source(padded, file_path, base_module)
+            parsed.append(super()._parse_source(padded, file_path, base_module))
+        self._one_of_each_id(parsed, file_path, base_module)
+        for found in parsed:
             for node in found[0]:
                 if _MINIFIED_SUFFIX in node.id:
                     minified[node.id] = node.line_start
@@ -146,6 +157,8 @@ class HtmlParser(TypeScriptParser):
                 name for edge in found[1] for name in edge.metadata.get("names", ())
             }
             for edge in found[1]:
+                if edge.metadata.get("receiver") in names:
+                    del edge.metadata["receiver"]  # an object of another file
                 if edge.source not in minified:
                     (imported if edge.target in names else edges).append(edge)
         if minified:
@@ -159,6 +172,59 @@ class HtmlParser(TypeScriptParser):
             node.metadata["body_hash"] = hashes[node.id]
         # The builder follows imports to their file, before the page's functions
         return nodes, imported + self._link_page_calls(nodes, edges)
+
+    def _one_of_each_id(
+        self,
+        parsed: list[tuple[list[Node], list[Edge]]],
+        file_path: Path,
+        base_module: str,
+    ) -> None:
+        """The rule of ``_one_of_each_name`` for functions of different scripts."""
+        first = (False, -1)  # found by the line rules
+        best: dict[str, tuple[bool, int]] = {}
+        for nodes, _ in parsed:
+            for node in nodes:
+                rank = node.metadata.get("rank", first)
+                best[node.id] = min(best.get(node.id, rank), rank)
+        seen: set[str] = set()
+        shares_name: set[str] = set()
+        for nodes, _ in parsed:
+            in_script = {n.id for n in nodes if n.metadata.get("rank") == best[n.id]}
+            shares_name |= in_script & seen
+            seen |= in_script
+        for nodes, edges in parsed:
+            others = {
+                node.id: node.metadata.get("nested_in", "")
+                for node in nodes
+                if node.metadata.get("rank", first) > best[node.id]
+            }
+            if not others:
+                continue
+            shares_name.update(others)
+            nodes[:] = [node for node in nodes if node.id not in others]
+            for node in nodes:
+                outer = node.metadata.get("nested_in")
+                if outer in others:
+                    del node.metadata["nested_in"]
+                    if others[outer]:
+                        node.metadata["nested_in"] = others[outer]
+            for edge in list(edges):
+                is_nesting = edge.metadata.get("via") == "nested"
+                if is_nesting and (edge.target in others or edge.source in others):
+                    edges.remove(edge)
+                elif edge.source in others:
+                    edge.source = others[edge.source]
+                    if not edge.source:
+                        edge.source = self._module_id(file_path, base_module)
+                        edge.metadata["module_level"] = file_path.as_posix()
+        for nodes, _ in parsed:
+            for node in nodes:
+                if node.id in shares_name:
+                    node.metadata["shares_name"] = True
+
+    def _is_plain_script(self, code: str) -> bool:
+        """`require(` and `define(` do not make a module of a `<script>`."""
+        return not ES_MODULE.search(code)
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
         """Imports of the page's scripts; its markup counts as runtime code.
@@ -182,11 +248,12 @@ class HtmlParser(TypeScriptParser):
         in ``.js`` files. Two kinds of call that share their name with a page
         function get no edge: a method call, because ``form.reset()`` is far
         more common than ``utils.reset()`` with ``utils = { reset }``, and a
-        call made by a minified library's top-level code.
+        call made by a minified library's top-level code. Methods written in an
+        object of the page (``App.reset()``) are linked first.
         """
         own = {node.name: node.id for node in nodes if not node.parent_class}
         linked: list[Edge] = []
-        for edge in edges:
+        for edge in super()._link_calls(nodes, edges):
             if edge.edge_type is not EdgeType.IMPORTS:
                 name = edge.target.removesuffix(_MEMBER_SUFFIX)
                 is_foreign = name != edge.target

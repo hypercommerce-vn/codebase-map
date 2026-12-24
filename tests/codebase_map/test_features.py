@@ -521,6 +521,36 @@ class TestEvidenceExpires:
         assert statuses["khach-hang-1"] == STATUS_VERIFIED
         assert statuses["bao-cao-1"] == STATUS_VERIFIED
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize(
+        ("shared", "call"),
+        [
+            (
+                "export const totals = {\n  day() {\n    return 1;\n  },\n};\n",
+                "totals.day()",
+            ),
+            ("window.day = () => {\n  return 1;\n};\n", "window.day()"),
+            ("export const day = function () {\n  return 1;\n};\n", "day()"),
+        ],
+    )
+    def test_edit_of_a_function_value_in_an_imported_file_counts(
+        self, app: Path, store: FeatureStore, shared: str, call: str
+    ) -> None:
+        """The importing file may reach it in ways that are no edge."""
+        _write(app, "lib/totals.ts", shared)
+        name = call.split(".")[0].split("(")[0]
+        _edit(
+            app,
+            "lib/reports.ts",
+            "import ",
+            f'import {{ {name} }} from "./totals";\nimport ',
+        )
+        with (app / "lib/reports.ts").open("a", encoding="utf-8") as file:
+            file.write(f"\nexport function dayTotal() {{\n  return {call};\n}}\n")
+        _verify_everything(store, _build(app))
+        _edit(app, "lib/totals.ts", "return 1", "return 2")
+        assert _statuses(store, _build(app))["bao-cao-1"] == STATUS_NEEDS_RECHECK
+
     def test_new_evidence_replaces_the_old(
         self, app: Path, store: FeatureStore
     ) -> None:
