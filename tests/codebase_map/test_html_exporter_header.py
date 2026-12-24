@@ -134,3 +134,41 @@ class TestFlowBar:
         graph.add_node(_node("checkout", flows=["checkout"]))
         out = export_html(graph, tmp_path / "index.html")
         assert '"flows": ["checkout"]' in out.read_text(encoding="utf-8")
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class TestSidebarTree:
+    @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+    def test_object_method_is_listed_without_a_class_node(self, html: str) -> None:
+        """`const App = { init() {} }` has methods but no node of its own."""
+        nodes = [
+            {"id": "a.App.init", "type": "method", "parent_class": "a.App"},
+            {"id": "a.Cart", "type": "class", "parent_class": ""},
+            {"id": "a.Cart.total", "type": "method", "parent_class": "a.Cart"},
+            {"id": "a.run", "type": "function", "parent_class": ""},
+        ]
+        script = (
+            f"const nodes = {json.dumps([{**n, 'domain': 'core'} for n in nodes])};\n"
+            + _js_function(html, "buildDomainTree")
+            + "\nconst {classes, standalone} = buildDomainTree().core;"
+            "console.log(JSON.stringify([standalone.map(n => n.id),"
+            "Object.entries(classes).map(([id, c]) => [id, c.methods.map(m => m.id)])"
+            "]));"
+        )
+        assert _run_node(script) == [
+            ["a.run", "a.App.init"],
+            [["a.Cart", ["a.Cart.total"]]],
+        ]
+
+    @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+    def test_object_methods_of_the_same_name_can_be_told_apart(self, html: str) -> None:
+        nodes = [
+            {"name": "save", "parent_class": "a.html.Cart"},
+            {"name": "run", "parent_class": ""},
+        ]
+        script = (
+            _js_function(html, "standaloneName")
+            + f"\nconsole.log(JSON.stringify({json.dumps(nodes)}.map(standaloneName)));"
+        )
+        assert _run_node(script) == ["Cart.save", "run"]
+        assert ' title="${n.id}">${standaloneName(n)}</span>' in html
