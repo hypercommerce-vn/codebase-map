@@ -551,6 +551,9 @@ class TestNestedTemplates:
             "${show(<b>don't</b>)} it's // {",
             "${show(<b>see http://a.vn</b>)} it's // {",
             "${show(<b a={x} />)} a/b {",
+            "${show(<b>a // b</b>)} it's // {",
+            "${show(<b>ws://a.vn</b>)}",
+            "${f(async () => { for await (const y of x) /[`'{]/.test(y); })} it's {",
         ],
     )
     def test_the_functions_below_are_found(self, tmp_path: Path, text: str) -> None:
@@ -565,12 +568,29 @@ class TestNestedTemplates:
         }
 
     def test_a_misread_template_does_not_hide_the_rest(self, tmp_path: Path) -> None:
-        """No code we know of is misread; this one is not valid."""
-        source = "function a() {\n  return `${x + {}`;\n}\nfunction b() {}\n"
+        """A regular expression after ">" is not known as one, so "{" opens a block."""
+        source = "function a() {\n  return `${x > /{/}`;\n}\nfunction b() {}\n"
+        cleaner = _CodeLines()
+        for line in source.splitlines():
+            cleaner.clean(line)
+        assert cleaner.templates  # it is misread
         nodes, _ = _parse(tmp_path, source, "src/sample.js")
         assert {name: _span(node) for name, node in nodes.items()} == {
             "a": (1, 3),
             "b": (4, 4),
+        }
+
+    def test_functions_between_two_templates_are_found(self, tmp_path: Path) -> None:
+        source = (
+            "function a() {\n  return `${show(<b>a // b</b>)}`;\n}\n"
+            "function b() {\n  c();\n}\n"
+            "function d() {\n  return `${show(<b>c // d</b>)}`;\n}\n"
+        )
+        nodes, _ = _parse(tmp_path, source, "src/sample.jsx")
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "a": (1, 3),
+            "b": (4, 6),
+            "d": (7, 9),
         }
 
     @pytest.mark.parametrize("piece", ["\\'", "(/[", "a / b + ", "${`", "`${", "'"])
@@ -616,6 +636,10 @@ class TestCallsThatTakeAFunction:
             "save(this.row, function (err): void {",
             "save(pick(this.row), function (err) {",
             "save({ a: 1, done() {",
+            "save(this.a ? this.b : function (err) {",
+            "save(this.a ? [a] : function (err) {",
+            "save((row) => pick(row), function (err) {",
+            "save(a === b, function (err) {",
         ],
     )
     def test_no_method_and_the_call_is_kept(self, tmp_path: Path, call: str) -> None:
@@ -665,3 +689,39 @@ class TestCallsThatTakeAFunction:
         assert set(nodes) == {"A", name}
         assert _span(nodes[name]) == (2, 4)
         assert (nodes[name].id, "done") in _calls(edges)
+
+    @pytest.mark.parametrize(
+        "head",
+        [
+            "run(@Body() {",
+            "async run(@Req() req, @Query(new Pipe()) {",
+            "run(opt: { go(a): { b: string }",
+            "run({ id }: Row, @Query() {",
+            "run(a, opt: { go(a): { b: string }",
+            "run(a, cb = function (x) {",
+            "private run(cb = pick(function () {",
+        ],
+    )
+    def test_parameters_that_go_on_after_the_line(
+        self, tmp_path: Path, head: str
+    ) -> None:
+        source = (
+            f"class A {{\n  @Post()\n  {head}\n    name,\n  }}: Dto) {{\n"
+            "    done();\n  }\n  end() {}\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "A": (1, 9),
+            "run": (3, 7),
+            "end": (8, 8),
+        }
+        assert (nodes["run"].id, "done") in _calls(edges)
+
+    def test_the_parameters_of_a_constructor_go_on(self, tmp_path: Path) -> None:
+        source = (
+            "class A {\n  constructor(@Inject(OPT) {\n    name,\n  }: Dto) {\n"
+            "    done();\n  }\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert _span(nodes["constructor"]) == (2, 6)
+        assert (nodes["constructor"].id, "done") in _calls(edges)

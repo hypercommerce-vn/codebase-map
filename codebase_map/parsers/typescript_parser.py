@@ -63,8 +63,16 @@ _CLASS_DECL = re.compile(
 
 # Method inside class body: foo(...) {   /   async foo(...) {   /   private foo(...) :
 _METHOD_DECL = re.compile(
-    r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+|async\s+)*"
+    r"^\s*(?P<modifiers>"
+    r"(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+|async\s+)*)"
     r"(?P<name>[A-Za-z_$][\w$]*)\s*\(.*\)\s*(?::\s*[^={]+)?\s*\{"
+)
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# A parameter that no argument of a call looks like: it has a decorator, a type or a
+# default value. `{...}` and `[...]` are "_" here, see ``_outer_level``.
+_PARAMETER = re.compile(
+    r"[(,]\s*(?:@|(?:\.\.\.)?(?:\w+\s+)*[\w$]+\??\s*(?::|=(?![=>])))"
 )
 
 # Decorators: @Controller(...)  @Get('/path')  @Post()
@@ -157,6 +165,7 @@ _REGEX_KEYWORDS = ("return", "typeof", "case", "throw", "await", "yield", "void"
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # A "/" after one of these divides; after one of the keywords it does not
 _VALUE_ENDS = (")", "]", "}", '"', "++", "--", "<", ">")
+_BEFORE_CONDITION = ("if", "while", "for", "with")
 _BEFORE_VALUE = {*_REGEX_KEYWORDS, "in", "of", "instanceof", "delete", "do", "else"}
 # A line that holds more literals without an end than this is no code; looking for
 # the end of each one would take time that grows with the square of its length
@@ -366,8 +375,8 @@ class _CodeLines:
         token, stop = match.group(), match.end()
         if token.isspace():
             return stop
-        if token == "//" and not line.endswith(("http:", "https:"), 0, index):
-            return len(line)  # a comment, not an address in the text of JSX
+        if token == "//" and not self._in_jsx_text(line, index):
+            return len(line)  # a comment
         if token == "/*":
             self.in_block_comment = True
             return stop
@@ -385,11 +394,18 @@ class _CodeLines:
         elif token == "}":
             self.templates[-1] -= 1
         elif token == "(":
-            self._conditions.append(self._last in ("if", "while", "for", "with"))
+            loop = self._last == "await" and self._second_last == "for"
+            self._conditions.append(loop or self._last in _BEFORE_CONDITION)
         elif token == ")" and self._conditions and self._conditions.pop():
             token = ";"  # a statement follows
         self._remember(token)
         return stop
+
+    @staticmethod
+    def _in_jsx_text(line: str, index: int) -> bool:
+        """True for the "//" of `<b>a // b</b>` or of an address."""
+        address = line.endswith(("http:", "https:"), 0, index)
+        return address or line.rfind("</") > index
 
     def _literal_at(self, token: str, line: str, index: int) -> re.Pattern[str] | None:
         """The pattern of the string or regular expression that may start here."""
@@ -1007,15 +1023,40 @@ class TypeScriptParser(BaseParser):
     def _method_declaration(line: str) -> re.Match[str] | None:
         """The match for `run(row) {`, but not for `save(row, function (err) {`.
 
-        In a declaration the list of parameters ends before the body opens.
+        In a declaration the list of parameters ends before the body opens. If it
+        goes on after this line, as in `run(@Body() {`, what is there has to tell.
         """
         match = _METHOD_DECL.match(line)
         if match is None:
             return None
         parameters = line[match.end("name") :]
         end = TypeScriptParser._closing_paren(parameters, 0)
-        after = parameters[end + 1 :].lstrip()
-        return match if end > 0 and after.startswith((":", "{")) else None
+        if end >= 0:
+            declared = parameters[end + 1 :].lstrip().startswith((":", "{"))
+        elif match.group("name") == "constructor" or match.group("modifiers"):
+            declared = True
+        else:
+            outer = TypeScriptParser._outer_level(parameters)
+            declared = _PARAMETER.search(outer) is not None
+        return match if declared else None
+
+    @staticmethod
+    def _outer_level(parameters: str) -> str:
+        """``parameters`` without what is in the brackets inside its first "("."""
+        kept: list[str] = []
+        depth = 0
+        for char in parameters:
+            if char in ")]}":
+                depth -= 1
+                if depth == 1:
+                    kept.append(")" if char == ")" else "_")
+            elif char in "([{":
+                depth += 1
+                if depth == 1:
+                    kept.append(char)
+            elif depth == 1:
+                kept.append(char)
+        return "".join(kept)
 
     @staticmethod
     def _closing_paren(text: str, open_count: int) -> int:
