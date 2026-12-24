@@ -552,7 +552,11 @@ class TestNestedTemplates:
             "${show(<b>see http://a.vn</b>)} it's // {",
             "${show(<b a={x} />)} a/b {",
             "${show(<b>a // b</b>)} it's // {",
-            "${show(<b>ws://a.vn</b>)}",
+            "${show(<b>{x} // <i>b</i></b>)} it's // {",
+            "${show(<b\n>\nws://a.vn</b>)} it's // {",
+            "${xs.map((x) => {\n  // `<li>\n  // { it's </li>`;\n  return x;\n})}",
+            "${xs.map((x) => {\n  // src/*.html hold the </li>\n  return x;\n})}",
+            "${xs.map((x) => {\n  go(x); // `{ it's </li>\n})}",
             "${f(async () => { for await (const y of x) /[`'{]/.test(y); })} it's {",
         ],
     )
@@ -597,6 +601,12 @@ class TestNestedTemplates:
     def test_time_grows_with_the_size_only(self, piece: str) -> None:
         started = time.perf_counter()
         _CodeLines().clean("x = `${" + piece * 20000 + "}`")
+        assert time.perf_counter() - started < 2
+
+    def test_time_with_a_closing_tag_on_the_line(self) -> None:
+        text = "<b>" + "// " * 20000 + "</b>" + " y" * 80000
+        started = time.perf_counter()
+        _CodeLines().clean("x = `${" + text + "}`")
         assert time.perf_counter() - started < 2
 
     def test_calls_in_every_level_are_seen(self, tmp_path: Path) -> None:
@@ -725,3 +735,29 @@ class TestCallsThatTakeAFunction:
         nodes, edges = _parse(tmp_path, source)
         assert _span(nodes["constructor"]) == (2, 6)
         assert (nodes["constructor"].id, "done") in _calls(edges)
+
+    @pytest.mark.parametrize(
+        ("head", "end"),
+        [
+            ("run({ onDone = function () {", "}, b } = {}"),
+            ("run(id, { a, onDone = pick(function () {", "}) } = {}"),
+            ("run({ done: onDone = function () {", "} }"),
+            ("run({ api = { get() {", "} } }"),
+            ("run([a, cb = function () {", "}]"),
+            ("run(...[a, cb = function () {", "}]"),
+        ],
+    )
+    def test_a_default_value_inside_a_pattern(
+        self, tmp_path: Path, head: str, end: str
+    ) -> None:
+        source = (
+            f"class A {{\n  {head}\n    log();\n  {end}) {{\n"
+            "    done();\n  }\n  end() {}\n}\n"
+        )
+        nodes, edges = _parse(tmp_path, source)
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "A": (1, 8),
+            "run": (2, 6),
+            "end": (7, 7),
+        }
+        assert (nodes["run"].id, "done") in _calls(edges)

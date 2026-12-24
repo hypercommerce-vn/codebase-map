@@ -69,11 +69,12 @@ _METHOD_DECL = re.compile(
 )
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
-# A parameter that no argument of a call looks like: it has a decorator, a type or a
-# default value. `{...}` and `[...]` are "_" here, see ``_outer_level``.
+# A parameter with a decorator, a type or a default value, and a default value in
+# `{...}` or `[...]`. Of the arguments of a call only an assignment looks like one.
 _PARAMETER = re.compile(
     r"[(,]\s*(?:@|(?:\.\.\.)?(?:\w+\s+)*[\w$]+\??\s*(?::|=(?![=>])))"
 )
+_INNER_DEFAULT = re.compile(r"[{\[,:]\s*[\w$]+\s*=(?![=>])")
 
 # Decorators: @Controller(...)  @Get('/path')  @Post()
 _DECORATOR = re.compile(r"^\s*@(?P<name>[A-Za-z_$][\w$.]*)")
@@ -158,6 +159,7 @@ _RUNTIME_START = re.compile(
 _IN_TEMPLATE_TEXT = re.compile(r"[`\\]|\$\{")
 _TEMPLATE_TOKEN = re.compile(r"\s+|[\w$]+|//|/\*|=>|\+\+|--|.")
 _STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+_TAG_START = re.compile(r"</?[\w$.]*[\s/>]")
 _WORD = re.compile(r"[\w$]")
 _REGEX = re.compile(r"/(?:[^/\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+/")
 _REGEX_MAY_FOLLOW = set("(,=:[!&|?{};+-*%~^")
@@ -257,6 +259,7 @@ class _CodeLines:
         self._last = self._second_last = ""
         self._conditions: list[bool] = []
         self._unclosed = 0  # literals without an end on this line
+        self._closing_tag = -1  # where the last "</" of this line is
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     @classmethod
@@ -264,16 +267,14 @@ class _CodeLines:
         """``clean`` for every line of a file.
 
         A file that seems to end inside a template literal was misread somewhere,
-        which hides all that follows. The simpler rule, by which every "`" ends
-        the open literal, is then used if it does reach the end.
+        which hides all that follows. It is then read again by the simpler rule
+        that every "`" ends the open literal.
         """
         cleaner = cls()
         cleaned = [cleaner.clean(line) for line in lines]
         if cleaner.templates:
-            simple = cls(nested=False)
-            again = [simple.clean(line) for line in lines]
-            if not simple.templates and not simple.in_block_comment:
-                return again
+            cleaner = cls(nested=False)
+            cleaned = [cleaner.clean(line) for line in lines]
         return cleaned
 
     def clean(self, line: str) -> tuple[str, str]:
@@ -283,6 +284,7 @@ class _CodeLines:
         index = 0
         quote = ""
         self._unclosed = 0
+        self._closing_tag = line.rfind("</") if "`" in line or self.templates else -1
 
         def emit(char: str, keep_for_calls: bool = False) -> None:
             code.append(" ")
@@ -401,11 +403,15 @@ class _CodeLines:
         self._remember(token)
         return stop
 
-    @staticmethod
-    def _in_jsx_text(line: str, index: int) -> bool:
-        """True for the "//" of `<b>a // b</b>` or of an address."""
-        address = line.endswith(("http:", "https:"), 0, index)
-        return address or line.rfind("</") > index
+    def _in_jsx_text(self, line: str, index: int) -> bool:
+        """True for the "//" of an address and of `<b>a // b</b>`."""
+        if index > 1 and line[index - 1] == ":" and line[index - 2].isalpha():
+            return True
+        if index > self._closing_tag:
+            return False
+        end = line.rfind(">", 0, index)  # of the tag before the text
+        start = line.rfind("<", 0, end) if end > 0 else -1
+        return start >= 0 and _TAG_START.match(line, start) is not None
 
     def _literal_at(self, token: str, line: str, index: int) -> re.Pattern[str] | None:
         """The pattern of the string or regular expression that may start here."""
@@ -1036,27 +1042,28 @@ class TypeScriptParser(BaseParser):
         elif match.group("name") == "constructor" or match.group("modifiers"):
             declared = True
         else:
-            outer = TypeScriptParser._outer_level(parameters)
-            declared = _PARAMETER.search(outer) is not None
+            declared = TypeScriptParser._has_parameters(parameters)
         return match if declared else None
 
     @staticmethod
-    def _outer_level(parameters: str) -> str:
-        """``parameters`` without what is in the brackets inside its first "("."""
-        kept: list[str] = []
-        depth = 0
-        for char in parameters:
-            if char in ")]}":
-                depth -= 1
-                if depth == 1:
-                    kept.append(")" if char == ")" else "_")
-            elif char in "([{":
-                depth += 1
-                if depth == 1:
-                    kept.append(char)
-            elif depth == 1:
-                kept.append(char)
-        return "".join(kept)
+    def _has_parameters(text: str) -> bool:
+        """True when the list that ``text`` opens and does not close is one of
+        parameters: `(a, cb = function () {`, but not `(a, function () {`."""
+        levels: list[list[str]] = []  # what stands directly in each open bracket
+        for char in text:
+            if char in "([{":
+                levels.append([char])
+            elif char in ")]}":
+                if len(levels) > 1:
+                    levels.pop()
+                    levels[-1].append(")" if char == ")" else "_")
+            elif levels:
+                levels[-1].append(char)
+        outer, *inner = ("".join(level) for level in levels)
+        if _PARAMETER.search(outer):
+            return True
+        pattern_opens = outer.rstrip().endswith(("(", ",", "...")) and inner
+        return bool(pattern_opens and _INNER_DEFAULT.search(inner[0]))
 
     @staticmethod
     def _closing_paren(text: str, open_count: int) -> int:
