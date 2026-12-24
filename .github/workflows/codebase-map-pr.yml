@@ -69,8 +69,8 @@ jobs:
         run: |
           python scripts/pr_impact_comment.py \
             --files /tmp/pr-files \
-            --base /tmp/base/docs/function-map/graph.json \
-            --head docs/function-map/graph.json \
+            --base /tmp/base \
+            --head . \
             --out /tmp/pr-comment.md
           cat /tmp/pr-comment.md
 

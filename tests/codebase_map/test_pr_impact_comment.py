@@ -58,13 +58,14 @@ Compare = Callable[..., Any]
 def compare(tmp_path: Path) -> Compare:
     """Assess the change from one set of files to another."""
 
-    def build(name: str, files: dict[str, str]) -> QueryEngine:
+    def build(name: str, files: dict[str, str]) -> Any:
         root = tmp_path / name
         for path, text in {**files, "map.yaml": CONFIG}.items():
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             (root / path).write_text(text, encoding="utf-8")
         config = Config.from_yaml(root / "map.yaml")
-        return QueryEngine(GraphBuilder(config, use_cache=False).build())
+        graph = GraphBuilder(config, use_cache=False).build()
+        return bot.Side(root, QueryEngine(graph))
 
     def run(
         before: dict[str, str],
@@ -120,15 +121,57 @@ def test_dependents_count_even_when_their_file_changed(compare: Compare) -> None
     assert result.risk.startswith(bot.MEDIUM)
 
 
-def test_low_says_when_other_changed_files_were_not_read(compare: Compare) -> None:
+def test_low_says_when_changed_tests_were_not_read(compare: Compare) -> None:
     result = compare(
         {"app/core.py": CORE, "app/v.py": CALLER.format(n=0), "tests/t.py": ""},
         {"app/core.py": CORE_CHANGED, "tests/t.py": "x = 1\n", "docs/a.md": "a"},
     )
     comment = bot.render(result)
-    assert "| Risk | 🟢 Low: not counting files the bot does not read |" in comment
+    assert "| Risk | 🟢 Low: not counting tests |" in comment
     assert "3 (read by the bot: 1, not read: 1, documents: 1)" in comment
     assert "**Files the bot does not read:**\n- `tests/`: 1" in comment
+
+
+def test_not_low_when_other_changed_code_was_not_read(compare: Compare) -> None:
+    result = compare(
+        {"app/core.py": CORE, "app/v.py": USER},
+        {"app/core.py": CORE_CHANGED, "mcp_server/s.py": "raise SystemExit\n"},
+    )
+    comment = bot.render(result)
+    assert "| Risk | ❔ Unknown: part of the effect could not be counted |" in comment
+    assert "**Files the bot does not read:**\n- `mcp_server/`: 1" in comment
+
+
+HELPER = CORE.replace("return 1", "return _one()", 1)
+HELPER += "\n\n# HC-AI | ticket: X\ndef _one():\n    return 1\n"
+
+
+@pytest.mark.parametrize(
+    "after, changed",
+    [
+        (HELPER, 2),  # the comment that CLAUDE.md asks for is not code
+        ('"""What this file is for."""\n\n' + CORE_CHANGED, 1),
+        ("import os\n\n" + CORE.replace("return 1", "return os.sep", 1), 1),
+        ("ONE = 1\n\n\n" + CORE.replace("return 1", "return ONE", 1), 1),
+        ("# only a comment\n" + CORE, 0),
+    ],
+)
+def test_harmless_lines_outside_functions(
+    compare: Compare, after: str, changed: int
+) -> None:
+    result = compare({"app/core.py": CORE, "app/v.py": USER}, {"app/core.py": after})
+    assert (result.risk, result.reason) == (bot.LOW, "")
+    assert result.changed == changed
+    assert result.affected == (["app.v.view0"] if changed else [])
+
+
+def test_new_file_without_functions(compare: Compare) -> None:
+    before = {"app/core.py": CORE, "app/v.py": USER}
+    edits = {"app/core.py": CORE_CHANGED, "app/__init__.py": ""}
+    assert compare(before, edits).risk == bot.LOW
+    result = compare(before, {**edits, "app/conf.py": "DEBUG = True\n"})
+    why = "no function or class in it changed, so the effect is not known"
+    assert (result.risk, result.gaps) == (bot.UNKNOWN, [("app/conf.py", why)])
 
 
 # ── Effects that are easy to miss ────────────────────────────────────
@@ -235,6 +278,107 @@ class Child(Base):
 """
 
 
+NO_SAVE = CORE.split("\n\n\n")[1]
+METHODS = """class A:
+    def save(self):
+        return 1
+
+
+class B:
+    def save(self):
+        return 2
+"""
+METHOD_USER = """from app.core import A
+
+
+def view0():
+    return A.save(A())
+"""
+
+
+@pytest.mark.parametrize(
+    "before, edits, what",
+    [
+        # an import nobody needs any more still fails
+        ({"app/m.py": "from app.core import save\n"}, {}, "app.core.save"),
+        (
+            {"app/m.py": "from app.core import save\n\nX = save()\n"},
+            {},
+            "app.core.save",
+        ),
+        (  # in the same file
+            {"app/core.py": CORE + "\n\nX = save()\n"},
+            {"app/core.py": NO_SAVE + "\n\nX = save()\n"},
+            "app.core.save",
+        ),
+        (  # the same, and another function has the name
+            {"app/core.py": CORE + "\n\nX = save()\n", "app/b.py": CORE},
+            {"app/core.py": NO_SAVE + "\n\nX = save()\n"},
+            "app.core.save",
+        ),
+        (  # the user changed, and still calls it
+            {"app/v.py": USER},
+            {"app/v.py": USER.replace("    return", "    print()\n    return")},
+            "app.core.save",
+        ),
+        ({"app/v.py": USER}, {}, "app.core.save"),
+        ({"app/m.py": "import app.core as c\n\nX = c.save()\n"}, {}, "app.core.save"),
+        (  # imported from the package, which no longer has it
+            {
+                "app/__init__.py": "from app.core import save\n",
+                "app/m.py": "from app import save\n",
+            },
+            {"app/__init__.py": ""},
+            "app.core.save",
+        ),
+        (  # another method has the name
+            {"app/core.py": METHODS, "app/v.py": METHOD_USER},
+            {"app/core.py": METHODS.replace("def save", "def store", 1)},
+            "app.core.A.save",
+        ),
+    ],
+)
+def test_name_of_a_removed_function_still_in_use(
+    compare: Compare, before: dict, edits: dict, what: str
+) -> None:
+    before = {"app/core.py": CORE, **before}
+    result = compare(before, {"app/core.py": NO_SAVE, **edits})
+    assert result.risk == bot.UNKNOWN
+    assert (what, "removed, but its name is still in use") in result.gaps
+
+
+def test_removed_function_whose_name_lives_elsewhere(compare: Compare) -> None:
+    """A moved function: its users import the new one, so nothing is left behind."""
+    before = {"app/core.py": CORE, "app/v.py": USER}
+    edits = {
+        "app/core.py": NO_SAVE,
+        "app/new.py": CORE.split("\n\n\n")[0] + "\n",
+        "app/v.py": USER.replace("core", "new"),
+    }
+    result = compare(before, edits)
+    assert result.gaps == [("app/v.py", "an import was replaced or dropped")]
+
+
+CONSTANT = "LIMIT = 5\n\n\n" + CORE
+BASES = """
+
+class Base:
+    def start(self):
+        return self.run()
+
+    def run(self):
+        return 1
+
+
+class Child(Base):
+    def go(self):
+        return self.run()
+
+    def run(self):
+        return 2
+"""
+
+
 @pytest.mark.parametrize(
     "before, edits, moved, what, why",
     [
@@ -243,7 +387,42 @@ class Child(Base):
             {"app/core.py": CONSTANT.replace("5", "0")},
             {},
             "app/core.py",
-            "lines outside functions changed",
+            "code outside functions changed",
+        ),
+        (  # the last value wins
+            {"app/core.py": "N = 1\nN = 2\n\n\n" + CORE, "app/v.py": USER},
+            {"app/core.py": "N = 2\nN = 1\n\n\n" + CORE_CHANGED},
+            {},
+            "app/core.py",
+            "code outside functions changed",
+        ),
+        (  # hides the built-in from code that looks the same
+            {"app/core.py": CORE.replace("1", "max(1, 2)"), "app/v.py": USER},
+            {"app/core.py": "max = min\n\n\n" + CORE.replace("1", "max(1, 2)")},
+            {},
+            "app/core.py",
+            "code outside functions changed",
+        ),
+        (
+            {"app/core.py": CORE, "app/v.py": USER},
+            {"app/core.py": "print()\n\n\n" + CORE_CHANGED},
+            {},
+            "app/core.py",
+            "code outside functions changed",
+        ),
+        (  # a new constant, and the call that makes it runs on import
+            {"app/core.py": CORE, "app/v.py": USER},
+            {"app/core.py": "X = print()\n\n\n" + CORE_CHANGED},
+            {},
+            "app/core.py",
+            "code outside functions changed",
+        ),
+        (
+            {"app/core.py": CORE, "app/v.py": USER},
+            {"app/core.py": "import functools\n\n\n@functools.cache\n" + CORE},
+            {},
+            "app/core.py",
+            "code outside functions changed",
         ),
         (
             {"app/core.py": CORE, "app/v.py": USER},
@@ -268,7 +447,7 @@ class Child(Base):
         ),
         (
             {"app/core.py": CORE, "app/v.py": USER},
-            {"app/v.py": "from app.core import load\n" + USER},
+            {"app/v.py": "import os\n" + USER},
             {},
             "app/v.py",
             "no function or class in it changed",
@@ -297,12 +476,37 @@ class Child(Base):
             "app/v.py",
             "an import was replaced",
         ),
+        (  # the two names swap places
+            {
+                "app/core.py": CORE,
+                "app/v.py": "from app.core import load as g, save as f\n\n\n"
+                "def view0():\n    return f() - g()\n\n\n" + CORE,
+            },
+            {
+                "app/v.py": "from app.core import load as f, save as g\n\n\n"
+                "def view0():\n    return f() - g()\n\n\n" + CORE_CHANGED
+            },
+            {},
+            "app/v.py",
+            "an import was replaced",
+        ),
+        (
+            {"app/v.py": CORE.replace("1", "open('x')") + BASES},
+            {
+                "app/v.py": "from io import open\n\n\n"
+                + CORE.replace("1", "open('x')", 1)
+                + BASES
+            },
+            {},
+            "app/v.py",
+            "a new import may change",
+        ),
         (
             {"app/core.py": CORE, "app/v.py": USER},
-            {"app/core.py": CORE.replace("save", "store")},
+            {"app/v.py": "from app.core import *\n" + USER},
             {},
-            "app.core.save",
-            "removed, but code that did not change uses it",
+            "app/v.py",
+            "a new import may change",
         ),
         (  # `start` of the base class runs the `run` of the derived one
             {"app/core.py": BASES},
@@ -347,15 +551,15 @@ def test_medium_that_may_miss_something_says_so(compare: Compare) -> None:
 
 
 # ── Nothing to analyze, or no analysis ───────────────────────────────
-ENGINE: Any = QueryEngine(None)  # type: ignore[arg-type] — never looked at
+SIDE: Any = object()  # never looked at
 
 
 @pytest.mark.parametrize(
     "changes, base, head, reason",
     [
-        (None, ENGINE, ENGINE, "the list of changed files could not be read"),
-        ("app/core.py", None, ENGINE, "no usable function map of the base branch"),
-        ("app/core.py", ENGINE, None, "no usable function map of this pull request"),
+        (None, SIDE, SIDE, "the list of changed files could not be read"),
+        ("app/core.py", None, SIDE, "no usable function map of the base branch"),
+        ("app/core.py", SIDE, None, "no usable function map of this pull request"),
     ],
 )
 def test_failed_analysis_is_unknown(
@@ -390,10 +594,10 @@ def test_analysis_that_crashes_still_gives_a_comment(
 
 @pytest.mark.parametrize("text", [None, "", "[]", "{}", '{"nodes": [], "edges": []}'])
 def test_unusable_map_loads_as_none(tmp_path: Path, text: str | None) -> None:
-    path = tmp_path / "graph.json"
     if text is not None:
-        path.write_text(text)
-    assert bot.load_map(path) is None
+        (tmp_path / bot.GRAPH).parent.mkdir(parents=True)
+        (tmp_path / bot.GRAPH).write_text(text)
+    assert bot.load_side(tmp_path) is None
 
 
 def test_only_documents() -> None:
@@ -495,12 +699,11 @@ def test_with_real_git_and_generate(tmp_path: Path) -> None:
     git("worktree", "add", "--detach", str(base), "HEAD~1")
     files = tmp_path / "files"
     files.write_bytes(git("diff", "--name-status", "-z", "-M", "HEAD~1", "HEAD"))
-    graph = Path("docs") / "function-map" / "graph.json"
     for root in (repo, base):
         generate = ("-m", "codebase_map", "generate", "-c", str(root / "map.yaml"))
         run(sys.executable, *generate)
     out = tmp_path / "comment.md"
-    inputs = ("--files", files, "--base", base / graph, "--head", repo / graph)
+    inputs = ("--files", files, "--base", base, "--head", repo)
     run(sys.executable, str(SCRIPT), *map(str, inputs), "--out", str(out))
 
     comment = out.read_text(encoding="utf-8")

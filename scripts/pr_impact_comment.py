@@ -5,24 +5,26 @@
 Called by .github/workflows/codebase-map-pr.yml. It compares the function map
 of the base with the one of the pull request, and asks `impact` who depends on
 each function that differs. Every input may be missing or broken: the comment
-then says the risk is unknown and why. It never says "Low" about code the bot
-did not analyze.
+then says the risk is unknown and why. It says "Low" only when all changed code
+but the tests was analyzed and nothing hints at an effect that was not counted.
 
 Usage:
     python scripts/pr_impact_comment.py --files FILES --base BASE --head HEAD \\
         --out COMMENT
 
     FILES       output of `git diff --name-status -z -M BASE HEAD`
-    BASE, HEAD  graph.json of each side, from `codebase-map generate`
+    BASE, HEAD  the project folder of each side, after `codebase-map generate`
     COMMENT     the Markdown file to write
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import traceback
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cached_property, lru_cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +32,7 @@ if TYPE_CHECKING:
     from codebase_map.graph.query import QueryEngine
 
 MARKER = "<!-- codebase-map-pr-bot -->"
+GRAPH = Path("docs", "function-map", "graph.json")  # as codebase-map-self.yaml says
 
 # The level goes by the number of functions and classes that were added, changed
 # or removed, plus everything that depends on them within DEPTH steps
@@ -48,6 +51,8 @@ NO_CODE = "➖ No code changed"
 _DOCUMENT_DIRS = {"docs", "design-preview", "project", "specs"}
 _DOCUMENTS = {".md", ".html", ".pdf", ".docx", ".xlsx", ".pptx"}
 _DOCUMENTS |= {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+
+_TESTS = "tests/"
 
 _MAX_LISTED = 10
 
@@ -106,20 +111,138 @@ def load_changes(path: Path) -> list[Change] | None:
     return changes
 
 
-def load_map(path: Path) -> QueryEngine | None:
-    """A function map; None when it is missing, broken or empty."""
+@dataclass
+class Side:
+    """The project before or after the pull request."""
+
+    root: Path
+    engine: QueryEngine
+
+    @property
+    def nodes(self) -> dict[str, Any]:
+        return self.engine.graph.nodes
+
+    @property
+    def files(self) -> dict[str, Any]:
+        """The files the map was built from."""
+        return self.engine.graph.metadata["files"]
+
+    @cached_property
+    def modules(self) -> dict[str, str]:
+        """{module id: file}: an import of a function is listed under its module."""
+        modules: dict[str, str] = {}
+        for path in self.files:
+            dotted = ".".join(PurePosixPath(path).with_suffix("").parts)
+            modules[dotted] = path
+            modules[dotted.removesuffix(".__init__")] = path
+        return modules
+
+    @cached_property
+    def names(self) -> set[str]:
+        """Every name used in the files of the map."""
+        sources = (read_source(self.root / path) for path in self.files)
+        return {name for source in sources if source for name in source.names}
+
+    def source(self, path: str) -> Source | None:
+        return read_source(self.root / path) if path in self.files else None
+
+
+def load_side(root: Path) -> Side | None:
+    """The project in ``root``; None when its map is missing, broken or empty."""
+    path = root / GRAPH
     if not path.is_file():
         return None
     try:
         # Imported here because the pull request may have broken the package
         from codebase_map.graph.query import QueryEngine
 
-        engine = QueryEngine.from_json(path)
-        usable = engine.graph.nodes and engine.graph.metadata["files"]
+        side = Side(root, QueryEngine.from_json(path))
+        usable = side.nodes and side.files
     except Exception:  # noqa: BLE001 — whatever is wrong, the risk is unknown
         traceback.print_exc()
         return None
-    return engine if usable else None
+    return side if usable else None
+
+
+# ─────────────────────────────────────────────────────────────────────
+# What a file does outside its functions, which the map does not say
+# ─────────────────────────────────────────────────────────────────────
+@dataclass
+class Source:
+    """A Python file, without its comments and docstrings."""
+
+    code: str  # all of it, to see whether anything that runs differs
+    imports: dict[str, str]  # {name in this file: what it stands for}
+    top: list[str]  # the other statements outside functions and classes
+    constants: dict[str, str]  # {statement in ``top``: the name it only defines}
+    decorators: dict[str, str]  # {function or class: its decorators}
+    names: set[str]  # every name the file uses
+
+
+@lru_cache(maxsize=None)
+def read_source(path: Path) -> Source | None:
+    """Parse a file; None when it is not Python that can be parsed."""
+    try:
+        tree = ast.parse(path.read_bytes())
+    except (OSError, SyntaxError, ValueError):
+        return None
+    source = Source("", {}, [], {}, {}, set())
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, *definitions)) and ast.get_docstring(node):
+            node.body = node.body[1:]
+        if isinstance(node, ast.Name):
+            source.names.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            source.names.add(node.attr)
+        elif isinstance(node, ast.alias):
+            source.names.update(node.name.split("."))
+    source.code = ast.dump(tree)
+    for node in tree.body:
+        text = ast.dump(node)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            origin = ""
+            if isinstance(node, ast.ImportFrom):
+                origin = "." * node.level + (node.module or "") + ":"
+            for alias in node.names:
+                name = alias.asname or alias.name.split(".")[0]
+                key = f"* {origin}" if alias.name == "*" else name
+                source.imports[key] = origin + alias.name
+        elif isinstance(node, definitions):
+            source.decorators[node.name] = str(
+                [ast.dump(d) for d in node.decorator_list]
+            )
+        else:
+            source.top.append(text)
+            targets = getattr(node, "targets", None) or [getattr(node, "target", None)]
+            if (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and len(targets) == 1
+                and isinstance(targets[0], ast.Name)
+                and not any(isinstance(part, ast.Call) for part in ast.walk(node))
+            ):
+                source.constants[text] = targets[0].id
+    return source
+
+
+def _outside_functions(old: Source, new: Source) -> str:
+    """What changed outside functions that code which looks the same can feel."""
+    added = [text for text in new.top if text not in old.top]
+    if (
+        [text for text in new.top if text in old.top] != old.top  # or in another order
+        # A new constant matters only to code that names it, which is new too
+        or any(new.constants.get(text, "") in {"", *old.names} for text in added)
+        or any(new.decorators.get(k, v) != v for k, v in old.decorators.items())
+    ):
+        return "code outside functions changed, and uses of it are not counted"
+    if any(new.imports.get(name) != what for name, what in old.imports.items()):
+        return "an import was replaced or dropped"
+    if any(
+        name.startswith("*") or name in old.names
+        for name in new.imports.keys() - old.imports.keys()
+    ):
+        return "a new import may change what a name stands for"
+    return ""
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -139,7 +262,7 @@ def risk_level(count: int) -> str:
 
 
 def assess(
-    changes: list[Change] | None, base: QueryEngine | None, head: QueryEngine | None
+    changes: list[Change] | None, base: Side | None, head: Side | None
 ) -> Assessment:
     """Decide what can be said about the risk of a pull request."""
     if changes is None:
@@ -165,7 +288,7 @@ def assess(
     read = [
         change
         for change in code
-        if change.path in _files(head) or change.base_path in _files(base)
+        if change.path in head.files or change.base_path in base.files
     ]
     result.read = len(read)
     result.not_read = [change.path for change in code if change not in read]
@@ -179,14 +302,14 @@ def assess(
         # Nothing the count misses could change the level
         result.gaps = []
         result.indirect = False
-    elif result.gaps:
+    elif result.gaps or any(not path.startswith(_TESTS) for path in result.not_read):
         # The count is a minimum. It cannot show that the risk is low.
         result.reason = "part of the effect could not be counted"
         if level == LOW:
             return result
         level += " or higher"
     else:
-        left_out = ["files the bot does not read"] if result.not_read else []
+        left_out = ["tests"] if result.not_read else []
         left_out += ["some indirect uses"] if result.indirect else []
         if left_out:
             result.reason = f"not counting {' and '.join(left_out)}"
@@ -194,11 +317,9 @@ def assess(
     return result
 
 
-def _count(
-    result: Assessment, read: list[Change], base: QueryEngine, head: QueryEngine
-) -> None:
+def _count(result: Assessment, read: list[Change], base: Side, head: Side) -> None:
     """Fill in what differs between the two maps and who depends on it."""
-    before, after = base.graph.nodes, head.graph.nodes
+    before, after = base.nodes, head.nodes
     changed = [n for i, n in after.items() if _body(n) != _body(before.get(i))]
     removed = [n for i, n in before.items() if i not in after]
     result.changed, result.removed = len(changed), len(removed)
@@ -207,26 +328,23 @@ def _count(
     importers: set[str] = set()
     with_affected: set[str] = set()  # files that have an affected function
     doubts: list[tuple[str, str]] = []
-    for engine, nodes in ((head, changed), (base, removed)):
-        modules = _modules(engine)
+    for side, nodes in ((head, changed), (base, removed)):
         for node in nodes:
-            match = engine.impact_report(node.id, depth=DEPTH).matches[0]
+            match = side.engine.impact_report(node.id, depth=DEPTH).matches[0]
             for item in match.affected:
-                user = engine.graph.nodes.get(item)
+                user = side.nodes.get(item)
                 if user:
                     affected.add(item)
                     with_affected.add(user.file_path)
                 else:
-                    importers.add(modules.get(item, item))
+                    importers.add(side.modules.get(item, item))
             affected.update(match.module_level)
             result.indirect |= bool(match.open_ends)
             unlinked = match.mentions["total"] or match.through_family
-            if match.status == "unknown" or unlinked:
+            if side is base and _still_used(node, head):
+                doubts.append((node.id, "removed, but its name is still in use"))
+            elif match.status == "unknown" or unlinked:
                 doubts.append((node.id, "may have users the bot cannot see"))
-    for node in removed:
-        users = base.impact_report(node.id, depth=1).matches[0].affected
-        if any(i in after and _body(after[i]) == _body(before.get(i)) for i in users):
-            doubts.append((node.id, "removed, but code that did not change uses it"))
     # An import is a use of its own only where no function was found to use it
     affected |= importers - with_affected
     affected -= {node.id for node in (*changed, *removed)}
@@ -240,56 +358,40 @@ def _count(
     result.gaps += doubts
 
 
-def _gap(change: Change, base: QueryEngine, head: QueryEngine, seen: set[str]) -> str:
+def _still_used(removed: Any, head: Side) -> bool:
+    """Whether some code still names a function that is gone."""
+    if any(edge.target == removed.id for edge in head.engine.graph.edges):
+        return True
+    if all(node.name != removed.name for node in head.nodes.values()):
+        return removed.name in head.names
+    # Another function has that name. Elsewhere the name can mean that one, but
+    # the file the function was in has to import it.
+    own = head.source(removed.file_path)
+    return bool(own and removed.name in own.names - own.imports.keys())
+
+
+def _gap(change: Change, base: Side, head: Side, seen: set[str]) -> str:
     """Why the functions that differ are not all that changed in this file."""
-    old = _files(base).get(change.base_path)
-    new = _files(head).get(change.path) if change.status != "D" else None
-    if any(
-        path in (engine.graph.metadata.get("unread") or {})
-        for engine, path in ((base, change.base_path), (head, change.path))
-        if path in _files(engine)
+    old, new = base.source(change.base_path), head.source(change.path)
+    if (change.base_path in base.files and not old) or (
+        change.path in head.files and not new
     ):
         return "could not be parsed"
     if old and (new is None or change.old_path):
         return "removed or moved, so uses of its constants are not counted"
     if old and new:
-        if old["module_hash"] != new["module_hash"]:
-            return "lines outside functions changed, and uses of them are not counted"
-        # The functions that use the name may look the same and do another thing
-        if _imports(base, change.base_path) - _imports(head, change.path):
-            return "an import was replaced or dropped"
-    if not {change.path, change.base_path} & seen:
+        if old.code == new.code:
+            return ""  # only comments or docstrings differ
+        why = _outside_functions(old, new)
+        if why:
+            return why
+    if change.path not in seen and (old or (new and new.top)):
         return "no function or class in it changed, so the effect is not known"
     return ""
 
 
-def _files(engine: QueryEngine) -> dict[str, dict[str, Any]]:
-    """The files the map was built from."""
-    return engine.graph.metadata["files"]
-
-
-def _imports(engine: QueryEngine, path: str) -> set[str]:
-    """What the top of a file imports, by full name."""
-    modules = _modules(engine)
-    return {
-        edge.target
-        for edge in engine.graph.edges
-        if edge.edge_type.value == "imports" and modules.get(edge.source) == path
-    }
-
-
 def _body(node: Any) -> Any:
     return node and node.metadata.get("body_hash", "")
-
-
-def _modules(engine: QueryEngine) -> dict[str, str]:
-    """{module id: file}: an import of a function is listed under its module."""
-    modules: dict[str, str] = {}
-    for path in _files(engine):
-        dotted = ".".join(PurePosixPath(path).with_suffix("").parts)
-        modules[dotted] = path
-        modules[dotted.removesuffix(".__init__")] = path
-    return modules
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -365,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     changes = load_changes(args.files)
     try:
-        result = assess(changes, load_map(args.base), load_map(args.head))
+        result = assess(changes, load_side(args.base), load_side(args.head))
     except Exception:  # noqa: BLE001 — a pull request can break `impact` itself
         traceback.print_exc()
         files = None if changes is None else len(changes)
