@@ -1103,6 +1103,11 @@ class TestNestedTemplates:
         _CodeLines().clean("x = `${" + piece * 20000 + "}`")
         assert time.perf_counter() - started < 2
 
+    def test_time_with_divisions_on_a_minified_line(self) -> None:
+        started = time.perf_counter()
+        _CodeLines().clean("var a=e/2,b=`x${c?`y${d}`:''}`,f=g/h;" * 10000)
+        assert time.perf_counter() - started < 3
+
     def test_time_with_a_closing_tag_on_the_line(self) -> None:
         text = "<b>" + "// " * 20000 + "</b>" + " y" * 80000
         started = time.perf_counter()

@@ -1824,6 +1824,9 @@ class TestTemplateLiteralInAnother:
         "after it, with a string": "later(`${x ? `%s` : ''}`, save, 'a', \"b\");",
         "on the next line": "later(`${x ? `%s` : ''}\n`);\nlater(save, 'a');",
         "in its code": "later(`${x ? `%s` : pick(save, 'a')}`);",
+        "after a comment with a backtick": (
+            "later(`${x /* a ` b */ ? `%s` : ''}`, save, `c`);"
+        ),
         "in the code of the inner one": "later(`${x ? `%s ${pick(save)}` : ''}`);",
     }
 

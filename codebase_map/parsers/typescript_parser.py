@@ -214,6 +214,7 @@ _TAG_START = re.compile(r"</?[\w$.]*[\s/>]")
 _REGEX = re.compile(r"/(?:[^/\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+/")
 _REGEX_MAY_FOLLOW = set("(,=:[!&|?{};+-*%~^")
 _REGEX_KEYWORDS = ("return", "typeof", "case", "throw", "await", "yield", "void")
+_LONGEST_KEYWORD = max(map(len, _REGEX_KEYWORDS))
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # A "/" after one of these divides; after one of the keywords it does not
 _VALUE_ENDS = (")", "]", "}", '"', "++", "--", "<", ">")
@@ -339,8 +340,10 @@ class _CodeLines:
             if self.in_block_comment:
                 end = line.find("*/", index)
                 stop = length if end < 0 else end + 2
-                for _ in range(index, stop):
-                    emit(" ")
+                for position in range(index, stop):
+                    # kept for ``mark_inner_templates``, which looks for each "`"
+                    mark = bool(self.templates) and line[position] == "`"
+                    emit(line[position], mark)
                 self.in_block_comment = end < 0
                 index = stop
             elif self.templates:
@@ -489,7 +492,11 @@ class _CodeLines:
         """True when the "/" at ``index`` opens a regular expression literal."""
         if line.startswith("/>", index):
             return False  # the end of a JSX tag
-        before = "".join(code).rstrip()
+        end = len(code)
+        while end and code[end - 1].isspace():
+            end -= 1
+        # the last word is enough, and a minified line is long
+        before = "".join(code[max(0, end - _LONGEST_KEYWORD) : end])
         if before and before[-1] not in _REGEX_MAY_FOLLOW:
             # not every ">": in JSX, `<p>/ text /</p>` is no regular expression
             if not before.endswith(("=>", *_REGEX_KEYWORDS)):
