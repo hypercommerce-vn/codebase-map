@@ -8,6 +8,7 @@ edges, and ids do not depend on where the project sits on disk.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -530,6 +531,26 @@ class TestNestedTemplates:
             "${x /* ` } */} it's // {",
             "${\n  x // it's `\n} it's // {",
             "it's \\${x} \\` // { $ {",
+            # a regular expression
+            "${xs.filter((x) => /^https?:\\/\\//.test(x))} it's // {",
+            "${xs.filter((x) => /[`'{]/.test(x))} it's // {",
+            "${xs.map((x) => { if (x) /[`'{]/.test(x); })} it's // {",
+            "${xs.map((x) => { return !/[`'{]/.test(x); })} it's // {",
+            "${x || />'/.test(x)} it's // {",
+            # a division, with another "/" on the line
+            "${total! / 2} a/b {",
+            "${i++ / 2} a/b {",
+            "${showcase / 2} a/b {",
+            "${row.yield / 2} a/b {",
+            "${t\u1ed5ng / 2} a/b {",
+            "${(a + b) / 2} a/b ${c[0] / 2} {",
+            "${`${x}` / 2} a/b {",
+            "${total\n / 2} a/b {",
+            "${aaa" + " " * 70 + "/ 2} a/b {",
+            # JSX
+            "${show(<b>don't</b>)} it's // {",
+            "${show(<b>see http://a.vn</b>)} it's // {",
+            "${show(<b a={x} />)} a/b {",
         ],
     )
     def test_the_functions_below_are_found(self, tmp_path: Path, text: str) -> None:
@@ -542,6 +563,21 @@ class TestNestedTemplates:
             "b": (last + 1, last + 1),
             "c": (last + 2, last + 2),
         }
+
+    def test_a_misread_template_does_not_hide_the_rest(self, tmp_path: Path) -> None:
+        """No code we know of is misread; this one is not valid."""
+        source = "function a() {\n  return `${x + {}`;\n}\nfunction b() {}\n"
+        nodes, _ = _parse(tmp_path, source, "src/sample.js")
+        assert {name: _span(node) for name, node in nodes.items()} == {
+            "a": (1, 3),
+            "b": (4, 4),
+        }
+
+    @pytest.mark.parametrize("piece", ["\\'", "(/[", "a / b + ", "${`", "`${", "'"])
+    def test_time_grows_with_the_size_only(self, piece: str) -> None:
+        started = time.perf_counter()
+        _CodeLines().clean("x = `${" + piece * 20000 + "}`")
+        assert time.perf_counter() - started < 2
 
     def test_calls_in_every_level_are_seen(self, tmp_path: Path) -> None:
         source = (
@@ -616,6 +652,9 @@ class TestCallsThatTakeAFunction:
             "run(cb: (row: Row) => void, b = pick(1)): Promise<Row> {",
             "run(a: Row): Promise<{ id: string }> {",
             "run(a = ')'): Map<string, (Row)> {",
+            "run(cb: Cb): (() => void) {",
+            "run(a: string): ((row: Row) => void) {",
+            "run(): (new () => Row) {",
             "constructor(@Inject(Api) private run: Api) {",
         ],
     )

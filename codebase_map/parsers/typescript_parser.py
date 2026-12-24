@@ -145,11 +145,22 @@ _RUNTIME_START = re.compile(
     r"(?:const|let|var|function|class|import|if|for|while|return)\b"
 )
 # HC-AI | ticket: FDD-TOOL-CODEMAP
-# What has a meaning in the text of a template literal and in the code of `${...}`
+# The text of a template literal up to what has a meaning in it, and the tokens of
+# the code in its `${...}`
 _IN_TEMPLATE_TEXT = re.compile(r"[`\\]|\$\{")
-_IN_TEMPLATE_CODE = re.compile(r"[`{}\"'/]")
+_TEMPLATE_TOKEN = re.compile(r"\s+|[\w$]+|//|/\*|=>|\+\+|--|.")
+_STRING = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+_WORD = re.compile(r"[\w$]")
+_REGEX = re.compile(r"/(?:[^/\\\[]|\\.|\[(?:[^\]\\]|\\.)*\])+/")
 _REGEX_MAY_FOLLOW = set("(,=:[!&|?{};+-*%~^")
 _REGEX_KEYWORDS = ("return", "typeof", "case", "throw", "await", "yield", "void")
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# A "/" after one of these divides; after one of the keywords it does not
+_VALUE_ENDS = (")", "]", "}", '"', "++", "--", "<", ">")
+_BEFORE_VALUE = {*_REGEX_KEYWORDS, "in", "of", "instanceof", "delete", "do", "else"}
+# A line that holds more literals without an end than this is no code; looking for
+# the end of each one would take time that grows with the square of its length
+_MAX_UNCLOSED = 50
 
 # End of a function signature on the declaration line: ") {" or "): Type {"
 _SIGNATURE_END = re.compile(r"\)\s*(?::\s*[^={]+)?\s*\{")
@@ -226,11 +237,35 @@ class _CodeLines:
     between calls. The code in a ``${...}`` can hold template literals of its own.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, nested: bool = True) -> None:
         self.in_block_comment = False
+        self._nested = nested  # False: every "`" ends the open template literal
         # The open template literals, the innermost last. Each has the number of
         # "{" open in its `${...}`: 0 in the text of the literal.
         self.templates: list[int] = []
+        # The last two tokens of the code in a `${...}`, and its open "(": True for
+        # one that holds the condition of an `if` or a loop
+        self._last = self._second_last = ""
+        self._conditions: list[bool] = []
+        self._unclosed = 0  # literals without an end on this line
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @classmethod
+    def clean_all(cls, lines: list[str]) -> list[tuple[str, str]]:
+        """``clean`` for every line of a file.
+
+        A file that seems to end inside a template literal was misread somewhere,
+        which hides all that follows. The simpler rule, by which every "`" ends
+        the open literal, is then used if it does reach the end.
+        """
+        cleaner = cls()
+        cleaned = [cleaner.clean(line) for line in lines]
+        if cleaner.templates:
+            simple = cls(nested=False)
+            again = [simple.clean(line) for line in lines]
+            if not simple.templates and not simple.in_block_comment:
+                return again
+        return cleaned
 
     def clean(self, line: str) -> tuple[str, str]:
         code: list[str] = []
@@ -238,6 +273,7 @@ class _CodeLines:
         length = len(line)
         index = 0
         quote = ""
+        self._unclosed = 0
 
         def emit(char: str, keep_for_calls: bool = False) -> None:
             code.append(" ")
@@ -306,47 +342,74 @@ class _CodeLines:
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     def _template_step(self, line: str, index: int) -> int:
         """Read one piece of a template literal; returns where the next starts."""
-        in_text = not self.templates[-1]
-        marks = _IN_TEMPLATE_TEXT if in_text else _IN_TEMPLATE_CODE
-        mark = marks.search(line, index)
+        if self.templates[-1]:
+            return self._template_code_step(line, index)
+        mark = _IN_TEMPLATE_TEXT.search(line, index)
         if mark is None:
             return len(line)
         if mark.start() > index:
             return mark.start()
-        char = mark.group()
-        if in_text:
-            if char == "\\":
-                return min(index + 2, len(line))
-            if char == "`":
-                self.templates.pop()
-            else:
-                self.templates[-1] = 1
-        elif char == "`":
-            self.templates.append(0)
-        elif char == "{":
-            self.templates[-1] += 1
-        elif char == "}":
-            self.templates[-1] -= 1
-        elif char != "/":
-            return self._string_end(line, index) + 1 or mark.end()
-        elif line.startswith("//", index):
-            return len(line)
-        elif line.startswith("/*", index):
-            self.in_block_comment = True
-            return index
-        elif self._regex_starts(list(line[max(0, index - 60) : index]), line, index):
-            return self._regex_end(line, index) + 1
+        if mark.group() == "\\":
+            return min(index + 2, len(line))
+        if mark.group() == "`":
+            self.templates.pop()
+            self._remember('"')  # to the code around it a value, like a string
+        elif self._nested:
+            self.templates[-1] = 1
+            self._remember("{")
         return mark.end()
 
-    @staticmethod
-    def _string_end(line: str, index: int) -> int:
-        """Index of the quote that closes the string opened at ``index``, or -1."""
-        position = index + 1
-        while position < len(line):
-            if line[position] == line[index]:
-                return position
-            position += 2 if line[position] == "\\" else 1
-        return -1
+    def _template_code_step(self, line: str, index: int) -> int:
+        """The same for the code in a `${...}`."""
+        match = _TEMPLATE_TOKEN.match(line, index)
+        assert match is not None
+        token, stop = match.group(), match.end()
+        if token.isspace():
+            return stop
+        if token == "//" and not line.endswith(("http:", "https:"), 0, index):
+            return len(line)  # a comment, not an address in the text of JSX
+        if token == "/*":
+            self.in_block_comment = True
+            return stop
+        pattern = self._literal_at(token, line, index)
+        if pattern and self._unclosed < _MAX_UNCLOSED:
+            literal = pattern.match(line, index)
+            if literal:
+                token, stop = '"', literal.end()
+            else:
+                self._unclosed += 1
+        if token == "`":
+            self.templates.append(0)
+        elif token == "{":
+            self.templates[-1] += 1
+        elif token == "}":
+            self.templates[-1] -= 1
+        elif token == "(":
+            self._conditions.append(self._last in ("if", "while", "for", "with"))
+        elif token == ")" and self._conditions and self._conditions.pop():
+            token = ";"  # a statement follows
+        self._remember(token)
+        return stop
+
+    def _literal_at(self, token: str, line: str, index: int) -> re.Pattern[str] | None:
+        """The pattern of the string or regular expression that may start here."""
+        if token in ("'", '"'):
+            # the apostrophe of "don't" in the text of JSX starts no string
+            in_word = index > 0 and _WORD.match(line[index - 1])
+            return None if in_word and self._last not in _BEFORE_VALUE else _STRING
+        return _REGEX if token == "/" and not self._after_value() else None
+
+    def _remember(self, token: str) -> None:
+        self._second_last, self._last = self._last, token
+
+    def _after_value(self) -> bool:
+        """True when the last token ends a value, so that a "/" divides it."""
+        last, before = self._last, self._second_last
+        if last == "!":  # `total! / 2`, but also `!/x/.test(y)`
+            last, before = before, ""
+        if _WORD.match(last):
+            return last not in _BEFORE_VALUE or before == "."
+        return last in _VALUE_ENDS
 
     @staticmethod
     def _regex_starts(code: list[str], line: str, index: int) -> bool:
@@ -408,8 +471,7 @@ class TypeScriptParser(BaseParser):
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
         """Imports, re-exports and type-only declarations at the top level."""
-        cleaner = _CodeLines()
-        code = [cleaner.clean(raw)[0] for raw in lines]
+        code = [text for text, _ in _CodeLines.clean_all(lines)]
         source = "\n".join(lines)
         ranges: list[tuple[int, int]] = []
         for pattern in (_IMPORT_STMT, _REEXPORT_STMT):
@@ -495,8 +557,7 @@ class TypeScriptParser(BaseParser):
 
         lines = source.splitlines()
         fdd_by_line = self._extract_fdd(lines)
-        cleaner = _CodeLines()
-        cleaned = [cleaner.clean(raw) for raw in lines]
+        cleaned = _CodeLines.clean_all(lines)
         code_lines = [code for code, _ in cleaned]
         importer = file_path.as_posix()
         edges: list[Edge] = self._import_edges(lines, code_lines, rel_module, importer)
@@ -951,9 +1012,10 @@ class TypeScriptParser(BaseParser):
         match = _METHOD_DECL.match(line)
         if match is None:
             return None
-        end = TypeScriptParser._closing_paren(line[match.end("name") :], 0)
-        rest = line[match.end("name") + end :]
-        return match if end > 0 and _SIGNATURE_END.match(rest) else None
+        parameters = line[match.end("name") :]
+        end = TypeScriptParser._closing_paren(parameters, 0)
+        after = parameters[end + 1 :].lstrip()
+        return match if end > 0 and after.startswith((":", "{")) else None
 
     @staticmethod
     def _closing_paren(text: str, open_count: int) -> int:
