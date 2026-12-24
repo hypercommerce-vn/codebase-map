@@ -355,7 +355,7 @@ class TestSeveralFunctionsWithOneName:
             ("def go():\n    one.make()\n    two.t.make()\n", 7),
             ("def go():\n    pass\n\n\none.make()\ntwo.t.make()\n", 10),
             ("one.make()\ntwo.t.make()\n", 6),
-            ("def go():\n    one.make()\n    run(two.T.make)\n", 7),
+            ("def go():\n    one.make()\n    run(two.t.make)\n", 7),
         ],
     )
     def test_a_call_of_one_does_not_explain_a_use_of_the_other(
@@ -433,7 +433,7 @@ class TestMentioned:
     @pytest.mark.parametrize(
         "text",
         [
-            "from lib import other\nimport lib\n\nrun(lib.save)\n",
+            "from lib import other\nimport lib\n\nrun(lib.save.delay)\n",
             "import lib\n\n\n\nrun(getattr(lib, 'save'))\n",
             "import lib\n\n\n\ndef f(x: lib.save = None): pass\n",
             "import lib\n\n\n\nrun('python -c \"save(1)\" ')\n",

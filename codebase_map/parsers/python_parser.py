@@ -9,11 +9,18 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
-from typing import Iterator
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 from codebase_map.parsers.base import BaseParser, decode_source
+from codebase_map.parsers.python_values import (
+    _DEFINITIONS,
+    _dotted,
+    _get_decorator_names,
+    _Scan,
+    _statements,
+    _ValueUses,
+)
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # CM-S2-08: FDD spec linking — parse `# FDD: FDD-XXX-NNN` or `# ticket: FDD-XXX-NNN`
@@ -77,28 +84,6 @@ def _get_docstring(node: ast.AST) -> str:
         return ast.get_docstring(node) or ""
     except Exception:
         return ""
-
-
-def _get_decorator_names(
-    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
-) -> list[str]:
-    """Extract decorator names as strings."""
-    names: list[str] = []
-    for dec in node.decorator_list:
-        if isinstance(dec, ast.Name):
-            names.append(dec.id)
-        elif isinstance(dec, ast.Attribute):
-            names.append(ast.unparse(dec))
-        elif isinstance(dec, ast.Call):
-            if isinstance(dec.func, ast.Name):
-                names.append(dec.func.id)
-            elif isinstance(dec.func, ast.Attribute):
-                names.append(ast.unparse(dec.func))
-            else:
-                names.append(ast.unparse(dec))
-        else:
-            names.append(ast.unparse(dec))
-    return names
 
 
 def _get_params(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
@@ -321,34 +306,6 @@ def _add_body_hashes(nodes: list[Node], lines: list[str]) -> None:
         node.metadata["body_hash"] = hashes[node.id]
 
 
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-# STACK-102: these two give the nodes of ``ast.walk`` in the same order, without
-# those the caller has no use for. The time that saves pays for the search for
-# unlinked names, which would otherwise make every build slower.
-def _walk(tree: ast.AST) -> Iterator[ast.AST]:
-    """Every node under ``tree`` except the Load and Store markers of names."""
-    queue = [tree]
-    for node in queue:  # grows while it is read
-        yield node
-        for name in node._fields:
-            value = getattr(node, name, None)
-            if isinstance(value, list):
-                queue.extend(item for item in value if isinstance(item, ast.AST))
-            elif isinstance(value, ast.AST) and name != "ctx":
-                queue.append(value)
-
-
-def _statements(tree: ast.AST) -> Iterator[ast.AST]:
-    """The statements under ``tree``; none is ever inside an expression."""
-    queue = [tree]
-    for node in queue:
-        yield node
-        for name in ("body", "handlers", "orelse", "finalbody", "cases"):
-            children = getattr(node, name, None)
-            if isinstance(children, list):
-                queue.extend(children)
-
-
 def _is_dynamic(call: ast.Call) -> bool:
     """True for `getattr(self, name)`, where the name is not written out."""
     return (
@@ -357,9 +314,6 @@ def _is_dynamic(call: ast.Call) -> bool:
         and call.args[0].id in ("self", "cls")
         and not isinstance(call.args[1], ast.Constant)
     )
-
-
-_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
 class PythonParser(BaseParser):
@@ -373,6 +327,8 @@ class PythonParser(BaseParser):
     _parsed: tuple[str, ast.Module] | None = None
     # True once `getattr(self, name)` was seen: it can call any method
     _calls_by_name = False
+    # STACK-103: collects the names that the file being parsed hands on
+    _uses: _ValueUses | None = None
 
     def supported_extensions(self) -> list[str]:
         return [".py"]
@@ -468,6 +424,22 @@ class PythonParser(BaseParser):
             item.name for item in tree.body if isinstance(item, _DEFINITIONS)
         }
 
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # STACK-103: `name = lambda x: ...` is a function like any other, unless
+        # the name is also given something else
+        self._uses = _ValueUses(tree, module_id, source)
+        top_level, top_scan, lambdas = self._uses.split_module()
+        for stmt, name in lambdas:
+            func_node = self._lambda_node(
+                stmt, name, module_id, file_str, layer, domain
+            )
+            nodes.append(func_node)
+            edges.extend(
+                self._extract_call_edges(
+                    stmt.value, func_node.id, import_map, module_id
+                )
+            )
+
         # Parse top-level items
         for item in ast.iter_child_nodes(tree):
             if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -515,13 +487,9 @@ class PythonParser(BaseParser):
         # VIBE-103: calls made by top-level code (ITEMS = seed()) are no
         # node's calls, but the file depends on them. They are marked
         # ``module_level``; the builder turns them into dependencies of the file.
-        top_level = [
-            stmt
-            for stmt in tree.body
-            if not isinstance(stmt, _DEFINITIONS + (ast.Import, ast.ImportFrom))
-        ]
-        holder = ast.Module(body=top_level, type_ignores=[])
-        for edge in self._extract_call_edges(holder, module_id, import_map, module_id):
+        for edge in self._extract_call_edges(
+            top_level, module_id, import_map, module_id, scan=top_scan
+        ):
             edge.metadata["module_level"] = id_path.as_posix()
             edges.append(edge)
 
@@ -564,9 +532,37 @@ class PythonParser(BaseParser):
                 )
             )
 
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # STACK-103: the builder takes these out again and keeps what it can link
+        edges.extend(self._uses.edges(import_map))
+        self._uses = None
+
         _add_body_hashes(nodes, source.splitlines())
 
         return nodes, edges
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _lambda_node(
+        self,
+        stmt: ast.Assign | ast.AnnAssign,
+        name: str,
+        module_id: str,
+        file_path: str,
+        layer: LayerType,
+        domain: str,
+    ) -> Node:
+        """The function that `name = lambda ...` makes."""
+        return Node(
+            id=f"{module_id}.{name}",
+            name=name,
+            node_type=NodeType.FUNCTION,
+            layer=layer,
+            module_domain=domain,
+            file_path=file_path,
+            line_start=stmt.lineno,
+            line_end=stmt.end_lineno or stmt.lineno,
+            params=_get_params(stmt.value),
+        )
 
     def _parse_function(
         self,
@@ -694,7 +690,7 @@ class PythonParser(BaseParser):
 
                 # Extract calls inside this method
                 method_edges = self._extract_call_edges(
-                    item, method_id, import_map, module_id
+                    item, method_id, import_map, module_id, node
                 )
                 edges.extend(method_edges)
 
@@ -712,6 +708,7 @@ class PythonParser(BaseParser):
         import_map: dict[str, str],
         module_id: str,
         local_names: set[str],
+        within: ast.ClassDef | None = None,
     ) -> list[Edge]:
         """Edges for `@login_required` and `@route("/x")` on a function or class.
 
@@ -729,7 +726,12 @@ class PythonParser(BaseParser):
         if not calls:
             return []
         holder = ast.Module(body=calls, type_ignores=[])
-        return self._extract_call_edges(holder, owner_id, import_map, module_id)
+        scan = _Scan(holder, decorators=True)
+        if self._uses:
+            self._uses.add(owner_id, holder, scan, within)
+        return self._extract_call_edges(
+            holder, owner_id, import_map, module_id, within, scan=scan
+        )
 
     def _class_level_edges(
         self,
@@ -746,7 +748,9 @@ class PythonParser(BaseParser):
         )
         body = [stmt for stmt in item.body if not isinstance(stmt, _DEFINITIONS)]
         holder = ast.Module(body=body, type_ignores=[])
-        edges += self._extract_call_edges(holder, class_id, import_map, module_id)
+        edges += self._extract_call_edges(
+            holder, class_id, import_map, module_id, item, body=True
+        )
         for member in item.body:
             if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 edges += self._decorator_edges(
@@ -755,6 +759,7 @@ class PythonParser(BaseParser):
                     import_map,
                     module_id,
                     local_names,
+                    item,
                 )
         return edges
 
@@ -764,15 +769,23 @@ class PythonParser(BaseParser):
         caller_id: str,
         import_map: dict[str, str],
         module_id: str,
+        within: ast.ClassDef | None = None,
+        body: bool = False,
+        scan: _Scan | None = None,
     ) -> list[Edge]:
-        """Extract function/method calls from a function body."""
+        """Extract function/method calls from a function body.
+
+        ``within`` is the class around it, ``body`` is True for the code of a class
+        outside its methods. ``scan`` is given when the code was walked already.
+        """
         edges: list[Edge] = []
         seen: set[str] = set()
+        if scan is None:
+            scan = _Scan(func_node)
+            if self._uses:
+                self._uses.add(caller_id, func_node, scan, within, body)
 
-        for node in _walk(func_node):
-            if not isinstance(node, ast.Call):
-                continue
-
+        for node in scan.calls:
             target: str = ""
 
             if isinstance(node.func, ast.Name):
@@ -784,7 +797,7 @@ class PythonParser(BaseParser):
 
             elif isinstance(node.func, ast.Attribute):
                 # Attribute call: self.repo.list(), service.create()
-                full = ast.unparse(node.func)
+                full = _dotted(node.func) or ast.unparse(node.func)
                 parts = full.split(".")
 
                 # self.method() -> resolve within class
@@ -801,6 +814,7 @@ class PythonParser(BaseParser):
 
             if target and target not in seen:
                 seen.add(target)
+                scan.called.append((node.func, target))
                 edge_type = EdgeType.CALLS
                 # Detect instantiation: ClassName()
                 if isinstance(node.func, ast.Name) and node.func.id[0].isupper():

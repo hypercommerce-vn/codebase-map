@@ -765,8 +765,8 @@ a:hover { text-decoration: underline; }
         <span class="badge active">🚀 CEO duyệt 23/12/2026 · Đợt 1</span>
       </div>
       <p>Đo 950 repo GitHub có dấu vết AI (12/2026) và chạy CBM trên 17 app mẫu. Kết luận: sửa độ đúng trước, rồi nối màn hình → API → bảng dữ liệu, chưa thêm ngôn ngữ mới. <a href="../docs/active/cbm-top-stacks/De_Xuat_Top10_Combo_2026-12.md" target="_blank">Đọc đề xuất</a></p>
-      <div class="progress-bar"><div class="progress-fill" style="width:6%;background:#f59e0b"></div></div>
-      <div class="progress-label">2/31 SP · 1/14 PR · Đợt 1: không báo an toàn sai (9 SP) · Đợt 2: nối web TypeScript + Supabase (16 SP) · Đợt 3: Python web + desktop (6 SP)</div>
+      <div class="progress-bar"><div class="progress-fill" style="width:13%;background:#f59e0b"></div></div>
+      <div class="progress-label">4/31 SP · 2/14 PR · Đợt 1: không báo an toàn sai (9 SP) · Đợt 2: nối web TypeScript + Supabase (16 SP) · Đợt 3: Python web + desktop (6 SP)</div>
       <div style="margin-top:10px; padding:8px 10px; background:var(--bg-muted); border-radius:6px; font-size:11px; color:var(--text-muted);">
         <strong style="color:var(--text);">Số đo xuất phát (14 app mẫu, trước → sau PR #151):</strong> báo an toàn sai 89/97 → 58/97 · nối đúng lời gọi giữa hai hàm 6/79 → 40/79 · đúng địa chỉ API 0/21 → 0/21. Đính chính 23/12: số cũ 61/69 → 31/69 tính bằng đáp án thiếu
         <ul style="margin:4px 0 0 16px; padding:0;">
@@ -776,7 +776,8 @@ a:hover { text-decoration: underline; }
           <li>✅ QĐ-4: dừng sau đợt 2 để chờ 5 người dùng thử</li>
           <li>✅ STACK-101 (2 SP): bộ đo 17 app mẫu trong CI · PR #177 merged 23/12 (<code>02c9341</code>) · rà soát độc lập 2 vòng</li>
           <li>✅ STACK-102 (2 SP): <code>impact</code> trả thêm câu "chưa biết" · PR #183 merged 24/12 (<code>8622d0f</code>) · báo an toàn sai trên 17 app mẫu 73/129 → 0/129 · trên mã thật còn sai 2/80 (JavaScript), 5/266 (Python)</li>
-          <li>⬜ STACK-103 (3 SP) · STACK-104 (2 SP)</li>
+          <li>🔄 STACK-103 (3 SP): nối hàm truyền như giá trị · phần Python: PR #186 merged 24/12, rà soát độc lập 3 vòng, 93/100 · app mẫu chỉ ra đủ nơi dùng 40/129 → 53/129, báo an toàn sai vẫn 0/129 · phần JS/TS làm sau các PR #180, #182 vì sửa cùng hai tệp lõi (#178 đã nhập)</li>
+          <li>⬜ STACK-104 (2 SP): PR #176 (merged 24/12, <code>e2245af</code>) đã làm phần đọc <code>&lt;script&gt;</code> trong tệp HTML · còn lại: hàm dùng chung giữa các tệp <code>.js</code></li>
           <li>✅ Ngoài kế hoạch: bot bình luận PR không còn ghi "Low" khi chưa chắc · PR #184 merged 24/12 (<code>28bdaec</code>) · review gate 95%</li>
           <li>⏳ Ngoài kế hoạch: parser JavaScript/TypeScript hết mất hàm sau template lồng, hết nhận nhầm lời gọi có callback là phương thức · PR #187 · review gate 3 vòng 84 → 92 → 91%, SHIPIT + NOTE · chờ CEO duyệt</li>
         </ul>
@@ -1828,6 +1829,13 @@ a:hover { text-decoration: underline; }
         <td><span class="badge merged">✅ Merged 24/12 (<code>28bdaec</code>)</span></td>
       </tr>
       <tr>
+        <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/186" target="_blank">#186</a></td>
+        <td>feat(parser): link Python functions that are handed on as values (STACK-103)</td>
+        <td><code>feat/stack-103-values</code></td>
+        <td>Rà soát độc lập: vòng 1 chặn → 75 → 83 → <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_STACK103_Python_2026-12-24.md" target="_blank"><strong>93/100</strong></a> · 1564 test qua (đã gộp #178) · có đổi chữ câu cảnh báo của <code>impact</code></td>
+        <td><span class="badge merged">✅ CEO duyệt, merged 24/12</span></td>
+      </tr>
+      <tr>
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/187" target="_blank">#187</a></td>
         <td>fix(parser): find functions after nested templates, and calls that take a function</td>
         <td><code>fix/parser-nested-template</code></td>
@@ -2150,6 +2158,10 @@ a:hover { text-decoration: underline; }
       <div class="tl-item">
       <div class="tl-date">24/12/2026 · Bot PR</div>
       <div class="tl-content"><strong>Bot bình luận PR không còn ghi rủi ro thấp khi chưa chắc</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/184" target="_blank">PR #184</a>, ✅ merged 24/12, <code>28bdaec</code>): lỗi thấy khi làm STACK-103, cùng nguyên tắc với đợt 1. Trước đây bot chỉ đếm hàm nằm ngoài tệp bị sửa, nên PR #183 sửa 120 hàm vẫn ra "Low". Nay đếm hàm thêm, sửa, xoá cộng mọi thứ phụ thuộc vào chúng; không phân tích được hoặc có thể đếm sót thì ghi "Unknown" kèm lý do. Trên PR đã có: #183 Low → High, #176 Low → Medium or higher, #175 và #177 Low → Unknown. Review gate 3 vòng: 72% → 83% → 95%, SHIPIT + NOTE.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">24/12/2026 · STACK-103</div>
+      <div class="tl-content"><strong>CBM nối được hàm Python truyền đi như giá trị</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/186" target="_blank">PR #186</a>, ✅ merged 24/12): <code>Depends(get_db)</code>, <code>on_click=save</code>, <code>tools=[get_weather]</code>. Trên 12 gói Python thật, hàm "chưa biết" giảm từ 4.632 xuống 4.091. Bản đầu tìm cả nơi đọc bảng hàm nhưng bỏ sót và im lặng ở 57/216 mẫu, nên đã bỏ: CBM chỉ dòng cất hàm và cảnh báo danh sách có thể thiếu.</div>
     </div>
     <div class="tl-item">
       <div class="tl-date">24/12/2026 · Parser</div>

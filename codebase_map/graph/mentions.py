@@ -42,6 +42,7 @@ UNREADABLE = "unreadable"  # cannot be opened or decoded
 TOO_LARGE = "too_large"  # listed, but not searched for names
 
 _PYTHON = (".py",)
+_MODULES = (".py", ".pyi", ".pyx")  # what `import` may find
 _SCRIPT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 _MARKUP = HTML_EXTENSIONS + (".vue", ".svelte", ".astro", ".mdx", ".ejs", ".hbs")
 _MARKUP += (".jinja", ".j2", ".twig", ".erb", ".cshtml", ".razor", ".handlebars")
@@ -84,6 +85,13 @@ class SourceText:
     # names of calls on an object, in top-level code, that have no edge
     missed: set[str] = field(default_factory=set)
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-103: (line, column, word) of each name with an edge of its own; the
+    # (function name, line) from where a function goes on to an unknown place, also
+    # under another name; and the names of the functions that top-level code hands
+    # on, for such an edge explains no other place
+    linked: set[tuple[int, int, str]] = field(default_factory=set)
+    open: set[tuple[str, int]] = field(default_factory=set)
+    handed: set[str] = field(default_factory=set)
     page: bool = False  # part of an HTML page CBM read
 
 
@@ -92,13 +100,14 @@ class SourceText:
 # ─────────────────────────────────────────────────────────────────────
 def find_unread(
     config: Config, read: dict[str, dict[str, Any]], failures: dict[str, str]
-) -> tuple[dict[str, dict[str, str]], list[SourceText]]:
-    """Return ``({path: {reason, hash}}, texts)`` for code CBM did not read.
+) -> tuple[dict[str, dict[str, str]], list[SourceText], set[str]]:
+    """Return ``({path: {reason, hash}}, texts, words)`` for code CBM did not read.
 
     ``read`` holds the files the parsers were given, ``failures`` those they
     could not parse. ``exclude`` and ``exclude_dirs`` of the config apply, and so do
     the usual dependency and build folders, hidden folders and CBM's own output
-    folder. A file that is too large keeps its entry but has no text.
+    folder. A file that is too large keeps its entry but has no text. ``words`` are
+    those that names of Python modules in the project have, also of excluded ones.
     """
     unread = {
         path: {"reason": reason, "hash": read[path]["hash"]}
@@ -106,7 +115,8 @@ def find_unread(
     }
     texts: list[SourceText] = []
     closed: list[str] = []  # folders that may not be listed
-    for path, full in _code_files(config, closed):
+    words: set[str] = set()
+    for path, full in _code_files(config, closed, words):
         if path in read:
             continue
         if path.endswith(_PYTHON + _SCRIPT + HTML_EXTENSIONS):
@@ -137,13 +147,17 @@ def find_unread(
         texts.append(SourceText(path, text, parsed=False))
     for path in closed:
         unread[path] = {"reason": UNREADABLE, "hash": ""}
-    return dict(sorted(unread.items())), texts
+    return dict(sorted(unread.items())), texts, words
 
 
-def _code_files(config: Config, closed: list[str]) -> Iterator[tuple[str, str]]:
+def _code_files(
+    config: Config, closed: list[str], words: set[str]
+) -> Iterator[tuple[str, str]]:
     """Every code file under the project root that the config does not exclude.
 
-    Folders that cannot be opened are added to ``closed``.
+    Folders that cannot be opened are added to ``closed``, and the words of module
+    names to ``words``. Excluded folders are entered for these alone, but not the
+    folders of dependencies and build output.
     """
     root = str(config.project_root)
     scopes = [
@@ -169,22 +183,39 @@ def _code_files(config: Config, closed: list[str]) -> Iterator[tuple[str, str]]:
             for rel, exclude, dirs in rules
         )
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-103: an excluded `common/events.py` is not a package from elsewhere
+    left_out: set[str] = set()  # excluded folders
+
     def note(error: OSError) -> None:
         folder = os.path.relpath(error.filename, root).replace(os.sep, "/")
-        closed.append(f"{folder}/")
+        words.update(folder.split("/"))
+        if folder not in left_out:
+            closed.append(f"{folder}/")
 
+    if os.path.exists(os.path.join(root, "__init__.py")):
+        words.add(os.path.basename(os.path.abspath(root)))
     for dirpath, dirnames, filenames in os.walk(root, onerror=note):
         folder = os.path.relpath(dirpath, root).replace(os.sep, "/")
         prefix = "" if folder == "." else f"{folder}/"
-        dirnames[:] = [
-            name
-            for name in sorted(dirnames)
-            if name not in _SKIP_DIRS
-            and not name.startswith(".")
-            and prefix + name != output
-            and not excluded(prefix + name, name)
-        ]
+        inside: list[str] = []
+        for name in sorted(dirnames):
+            if name.startswith("."):
+                continue
+            if name in _SKIP_DIRS or prefix + name == output:
+                words.add(name)
+                continue
+            if os.path.islink(os.path.join(dirpath, name)):
+                words.add(name)  # `os.walk` does not enter it
+            inside.append(name)
+            if folder in left_out or excluded(prefix + name, name):
+                left_out.add(prefix + name)
+        dirnames[:] = inside
         for name in filenames:
+            if name.endswith(_MODULES):
+                words.update((prefix + name[: name.rindex(".")]).split("/"))
+            if folder in left_out:
+                continue
             if not name.endswith(_CODE) or name.endswith(_SKIP_FILES):
                 continue
             if not excluded(prefix + name, ""):
@@ -356,6 +387,8 @@ def find_mentions(
     values: set[str] = set()
     for source in texts:
         in_file = _FileIndex(index, source)
+        for name, line in source.open:
+            found.setdefault(name, set()).add((0, source.path, line))
         for part in _parts(source):
             for name, line, weak, loose in _names_in(part, index, in_file, values):
                 if not loose and in_file.explains(name, line):
@@ -436,7 +469,7 @@ class _GraphIndex:
                     self.missed.setdefault(edge.source, set()).add(name)
                 elif name in self.names:
                     bare.setdefault(edge.source, set()).add(name)
-            elif edge.source != edge.target:
+            elif edge.source != edge.target and edge.metadata.get("via") != "value":
                 self.used.setdefault(edge.source, set()).add(target.name)
         # `App.save(); save()`: the edge to App.save says nothing about the other
         for source, names in bare.items():
@@ -463,6 +496,7 @@ class _FileIndex:
         self.definitions = {(node.name, node.line_start) for node in self.nodes}
         self._starts = [node.line_start for node in self.nodes]
         self._module_calls = index.module_calls.get(source.path, set())
+        self._module_calls = self._module_calls - source.handed
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
@@ -581,6 +615,9 @@ def _names_in(
             at = bisect_right(starts, start) - 1
             span = spans[at] if at >= 0 and start < spans[at].end() else None
             line = bisect_left(lines, start)
+            # HC-AI | ticket: FDD-TOOL-CODEMAP
+            if (line, start - lines[line - 1] - 1, name) in source.linked:
+                continue  # the builder put it in ``open`` when that is not all
             if name in modules and modules[name] not in values:
                 if _is_value(text, start, end, span, python):
                     if not in_file.rebinds(name, line):
