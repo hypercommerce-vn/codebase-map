@@ -475,7 +475,8 @@ class TestImpact:
         ),
         "import that leads nowhere": (
             "<script>\nfunction save() {}\nsave();\n</script>\n"
-            '<script type="module">\nimport { save } from "/x/api.js";\nsave();</script>'
+            '<script type="module">\nimport { save } from "/x/api.js";\n'
+            "save();</script>"
         ),
         "renamed import passed on": (
             "<script>\nfunction save() {}\nsave();\n</script>\n"
@@ -942,6 +943,38 @@ function save(a) {
         )
         assert _spans(graph) == {"index.html.save": (5, 7)}
         assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.save"]
+
+    def test_the_same_name_in_a_callback_of_another_script(self, project: Path) -> None:
+        """The function main finds stays; the code of the other one is kept."""
+        graph = _page(
+            project,
+            """<script>
+function lam() {
+  go();
+}
+function go() {}
+function stop() {}
+</script>
+<script>
+function start() {
+  run(() => {
+    const lam = function () {
+      const inner = () => stop();
+    };
+  });
+}
+</script>
+""",
+        )
+        assert _spans(graph)["index.html.lam"] == (2, 4)
+        assert graph.nodes["index.html.lam"].metadata["shares_name"]
+        assert graph.nodes["index.html.inner"].metadata["nested_in"] == (
+            "index.html.start"
+        )
+        assert _calls(graph) >= {
+            ("index.html.lam", "index.html.go"),
+            ("index.html.inner", "index.html.stop"),
+        }
 
     def test_values_in_a_minified_library(self, project: Path) -> None:
         """Its functions stay out of the graph, however they are written."""

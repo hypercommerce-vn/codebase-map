@@ -1139,6 +1139,9 @@ class TestFunctionsWrittenAsValues:
         "through this in a computed name": (
             "const App = {\n  f() {},\n  [event](k) { this[k](); },\n};"
         ),
+        "bound to a function from elsewhere": (
+            "const App = {\n  f() {},\n  go() { init.bind(this)(); },\n};\nApp.go();"
+        ),
         "copied to window": "const App = {\n  f() {},\n};\nwindow.App = App;",
         "made on window": "window.App = {\n  f() {},\n};",
     }
@@ -1190,15 +1193,73 @@ class TestFunctionsWrittenAsValues:
             3 if kind == "script" else 4,
         )
 
-    def test_a_plain_script_that_loads_amd_modules_shares_its_objects(
-        self, tmp_path
-    ) -> None:
-        load = "require(['x'], function () { App.boot(); });"
-        app = "const App = {\n  boot() {},\n  undo() {},\n};"
-        page = f"<script>\n{load}\n{app}\n</script>\n<script>App[k]()</script>\n"
+    # code that has the look of a module, in a script that shares all it declares
+    NO_MODULE = [
+        "require(['x'], function () { App.boot(); });",
+        "customElements.define('x-app', class extends HTMLElement {});",
+        "if (typeof exports === 'object') { boot(exports); }",
+        "if (typeof module !== 'undefined') module.exports = { boot };",
+        "import('./x.js').then(boot);",
+        "const menu = {\n  import: 1,\n  export: 2,\n};",
+        "const menu = {\n  import() {},\n  export() {},\n};",
+        "const menu = { exports: [boot] };",
+    ]
+    APP = "const App = {\n  boot() {},\n  undo() {},\n};\nfunction undone() {}\n"
+
+    @pytest.mark.parametrize("name", ["undo", "undone"])
+    @pytest.mark.parametrize("line", NO_MODULE)
+    def test_a_plain_script_shares_what_it_declares(self, tmp_path, line, name) -> None:
+        report = ask(tmp_path, {"app.js": f"{self.APP}{line}\n"}, name)
+        assert_not_reassuring(report)
+
+    @pytest.mark.parametrize("line", [*NO_MODULE, "require('x');", "define(boot);"])
+    def test_a_script_of_a_page_shares_its_objects(self, tmp_path, line) -> None:
+        page = f"<script>\n{self.APP}{line}\n</script>\n<script>App[k]()</script>\n"
         report = ask(tmp_path, {"index.html": page}, "undo")
         assert_not_reassuring(report)
         assert "object_shared" in codes(report)
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "tail", ["[used.mode]();", "[k]?.();", " || other;\nh.call(q);", "\n[k]();"]
+    )
+    def test_the_variable_is_not_the_object(self, tmp_path, kind, tail) -> None:
+        """One of the two runs, and nothing says which."""
+        code = f"const day = {{ f() {{}}, g() {{}} }}{tail}"
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize(
+        "tail", [".bind(q)();", " || q;\nq(1);", "\n[1].forEach(q);", "`x`;", ".name;"]
+    )
+    def test_the_variable_is_not_the_function(self, tmp_path, kind, tail) -> None:
+        code = f"const f = function () {{ used(); }}{tail}"
+        assert_not_reassuring(self._ask(tmp_path, kind, code, "f"))
+
+    # the first function is the one `main` finds, or the outermost
+    SAME_NAME = {
+        "in a callback": (
+            "export function f(x) {\n  used(x);\n}\n"
+            "other(() => {\n  const f = function () {};\n});"
+        ),
+        "both values": (
+            "export const f = function (x) {\n  used(x);\n};\n"
+            "other(() => {\n  const f = function () {};\n});"
+        ),
+        "on window": (
+            "other(() => {\n  function f() {}\n});\nwindow.f = function () {};"
+        ),
+    }
+
+    @pytest.mark.parametrize("kind", ["script", "page"])
+    @pytest.mark.parametrize("case", SAME_NAME)
+    def test_another_function_of_the_same_name(self, tmp_path, kind, case) -> None:
+        report = self._ask(tmp_path, kind, self.SAME_NAME[case], "f")
+        assert_not_reassuring(report)
+        assert "shares_name" in codes(report)
+        [match] = report.matches
+        line = (4 if case == "on window" else 3) + (kind == "page")
+        assert match.node.line_start == line
 
     @pytest.mark.parametrize("kind", ["script", "page"])
     def test_this_of_an_arrow_function_may_be_anything(self, tmp_path, kind) -> None:

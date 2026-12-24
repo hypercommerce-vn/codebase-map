@@ -15,9 +15,6 @@ import re
 from bisect import bisect_left
 from typing import Iterator, NamedTuple
 
-# What follows the ")" that closes an arrow function's parameter list
-ARROW_TAIL = re.compile(r"\s*(?::\s*[^=]+?)?\s*=>")
-
 # A line ending with one of these continues on the next line.
 _CONTINUATION_ENDINGS = ("=>", "(", "[", "{", ",", "+", "-", "*", "/", "&", "|", "?")
 _CONTINUATION_ENDINGS += (":", "=", ".")
@@ -49,9 +46,10 @@ _SHORT_METHOD = re.compile(
     r"(?:async\b\s*)?\*?\s*(?:(?:get|(?P<setter>set))\s+)?"
     rf"(?P<name>{_NAME})\s*{_TYPE_PARAMETERS}\("
 )
-# `function () { ... }()` and `function f() {}.name` are not functions;
-# `function () { ... }.bind(this)` is one
-_INVOKED = re.compile(r"\s*(?:\(|\.(?!\s*bind\b))")
+# `function () { ... }()` is not a function and `{ a() {}, b() {} }[name]` is not
+# an object, but `function () { ... }.bind(this)` is still a function
+_BIND = re.compile(r"\s*\.\s*bind\s*\(")
+_GOES_ON = re.compile(r"\s*(?:[\[.(`?|&*/%^<>=]|\+(?!\+)|-(?!-)|(?:in|instanceof)\b)")
 _SPACE = re.compile(r"\s*")
 # A "{" after one of these belongs to a return type, not to the function body
 _TYPE_AHEAD = re.compile(r"(?:[:|&<,(\[?]|=>|\b(?:is|extends|keyof|readonly))\s*\Z")
@@ -76,6 +74,7 @@ class FunctionValue(NamedTuple):
     name: str
     owner: str  # "App" for a method of `const App = { ... }`, else ""
     on_window: bool
+    depth: int  # open braces around the statement
     start: int
     body: int  # after the "(" of the parameters, or after the arrow of `x => ...`
     end: int
@@ -104,19 +103,23 @@ def function_values(code: str) -> list[FunctionValue]:
         return []
     reader = _Reader(code)
     values: list[FunctionValue] = []
+    depth = position = 0
     for match in matches:
+        depth += code.count("{", position, match.start())
+        depth -= code.count("}", position, match.start())
+        position = match.start()
         name = match["name"]
         on_window = match["window"] is not None
         if code.startswith("{", match.end()):
             for method in reader.object_methods(name, match.end()):
-                values.append(method._replace(on_window=on_window))
+                values.append(method._replace(on_window=on_window, depth=depth))
             continue
         if not on_window and not _FUNCTION_VALUE.match(code, match.end()):
             continue
         span = reader.function_span(match.end(), in_object=False)
         if span:
             start = match.start("target")
-            values.append(FunctionValue(name, "", on_window, start, *span))
+            values.append(FunctionValue(name, "", on_window, depth, start, *span))
     return sorted(values, key=lambda value: value.start)
 
 
@@ -292,6 +295,8 @@ class _Reader:
         if not self.is_closed(opening):
             return  # broken code: where a function ends cannot be told
         object_span = (opening, self._after[opening])
+        if _GOES_ON.match(code, object_span[1]):
+            return
         position = opening
         while position < len(code) and code[position] in "{,":
             start = position = self._skip_space(position + 1)
@@ -307,7 +312,7 @@ class _Reader:
             if found and span:
                 is_setter = method is not None and method["setter"] is not None
                 yield FunctionValue(
-                    found["name"], owner, False, start, *span, is_setter, object_span
+                    found["name"], owner, False, 0, start, *span, is_setter, object_span
                 )
                 position = span[1]
             position = self.closing(position, ",")
@@ -320,7 +325,11 @@ class _Reader:
         head = _FUNCTION_VALUE.match(code, start)
         if head:
             end = self._block_end(head.end())
-            if end < 0 or _INVOKED.match(code, end):
+            if end < 0:
+                return None
+            bind = _BIND.match(code, end)
+            value_end = self.closing(bind.end()) + 1 if bind else end
+            if _GOES_ON.match(code, value_end):
                 return None
             return head.end(), end, False
         head = _ARROW_VALUE.match(code, start)
@@ -328,10 +337,9 @@ class _Reader:
             return None
         arrow = head.end()
         if head["params"]:
-            tail = ARROW_TAIL.match(code, self.closing(head.end()) + 1)
-            if not tail:
+            arrow = self._arrow_end(self.closing(head.end()) + 1)
+            if arrow < 0:
                 return None
-            arrow = tail.end()
         first = self._skip_space(arrow)
         if code.startswith("{", first):
             if not self.is_closed(first):
@@ -344,6 +352,16 @@ class _Reader:
         while end > arrow and code[end - 1 : end].isspace():
             end -= 1
         return head.end(), min(end, len(code)), True
+
+    def _arrow_end(self, position: int) -> int:
+        """After the "=>" that follows ")" or a return type, `): T =>`, else -1."""
+        code = self._code
+        arrow = start = self._skip_space(position)
+        if code.startswith(":", start):
+            arrow = code.find("=", start)
+            if not code[start + 1 : max(arrow, 0)].strip():
+                return -1
+        return arrow + 2 if arrow >= 0 and code.startswith("=>", arrow) else -1
 
     def _block_end(self, params: int) -> int:
         """Where the body ends of the function whose parameters start at ``params``.

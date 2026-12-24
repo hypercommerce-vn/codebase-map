@@ -171,4 +171,4 @@ class TestSidebarTree:
             + f"\nconsole.log(JSON.stringify({json.dumps(nodes)}.map(standaloneName)));"
         )
         assert _run_node(script) == ["Cart.save", "run"]
-        assert '<span class="node-name">${standaloneName(n)}</span>' in html
+        assert ' title="${n.id}">${standaloneName(n)}</span>' in html

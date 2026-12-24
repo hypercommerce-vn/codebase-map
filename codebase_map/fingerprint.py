@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import textwrap
+from bisect import bisect_left, bisect_right
 from typing import Iterable, Sequence
 
 HASH_LENGTH = 16
@@ -81,13 +82,11 @@ def exclusive_hashes(
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # A minified line can hold thousands of functions, all with the same range
     distinct = sorted(set(ranges))
+    starts = [start for start, _ in distinct]
     hashes: dict[tuple[int, int], str] = {}
     for start, end in distinct:
-        holes = [
-            other
-            for other in distinct
-            if other != (start, end) and start <= other[0] and other[1] <= end
-        ]
+        inside = distinct[bisect_left(starts, start) : bisect_right(starts, end)]
+        holes = [other for other in inside if other != (start, end) and other[1] <= end]
         hashes[start, end] = lines_hash_excluding(lines, start, end, holes, keep_indent)
     return [hashes[start, end] for start, end in ranges]
 

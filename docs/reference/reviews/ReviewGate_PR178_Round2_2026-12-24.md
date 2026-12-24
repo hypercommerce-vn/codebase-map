@@ -28,7 +28,7 @@
 | 6 | nhỏ | Chỗ đã nối vẫn nằm trong danh sách "chưa nối được" khi trùng tên (có sẵn) |
 | 7 | nhỏ | `init.bind(this)` luôn được coi là vô hại |
 | 8 | nhỏ | Template literal lồng nhau có ngoặc lẻ ở hai hàm liền nhau (có sẵn) |
-| 9 | nhỏ | Một dòng 89 ký tự trong tệp test (có sẵn, CI không lint `tests/`) |
+| 9 | nhỏ | Một dòng 89 ký tự trong tệp test (CI không lint `tests/`) |
 
 ## Designer: 97/100 (A 25 · B 23 · C 20 · D 19 · E 10)
 
@@ -42,4 +42,4 @@ Có sẵn trên `main`: thanh công cụ đè chú giải ở bề rộng 1.024 
 
 ## Verdict
 
-**89 × 0,6 + 97 × 0,4 = 92,2%, còn ba lỗi chặn → sửa rồi review vòng 3.** Cả ba đã chạy lại và xác nhận. Sửa 1–5, 7 của CTO và 1, 3 của Designer.
+**89 × 0,6 + 97 × 0,4 = 92,2%, còn ba lỗi chặn → sửa rồi review vòng 3.** Cả ba đã chạy lại và xác nhận. Sửa 1–5, 7, 9 của CTO và 1, 3 của Designer.

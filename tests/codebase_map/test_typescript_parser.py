@@ -520,6 +520,7 @@ def _functions(
     path.write_text(source, encoding="utf-8")
     nodes, edges = TypeScriptParser().parse_file(path, "", Path("app.ts"))
     assert not any("receiver" in edge.metadata for edge in edges)
+    assert not any("rank" in node.metadata for node in nodes)
     spans = {node.id: _span(node) for node in nodes}
     assert len(spans) == len(nodes)
     return spans, _calls(edges)
@@ -858,8 +859,10 @@ class TestWhereAValueEnds:
             "\n".join(f"const a{i} = {{ f: ( ," for i in range(3000)),
             "const I = {\n" + "  n: <svg w='1'><path d='M1'/></svg>,\n" * 3000 + "};",
             "const s = {\n" + "  n: a < b, m: get<A, " * 3000 + "\n};",
+            "\n".join(f"const o{i} = {{\n  a() {{}},\n}};" for i in range(6000)),
+            "const D = { a: (x) :" + " " * 20000 + "y, b(){} };",
         ],
-        ids=["one line", "never closed", "icons", "less than"],
+        ids=["one line", "never closed", "icons", "less than", "objects", "spaces"],
     )
     def test_time_grows_with_the_size_only(self, tmp_path: Path, code: str) -> None:
         """Each took 4 to 17 seconds when every method was searched on its own."""
@@ -887,6 +890,40 @@ class TestWhichFunctionIsMeant:
         first = 2 if case == "in a function of its own" else 1
         assert spans == {"app.save": (first, code.count("\n") + 1)}
         assert calls == {("app.save", "go"), ("app", "save")}
+
+    @pytest.mark.parametrize("last", ["inner", "outer"])
+    def test_the_outer_object_comes_first(self, tmp_path: Path, last: str) -> None:
+        outer = "const App = {\n  save() { go(); },\n};\n"
+        inner = "run(() => {\n  const App = {\n    save() { stop(); },\n  };\n});\n"
+        code = outer + inner if last == "inner" else inner + outer
+        spans, calls = _functions(tmp_path, code)
+        line = 2 if last == "inner" else 7
+        assert spans == {"app.App.save": (line, line)}
+        assert {("app.App.save", "go"), ("app", "stop")} <= calls
+
+    def test_a_value_in_brackets_is_no_function(self, tmp_path: Path) -> None:
+        spans, _ = _functions(
+            tmp_path,
+            "run(() => {\n  const check = (0, is.a)(b) ? c : d;\n});\n"
+            "const check = function () {};\n",
+        )
+        assert spans == {"app.check": (4, 4)}
+
+    def test_a_multi_line_arrow_function_comes_first(self, tmp_path: Path) -> None:
+        spans, _ = _functions(
+            tmp_path,
+            "const load = (\n  a,\n) => {\n  go();\n};\n"
+            "run(() => {\n  const load = function () {};\n});\n",
+        )
+        assert spans == {"app.load": (1, 5)}
+
+    def test_a_class_keeps_its_methods(self, tmp_path: Path) -> None:
+        spans, _ = _functions(
+            tmp_path,
+            "class App {\n  save() {\n  }\n}\nrun(() => {\n"
+            "  const App = { save() {} };\n});\n",
+        )
+        assert spans == {"app.App": (1, 4), "app.App.save": (2, 3)}
 
     def test_a_wrapper_object_on_window(self, tmp_path: Path) -> None:
         spans, calls = _functions(

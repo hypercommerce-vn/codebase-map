@@ -507,6 +507,12 @@ class ImpactAnalyzer:
                 "script may call it without any call in the code."
             )
             reasons.append(Reason("on_window", message))
+        if "shares_name" in node.metadata:
+            message = (
+                f"Another function of this file is called '{node.name}' too and is "
+                "not in the map, so what is known here may be about the other one."
+            )
+            reasons.append(Reason("shares_name", message))
         if "object_shared" in node.metadata:
             message = (
                 f"'{node.name}' is in the object '{node.metadata['object']}', which "

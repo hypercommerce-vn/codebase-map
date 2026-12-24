@@ -29,7 +29,6 @@ from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 from codebase_map.parsers.base import BaseParser, decode_source
 from codebase_map.parsers.function_values import (
-    ARROW_TAIL,
     FunctionValue,
     expression_ends,
     function_values,
@@ -62,11 +61,22 @@ _ARROW_OPEN = re.compile(
     r"^\s*(?:export\s+)?(?:const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)\s*"
     r"(?::\s*[^=]+)?=\s*(?:async\s+)?(?:<[^>(]*>\s*)?\("
 )
+# What follows the ")" that closes an arrow function's parameter list
+_ARROW_TAIL = re.compile(r"\s*(?::\s*[^=]+?)?\s*=>")
+
 # class Foo  /  export class Foo  /  export default class Foo extends Bar
 _CLASS_DECL = re.compile(
     r"^\s*(?:export\s+(?:default\s+)?)?(?:abstract\s+)?class\s+"
     r"(?P<name>[A-Za-z_$][\w$]*)"
     r"(?:\s+extends\s+(?P<base>[A-Za-z_$][\w$.]*))?"
+)
+
+# A line that may declare one of these, with the name it declares
+_DECLARATION = re.compile(
+    r"^[ \t]*(?:export\s+(?:default\s+)?)?(?:async\s+|abstract\s+)?"
+    r"(?:(?:function\b\s*\*?|class\b|const\b|let\b|var\b)\s*)"
+    r"(?P<name>[A-Za-z_$][\w$]*)[^\n]*",
+    re.MULTILINE,
 )
 
 # Method inside class body: foo(...) {   /   async foo(...) {   /   private foo(...) :
@@ -103,18 +113,29 @@ _EXPORT_LIST = re.compile(
 # STACK-102: `this[name]()` can call any method of the class
 _CALL_BY_NAME = re.compile(r"\bthis\[(?![\"'] *[\"']\])[^\]\n]+\]\s*(?:\?\.)?\(")
 # The same for an object: `this[name]`, `Object.values(this)`, `const self = this`.
-# `this.save` names the method, and `.bind(this)` gives nothing away.
-_THIS_AS_VALUE = re.compile(r"(?<!\bbind\()\bthis\b(?!\s*\??\.\s*[A-Za-z_$])")
+# `this.save` names the method. Binding a method of the object, or a function
+# written there, gives nothing away; `init.bind(this)` gives it all to init.
+_THIS_AS_VALUE = re.compile(r"\bthis\b(?!\s*\??\.\s*[A-Za-z_$])")
+_BOUND_TO_THIS = re.compile(r"(?:\bthis\s*\.\s*[\w$]+|\})\s*\.\s*bind\(\s*this\b")
 _EXPORTED_VARIABLE = re.compile(
     r"^[ \t]*export\s+(?:const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)", re.MULTILINE
 )
+# `App` as in `register(App)` or `{ ...App }`, but not `App.save`
+_VARIABLE_USED_WHOLE = re.compile(
+    r"(?:(?<![\w$.])|(?<=\.\.\.))(?P<name>[A-Za-z_$][\w$]*)(?![\w$])"
+    r"(?!\s*\??\.\s*[A-Za-z_$])"
+)
 _VARIABLE_KEYWORD = re.compile(r"\b(?:const|let|var)\s+$")
 # STACK-102: what makes a file a module; without it its functions are global.
-# `require(["x"], function () { ... })` loads AMD modules from a plain script.
-_MODULE_SYNTAX = re.compile(
-    r"^[ \t]*(?:import|export)\b|\bexports\b|\brequire\((?!\s*\[)|\bdefine\(",
-    re.MULTILINE,
+# `require(["x"], function () { ... })` loads AMD modules from a plain script, and
+# `customElements.define()` has nothing to do with modules. A file that asks for
+# `typeof module` or `typeof define` is made to run as a plain script as well.
+# `export` and `import` can also be names of properties and methods.
+ES_MODULE = re.compile(r"^[ \t]*(?:import|export)\b\s*[\w$*{\"'@]", re.MULTILINE)
+_COMMON_JS = re.compile(
+    r"(?<![\w$.])(?:(?:module\.)?exports\b(?!\s*[:(])|require\((?!\s*\[)|define\()"
 )
+_ALSO_A_SCRIPT = re.compile(r"\btypeof\s+(?:module|exports|require|define)\b")
 # VIBE-103: a top-level declaration that exists only for the type checker
 _TYPE_DECL = re.compile(
     r"^(?:export\s+)?(?:declare\s+\S|type\s+[A-Za-z_$]|interface\s+[A-Za-z_$])"
@@ -356,6 +377,12 @@ class _CodeLines:
         return -1
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _rank(value: FunctionValue) -> tuple[bool, int]:
+    """The lowest of several functions with one name is the one to show."""
+    return value.on_window, value.depth
+
+
 class _OpenFunction:
     """A function whose end has not been seen yet."""
 
@@ -496,9 +523,8 @@ class TypeScriptParser(BaseParser):
         code_lines = [code for code, _ in cleaned]
         importer = file_path.as_posix()
         edges: list[Edge] = self._import_edges(lines, code_lines, rel_module, importer)
-        values = self._without_wrappers(
-            function_values("\n".join(code_lines)), code_lines
-        )
+        code = "\n".join(code_lines)
+        values, left_out = self._one_of_each_name(function_values(code), code)
         parts = segments(cleaned, values)
         part_offsets = [part.offset for part in parts]
         names_on_line: dict[int, dict[str, list[int]]] = {}
@@ -589,6 +615,7 @@ class TypeScriptParser(BaseParser):
                 fnode.metadata["object_shared"] = True
             if value.owner and value.is_arrow:
                 fnode.metadata["is_arrow"] = True
+            fnode.metadata["rank"] = _rank(value)
             link_to_outer_function(fnode)
             last = bisect_left(part_offsets, value.end) - 1
             fnode.line_end = parts[last].line_number
@@ -692,7 +719,7 @@ class TypeScriptParser(BaseParser):
                 else:
                     pending_arrow = None
                     rest = line[closing + 1 :]
-                    tail_match = ARROW_TAIL.match(rest)
+                    tail_match = _ARROW_TAIL.match(rest)
                     if tail_match:
                         declare_function(
                             name,
@@ -836,6 +863,8 @@ class TypeScriptParser(BaseParser):
             node.line_end = node.line_end or node.line_start
             if node.name in default_names and not node.parent_class:
                 node.metadata["export_default"] = True
+            if node.id.removeprefix(f"{rel_module}.") in left_out:
+                node.metadata["shares_name"] = True
         self._mark_exported(nodes, code_lines)
         spans: dict[str, set[tuple[int, int]]] = {}
         for value in values:
@@ -851,28 +880,43 @@ class TypeScriptParser(BaseParser):
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     @staticmethod
-    def _without_wrappers(
-        values: list[FunctionValue], code_lines: list[str]
-    ) -> list[FunctionValue]:
-        """Leave out `window.save = () => save()` when the file has a `save`.
+    def _one_of_each_name(
+        values: list[FunctionValue], code: str
+    ) -> tuple[list[FunctionValue], set[str]]:
+        """The function values that get a node, and the names of the others.
 
-        Both would get the same id, and the wrapper would take the place of the
-        function people mean. Its calls count as made by the file.
+        Two functions of the same name would have the same id, and the last one
+        would hide the other. A function the line rules find comes first, as in
+        `function save() {}` with `window.save = () => save()` below it; then the
+        one with the fewest braces around it. The code of the others counts as
+        part of what is around them.
         """
-        if not any(value.on_window for value in values):
-            return values
-        declared = {(v.owner, v.name) for v in values if not v.on_window}
-        for line in code_lines:
-            for rule in (_FUNC_DECL, _ARROW_CONST, _ARROW_OPEN, _CLASS_DECL):
-                if found := rule.match(line):
-                    declared.add(("", found["name"]))
-                    break
-        return [
-            value
-            for value in values
-            if not value.on_window
-            or not {(value.owner, value.name), ("", value.owner)} & declared
-        ]
+        names = {value.owner or value.name for value in values}
+        taken: set[str] = set()  # by a function or class of the line rules
+        classes: set[str] = set()
+        for match in _DECLARATION.finditer(code) if names else ():
+            if match["name"] in names:
+                line = match[0]
+                if _CLASS_DECL.match(line):
+                    classes.add(match["name"])
+                is_open = line.count("(") > line.count(")")
+                if any(
+                    rule.match(line) for rule in (_FUNC_DECL, _ARROW_CONST, _CLASS_DECL)
+                ) or (is_open and _ARROW_OPEN.match(line)):
+                    taken.add(match["name"])
+        best: dict[tuple[str, str], tuple[bool, int]] = {}
+        for value in values:
+            key = (value.owner, value.name)
+            best[key] = min(best.get(key, _rank(value)), _rank(value))
+        kept: list[FunctionValue] = []
+        left_out: set[str] = set()
+        for value in values:
+            is_taken = value.owner in classes if value.owner else value.name in taken
+            if is_taken or _rank(value) > best[value.owner, value.name]:
+                left_out.add(f"{value.owner}.{value.name}".lstrip("."))
+            else:
+                kept.append(value)
+        return kept, left_out
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     def _link_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
@@ -908,6 +952,8 @@ class TypeScriptParser(BaseParser):
             home = method.metadata.get("nested_in")
             return not home or any(node.id == home for node in around(caller))
 
+        for node in nodes:
+            node.metadata.pop("rank", None)
         for edge in edges:
             receiver = edge.metadata.pop("receiver", "")
             if not receiver or not owners:
@@ -924,8 +970,13 @@ class TypeScriptParser(BaseParser):
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # STACK-102: an exported function can be used by something outside the
     # files CBM reads (a framework, a URL), so the graph records which ones are.
-    @staticmethod
-    def _mark_exported(nodes: list[Node], code_lines: list[str]) -> None:
+    def _is_plain_script(self, code: str) -> bool:
+        """True when what the file declares at its top level is global."""
+        if ES_MODULE.search(code):
+            return False
+        return not _COMMON_JS.search(code) or bool(_ALSO_A_SCRIPT.search(code))
+
+    def _mark_exported(self, nodes: list[Node], code_lines: list[str]) -> None:
         """Set ``metadata["exported"]`` on what the file exports by name.
 
         A plain script exports nothing and shares everything: a page, or the host
@@ -933,7 +984,7 @@ class TypeScriptParser(BaseParser):
         `module.exports = name` is the default export of a CommonJS file.
         """
         code = "\n".join(code_lines)
-        is_script = not _MODULE_SYNTAX.search(code)
+        is_script = self._is_plain_script(code)
         listed: set[str] = set()
         whole = ""
         for match in _EXPORT_LIST.finditer(code):
@@ -988,22 +1039,23 @@ class TypeScriptParser(BaseParser):
             name: " ".join(self._as_written(code[start:end]) for start, end in places)
             for name, places in spans.items()
         }
-        shared = {name for name, text in objects.items() if _THIS_AS_VALUE.search(text)}
+        shared = {
+            name
+            for name, text in objects.items()
+            if _THIS_AS_VALUE.search(_BOUND_TO_THIS.sub("", text))
+        }
         code = self._as_written(code)
         shared.update(match["name"] for match in _EXPORTED_VARIABLE.finditer(code))
         shared |= exported
         for match in _EXPORT_LIST.finditer(code):
             shared.update(_IDENTIFIER.findall(match["list"] or match["one"]))
-        names = "|".join(map(re.escape, methods))
-        for match in re.finditer(
-            rf"(?:(?<![\w$.])|(?<=\.\.\.))(?P<name>{names})(?![\w$])"
-            r"(?!\s*\??\.\s*[A-Za-z_$])",
-            code,
-        ):
+        for match in _VARIABLE_USED_WHOLE.finditer(code):
+            if match["name"] not in methods or match["name"] in shared:
+                continue
             before = code[max(0, match.start() - 16) : match.start()]
             if not _VARIABLE_KEYWORD.search(before):
                 shared.add(match["name"])
-        is_script = not _MODULE_SYNTAX.search(code)
+        is_script = self._is_plain_script(code)
         for name, held in methods.items():
             for node in held:
                 if is_script or name in shared:

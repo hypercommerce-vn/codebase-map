@@ -18,7 +18,11 @@ from pathlib import Path
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node
-from codebase_map.parsers.typescript_parser import _CALL_BLOCKLIST, TypeScriptParser
+from codebase_map.parsers.typescript_parser import (
+    _CALL_BLOCKLIST,
+    ES_MODULE,
+    TypeScriptParser,
+)
 
 # The builder matches extensions case-sensitively; Windows tools write .HTM
 HTML_EXTENSIONS = (".html", ".htm", ".HTML", ".HTM")
@@ -142,7 +146,7 @@ class HtmlParser(TypeScriptParser):
             code_line = first_line + body.count("\n")
             padded = "\n" * (first_line - 1) + _prepare(body)
             parsed.append(super()._parse_source(padded, file_path, base_module))
-        self._leave_out_wrappers(parsed, file_path, base_module)
+        self._one_of_each_id(parsed, file_path, base_module)
         for found in parsed:
             for node in found[0]:
                 if _MINIFIED_SUFFIX in node.id:
@@ -169,31 +173,53 @@ class HtmlParser(TypeScriptParser):
         # The builder follows imports to their file, before the page's functions
         return nodes, imported + self._link_page_calls(nodes, edges)
 
-    def _leave_out_wrappers(
+    def _one_of_each_id(
         self,
         parsed: list[tuple[list[Node], list[Edge]]],
         file_path: Path,
         base_module: str,
     ) -> None:
-        """`window.save = () => save()` of one script, when another has `save`.
-
-        Within one script the TS/JS parser does it (``_without_wrappers``).
-        """
-        everyone = [node for nodes, _ in parsed for node in nodes]
-        declared = {n.id for n in everyone if n.metadata.get("object") != "window"}
+        """The rule of ``_one_of_each_name`` for functions of different scripts."""
+        first = (False, -1)  # found by the line rules
+        best: dict[str, tuple[bool, int]] = {}
+        for nodes, _ in parsed:
+            for node in nodes:
+                rank = node.metadata.get("rank", first)
+                best[node.id] = min(best.get(node.id, rank), rank)
+        left_out: dict[str, str] = {}  # of all scripts
         for nodes, edges in parsed:
-            wrappers = {
-                node.id
+            others = {
+                node.id: node.metadata.get("nested_in", "")
                 for node in nodes
-                if node.metadata.get("object") == "window" and node.id in declared
+                if node.metadata.get("rank", first) > best[node.id]
             }
-            if not wrappers:
+            if not others:
                 continue
-            nodes[:] = [node for node in nodes if node.id not in wrappers]
-            for edge in edges:
-                if edge.source in wrappers:
-                    edge.source = self._module_id(file_path, base_module)
-                    edge.metadata["module_level"] = file_path.as_posix()
+            left_out.update(others)
+            nodes[:] = [node for node in nodes if node.id not in others]
+            for node in nodes:
+                outer = node.metadata.get("nested_in")
+                if outer in others:
+                    del node.metadata["nested_in"]
+                    if others[outer]:
+                        node.metadata["nested_in"] = others[outer]
+            for edge in list(edges):
+                is_nesting = edge.metadata.get("via") == "nested"
+                if is_nesting and (edge.target in others or edge.source in others):
+                    edges.remove(edge)
+                elif edge.source in others:
+                    edge.source = others[edge.source]
+                    if not edge.source:
+                        edge.source = self._module_id(file_path, base_module)
+                        edge.metadata["module_level"] = file_path.as_posix()
+        for nodes, _ in parsed:
+            for node in nodes:
+                if node.id in left_out:
+                    node.metadata["shares_name"] = True
+
+    def _is_plain_script(self, code: str) -> bool:
+        """`require(` and `define(` do not make a module of a `<script>`."""
+        return not ES_MODULE.search(code)
 
     def non_runtime_ranges(self, lines: list[str]) -> list[tuple[int, int]]:
         """Imports of the page's scripts; its markup counts as runtime code.
