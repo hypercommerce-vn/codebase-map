@@ -11,6 +11,9 @@ tests compare the two on every sample app.
 
 Nothing here tells a type from a value: the `Row` of `run(row: Row) {` has no edge
 and is reported like any other name. A guess that is wrong hides a use.
+
+``read_templates`` does the same for template literals: the parser says which parts of
+them are text and strings, and which are code.
 """
 
 from __future__ import annotations
@@ -26,7 +29,12 @@ from codebase_map.parsers.typescript_parser import (
     _CLASS_DECL,
     _DECORATOR,
     TypeScriptParser,
+    _CodeLines,
 )
+
+INNER = "\0"  # stands for a "`" in the text of ``read_templates``
+_BACKTICK = re.compile(r"(?<!\\)((?:\\\\)*)`")  # not the escaped one of `\``
+Part = tuple[int, int, bool]  # start, end, and whether it is a string in `${...}`
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -87,6 +95,14 @@ class _Reading(TypeScriptParser):
 
     def _mark_exported(self, nodes: list[Node], code_lines: list[str]) -> None:
         nodes.clear()  # no fingerprints
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _extract_fdd(self, lines: list[str]) -> dict[int, str]:
+        """No ticket numbers: the search for them is slow in a long line of data.
+
+        A page is read here with all of it, for example an image in base64.
+        """
+        return {}
 
 
 class ScriptText:
@@ -187,3 +203,70 @@ class ScriptText:
         In `const App = { send: save, save: () => 2 }` only the second `save` is one.
         """
         return self._names.get((line, name), set())
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class _TemplateReader(_CodeLines):
+    """Reads the lines of a file and notes what in its template literals is no code.
+
+    A comment is not noted: in JSX, `<p>// {save()}</p>`, it may be none.
+    """
+
+    def __init__(self, nested: bool = True) -> None:
+        super().__init__(nested)
+        self.parts: list[Part] = []
+        self._offset = 0  # of the line
+
+    def clean(self, line: str) -> tuple[str, str]:
+        cleaned = super().clean(line)
+        self._offset += len(line) + 1
+        return cleaned
+
+    def _template_step(self, line: str, index: int) -> int:
+        in_text = not self.templates[-1]
+        stop = super()._template_step(line, index)
+        start, end = self._offset + index, self._offset + stop
+        if in_text:
+            start -= 1  # with the "`", the "}" or the line break before it
+            if self.parts and self.parts[-1][1] > start:  # it goes on
+                start = self.parts.pop()[0]
+            self.parts.append((start, end, False))
+        elif line[index] in "\"'" and stop > index + 1:
+            self.parts.append((start, end, True))
+        return stop
+
+
+def read_templates(text: str) -> tuple[str, dict[tuple[int, int], list[Part]]]:
+    """What the parser makes of the template literals in a script.
+
+    The first is ``text`` with ``INNER`` for each "`" that is inside a literal, so
+    that a search which pairs each of the others with the next finds the whole of a
+    literal. The second has the parts of each literal that are text or a string, by
+    where it starts and ends. It is empty when the parser lost its way in the file.
+    """
+    if "${" not in text:
+        return text, {}
+    lines = text.split("\n")
+    reader, cleaned = _TemplateReader.read_all(lines)
+    ends: list[int] = []  # each "`" that starts or ends a literal
+    offset = 0
+    for number, (code, calls) in enumerate(cleaned):
+        # only ``calls`` shows the inside of a literal; both stop at a comment
+        marks = {mark.end() for mark in _BACKTICK.finditer(calls)}
+        inner = {end for end in marks if code[end - 1] == " "}
+        ends += (offset + end for end in sorted(marks - inner))
+        offset += len(lines[number]) + 1
+        if inner:
+            lines[number] = _BACKTICK.sub(
+                lambda mark: mark[1] + (INNER if mark.end() in inner else "`"),
+                lines[number],
+            )
+    if not reader.nested:
+        return "\n".join(lines), {}
+    starts = [part[0] for part in reader.parts]
+    literals: dict[tuple[int, int], list[Part]] = {}
+    for first, end in zip(ends[::2], ends[1::2]):
+        start = first - 1  # where the "`" is
+        inside = slice(bisect_left(starts, start), bisect_left(starts, end))
+        literals[start, end] = reader.parts[inside]
+    return "\n".join(lines), literals

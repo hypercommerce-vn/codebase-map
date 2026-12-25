@@ -391,6 +391,14 @@ class TestImpact:
     # Each has a use of `save` from api.js next to a `save` of its own, or hides it
     API = "export function save() {}\nexport function other() {}\n"
     SAME_ANSWER = {
+        "attribute in the code of a template": (
+            'import { other } from "./api.js";\n'
+            "function save() {}\n"
+            "function submit(on) {\n  save();\n"
+            """  el.innerHTML = `<b ${on ? 'data-action="save" x' : ''}></b>`;\n"""
+            "}\n",
+            "unknown",
+        ),
         "member of a renamed import as the base class": (
             'import { save as Base, other } from "./api.js";\n'
             "function save() {}\n"
