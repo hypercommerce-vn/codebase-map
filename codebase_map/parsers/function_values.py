@@ -335,11 +335,16 @@ class _Reader:
             elif at in self._after:
                 position = self._after[at]
             elif char == "<" and "," in stop_at:
-                position = self._type_arguments_end(at) or position
+                position = self.type_arguments_end(at) or position
         return until
 
     def is_closed(self, opening: int) -> bool:
         return opening in self._after and opening not in self._never_closed
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def end_of(self, opening: int) -> int:
+        """Where reading goes on after the bracket at ``opening``; 0 if unknown."""
+        return self._after[opening] if self.is_closed(opening) else 0
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     def brackets(self) -> list[tuple[int, int]]:
@@ -348,16 +353,16 @@ class _Reader:
 
     def body_end(self, start: int) -> int:
         """Where the block or the expression that starts here ends."""
-        first = self._skip_space(start)
+        first = self.skip_space(start)
         if self.code.startswith("{", first):
             return self._after.get(first, len(self.code))
-        return self._statement_end(first)
+        return self.statement_end(first)
 
     def typed_body_end(self, colon: int) -> int:
         """The same after `(x): Type {` and `(x): Type =>`; without a body, the
         place itself."""
         code = self.code
-        position = self._skip_space(colon) + 1
+        position = self.skip_space(colon) + 1
         ends = [colon]
         for _ in range(_MAX_TYPE_PARTS):
             found = _TYPE_PARTS.search(code, position, position + _MAX_TYPE_GAP)
@@ -381,7 +386,7 @@ class _Reader:
             return len(code)
         return max(ends)
 
-    def _type_arguments_end(self, start: int) -> int:
+    def type_arguments_end(self, start: int) -> int:
         """Where `<A, B>` of `get<A, B>(` or `x as Map<A, B>` ends, else 0."""
         code = self.code
         if not start or not (code[start - 1].isalnum() or code[start - 1] in "_$"):
@@ -412,16 +417,16 @@ class _Reader:
         It is rather one name too many, as `B` of `const a: Map<A, B, C> = x`.
         """
         code, names = self.code, set()
-        end = self._statement_end(start)
+        end = self.statement_end(start)
         counted = start
         while code.count("`", counted, end) % 2:  # a template literal has line breaks
             closed = code.find("`", end)
             if closed < 0:
                 end = len(code)
                 break
-            counted, end = closed + 1, self._statement_end(closed)
+            counted, end = closed + 1, self.statement_end(closed)
         while start < end:
-            start = self._skip_space(start)
+            start = self.skip_space(start)
             is_pattern = code.startswith(("{", "["), start) and start in self._after
             if is_pattern and _DECLARED.match(code, self._after[start]):
                 names |= self._names_in_pattern(start)
@@ -435,7 +440,7 @@ class _Reader:
         code, names = self.code, set()
         position = opening
         while position < len(code) and code[position] in "{[,":
-            start = self._skip_space(position + 1)
+            start = self.skip_space(position + 1)
             key = _KEY_IN_PATTERN.match(code, start) if code[opening] == "{" else None
             start = key.end() if key else start
             if code.startswith(("{", "["), start):
@@ -445,7 +450,7 @@ class _Reader:
             position = self.closing(start, ",")
         return names
 
-    def _skip_space(self, start: int) -> int:
+    def skip_space(self, start: int) -> int:
         match = _SPACE.match(self.code, start)
         return match.end() if match else start
 
@@ -516,7 +521,7 @@ class _Reader:
         code = self.code
         position = opening
         while position < len(code) and code[position] in "{,":
-            start = position = self._skip_space(position + 1)
+            start = position = self.skip_space(position + 1)
             prop = _PROPERTY.match(code, start)
             method = None if prop else _SHORT_METHOD.match(code, start)
             found = _Property(start, "", start, None)
@@ -559,7 +564,7 @@ class _Reader:
             arrow = self._arrow_end(self.closing(head.end()) + 1)
             if arrow < 0:
                 return None
-        first = self._skip_space(arrow)
+        first = self.skip_space(arrow)
         if code.startswith("{", first):
             if not self.is_closed(first):
                 return None
@@ -567,7 +572,7 @@ class _Reader:
         elif in_object:
             end = self.closing(first, ",")
         else:
-            end = self._statement_end(first)
+            end = self.statement_end(first)
         while end > arrow and code[end - 1 : end].isspace():
             end -= 1
         return head.end(), min(end, len(code)), True
@@ -575,7 +580,7 @@ class _Reader:
     def _arrow_end(self, position: int) -> int:
         """After the "=>" that follows ")" or a return type, `): T =>`, else -1."""
         code = self.code
-        arrow = start = self._skip_space(position)
+        arrow = start = self.skip_space(position)
         if code.startswith(":", start):
             arrow = code.find("=", start)
             if not code[start + 1 : max(arrow, 0)].strip():
@@ -588,7 +593,7 @@ class _Reader:
         -1 when no body follows the parameters, as in a call.
         """
         code = self.code
-        position = self._skip_space(self.closing(params) + 1)
+        position = self.skip_space(self.closing(params) + 1)
         if not code.startswith(("{", ":"), position):
             return -1
         while True:
@@ -599,7 +604,7 @@ class _Reader:
                 return self._after[brace]
             position = self._after[brace]
 
-    def _statement_end(self, start: int) -> int:
+    def statement_end(self, start: int) -> int:
         """Where the expression at ``start`` ends, with or without a ";"."""
         code = self.code
         position = text_end = start  # where the text ends that was read so far

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from collections import Counter
+from heapq import heappop, heappush
 from typing import NamedTuple
 
 from codebase_map.parsers.function_values import _Reader
@@ -58,12 +60,53 @@ class _Variable(NamedTuple):
     is_function: bool = False
 
 
+class _Known:
+    """The variables of one name that a place knows. The nearest has the least code.
+
+    A file can declare the same name thousands of times, so they are not all compared
+    at each place where one comes or goes.
+    """
+
+    def __init__(self) -> None:
+        self._sizes: list[int] = []  # a heap, also of some with nothing left
+        self._last: dict[int, list[tuple[int, _Variable]]] = {}  # a heap for each
+        self._count: Counter[int] = Counter()
+        self._functions: Counter[int] = Counter()
+
+    def add(self, variable: _Variable) -> None:
+        size = variable.end - variable.start
+        if size not in self._last:
+            self._last[size] = []
+            heappush(self._sizes, size)
+        heappush(self._last[size], (-variable.at, variable))
+        self._count[size] += 1
+        self._functions[size] += variable.is_function
+
+    def remove(self, variable: _Variable) -> None:
+        size = variable.end - variable.start
+        self._count[size] -= 1
+        self._functions[size] -= variable.is_function
+
+    def nearest(self, at: int) -> _Variable | int | None:
+        while self._sizes and not self._count[self._sizes[0]]:
+            del self._last[heappop(self._sizes)]
+        if not self._sizes:
+            return None
+        size = self._sizes[0]
+        last = self._last[size]
+        while last[0][1].end <= at:
+            heappop(last)
+        # of several functions of one name, such as overloads, the last one counts
+        is_clear = self._count[size] in (1, self._functions[size])
+        return last[0][1] if is_clear else HIDDEN
+
+
 class Scopes:
     """Answers for one file; ``code`` and ``calls`` are its two views."""
 
     def __init__(self, code: str, calls: str, reader: _Reader) -> None:
         self.code = code
-        self._calls = calls
+        self.calls = calls
         self._reader = reader
         self._variables: dict[str, list[_Variable]] = {}
         self._places: dict[str, list[int]] = {}  # of every name
@@ -103,12 +146,17 @@ class Scopes:
         # `const api = require("./api")` inside a function is known only there
         return found is None and not any(v.is_import for v in self._all(name))
 
-    def in_element(self, at: int) -> bool:
-        """True in `<Row api={api}>`, where `api=` is an attribute."""
+    def opening(self, at: int) -> int:
+        """Where the innermost bracket or element around ``at`` starts, or -1."""
         if not self._starts:
             self._pair()
         group = self._around(at)
-        return group >= 0 and self.code[self._starts[group]] == "<"
+        return self._starts[group] if group >= 0 else -1
+
+    def in_element(self, at: int) -> bool:
+        """True in `<Row api={api}>`, where `api=` is an attribute."""
+        opening = self.opening(at)
+        return opening >= 0 and self.code[opening] == "<"
 
     def _find(self, name: str, at: int) -> _Variable | int | None:
         if self.code[at : at + 1] == " " and self._hidden_in_text(name, at):
@@ -122,33 +170,24 @@ class Scopes:
         self, variables: list[_Variable]
     ) -> tuple[list[int], list[_Variable | int | None]]:
         changes = sorted({at for v in variables for at in (v.start, v.end)})
-        waiting = sorted(variables, key=lambda v: v.start, reverse=True)
-        known: list[_Variable] = []
+        starting = sorted(variables, key=lambda v: v.start, reverse=True)
+        ending = sorted(variables, key=lambda v: v.end, reverse=True)
+        known = _Known()
         answers: list[_Variable | int | None] = [None]
         for at in changes:
-            known = [v for v in known if v.end > at]
-            while waiting and waiting[-1].start <= at:
-                known.append(waiting.pop())
-            answers.append(self._nearest(known))
+            while ending and ending[-1].end <= at:
+                known.remove(ending.pop())
+            while starting and starting[-1].start <= at:
+                known.add(starting.pop())
+            answers.append(known.nearest(at))
         return changes, answers
-
-    @staticmethod
-    def _nearest(around: list[_Variable]) -> _Variable | int | None:
-        if not around:
-            return None
-        size = min(v.end - v.start for v in around)
-        nearest = [v for v in around if v.end - v.start == size]
-        nearest.sort(key=lambda v: v.at)
-        # of several functions of one name, such as overloads, the last one counts
-        is_clear = len(nearest) == 1 or all(v.is_function for v in nearest)
-        return nearest[-1] if is_clear else HIDDEN
 
     def _hidden_in_text(self, name: str, at: int) -> bool:
         """For code in a template literal, which ``code`` does not show."""
         start = max(self.code.rfind("`", 0, at), 0)
         if (name, start) not in self._in_text:
             end = self.code.find("`", at)
-            text = self._calls[start : end if end > 0 else None]
+            text = self.calls[start : end if end > 0 else None]
             word = rf"(?<![\w$.]){re.escape(name)}(?![\w$])(?!\s*(?:\?\.|\.))"
             self._in_text[name, start] = re.search(word, text) is not None
         return self._in_text[name, start]

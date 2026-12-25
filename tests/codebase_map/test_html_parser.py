@@ -421,7 +421,7 @@ class TestImpact:
             'import { save as put, other } from "./api.js";\n'
             "function save() {}\n"
             "const submit = () => { save(); return { a: put }; };\n",
-            "unknown",
+            "affected",
         ),
         "renamed import called in a signature": (
             'import { save as put, other } from "./api.js";\n'
@@ -455,7 +455,7 @@ class TestImpact:
             'text.replace("<!--", "");\n'
             "button.onclick = api.save;\n"
             'text.replace("-->", "");\n',
-            "unknown",
+            "affected",
         ),
         "no use": (
             'import { other } from "./api.js";\n'
@@ -542,7 +542,7 @@ class TestImpact:
 
         [match] = [m for m in analyzer.report("save").matches if "api" in m.node.id]
         last_line = files["a.html"].count("\n") + 1
-        assert match.status == "unknown"
+        assert match.may_be_incomplete
         assert f"a.html:{last_line}" in match.mentions["at"]
 
     def test_import_shown_in_the_text_of_a_page(self, project: Path) -> None:
@@ -559,7 +559,11 @@ class TestImpact:
         analyzer = self._analyzer(project, files)
 
         [match] = analyzer.report("CustomerForm").matches
-        assert (match.status, match.mentions["at"][-1]) == ("unknown", "a.html:6")
+        assert match.may_be_incomplete
+        assert (match.module_level, match.mentions["at"][-1]) == (
+            ["a.html"],
+            "a.html:6",
+        )
 
     def test_scripts_of_one_page(self, project: Path) -> None:
         page = (

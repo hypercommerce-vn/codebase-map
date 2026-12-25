@@ -377,7 +377,7 @@ class TestImports:
         imports = {
             edge.target: edge.metadata.get("names")
             for edge in edges
-            if edge.edge_type is EdgeType.IMPORTS
+            if edge.edge_type is EdgeType.IMPORTS and edge.target
         }
         assert imports == {
             "react": {"useState": "useState"},
@@ -983,7 +983,7 @@ const other = function () {
   return b();
 }.call(null);
 const named = function f() {}.name === "f";
-const debounced = debounce(function () { c(); }, 300);
+const mapped = rows.map(function () { c(); });
 const list = [function () { d(); }, () => e()];
 window.title = "x";
 window.go = go;

@@ -197,9 +197,17 @@ Limits. The parsers read source text; they do not run it or type-check it:
   `save` is linked this way. This reports too much rather than too little: CBM
   may not notice that a function of an object is replaced after the object was
   declared.
-- A function passed by name without being called is not an edge unless it is
-  declared inside the function that passes it. The file that is imported is
-  still tracked, so a change to its top-level code counts.
+- A function that is handed on without being called (`onClick={save}`,
+  `rows.map(save)`, `queryFn: api.load`, `Depends(get_db)`) is linked to the code
+  that hands it on. CBM does not look for where it goes from there, so `impact`
+  says that the list may be incomplete, unless the function surely runs right
+  there (`<button onClick={save}>`, `rows.map(save)`).
+- A function that a wrapper makes is in the map when it is a variable of its own:
+  `const Card = memo(() => …)`, `createServerFn().handler(…)`, `memo(Base)`,
+  `lazy(() => import("./Page"))`. It is not when it is written inside an object
+  (`createSlice({ reducers: { … } })`, a tRPC router) or straight into the export
+  (`exports.list = asyncHandler(…)`, `export default memo(() => …)`): what it
+  calls is then shown as used by the file, without the users of the export.
 - Files that are not source code (styles, JSON data, images) are not tracked.
 - When in doubt the tool asks for a recheck: a change to the top-level code
   of a file touches every feature that depends on any part of that file, and

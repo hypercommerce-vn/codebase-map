@@ -43,7 +43,10 @@ from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 # functions their objects have, also those they only list.
 # 1.13 — a file with `export *` says all that it exports itself, and `log.log()`
 # on an import is kept.
-CACHE_VERSION = "1.13"
+# 1.14 — functions that a wrapper makes are nodes, or notes for the builder.
+# 1.15 — scripts too record the names that are handed on instead of called.
+# 1.16 — a late import names the function that is known to take its default export.
+CACHE_VERSION = "1.16"
 CACHE_FILENAME = ".codebase-map-cache.json"
 
 
@@ -193,7 +196,8 @@ class BuildCache:
                 params=n.get("params", []),
                 return_type=n.get("return_type", ""),
                 parent_class=n.get("parent_class", ""),
-                metadata=n.get("metadata", {}),
+                # a copy: what the builder adds must not end up in the cache
+                metadata=dict(n.get("metadata", {})),
             )
             nodes.append(node)
 

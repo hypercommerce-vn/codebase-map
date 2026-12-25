@@ -61,6 +61,7 @@ def _calls_from(graph: Graph, source: str) -> set[str]:
         if edge.source == source
         and edge.edge_type.value == "calls"
         and edge.target in graph.nodes
+        and "handed" not in edge.metadata
     }
 
 
@@ -173,7 +174,9 @@ class TestInTheSameFile:
         text += case.format("one object", "only", "fake")
         graph = _build(tmp_path, {"app.test.ts": text})
         calls = graph.metadata["files"]["app.test.ts"]["calls"]
-        assert calls == ["app.test.fake"]
+        handed = graph.metadata["files"]["app.test.ts"]["handed"]
+        assert calls == ["app.test.fake", "app.test.load"]
+        assert handed == ["app.test.load"]  # it is only listed
 
 
 class TestInAPage:
@@ -195,7 +198,9 @@ window.App.save();
     def test_across_scripts_without_any_js_file(self, tmp_path: Path) -> None:
         graph = _build(tmp_path, {"index.html": self.PAGE}, ("html",))
         assert _calls_from(graph, "index.html.reset") == {"index.html.clearForm"}
-        assert graph.metadata["files"]["index.html"]["calls"] == ["index.html.save"]
+        info = graph.metadata["files"]["index.html"]
+        assert info["calls"] == ["index.html.clearForm", "index.html.save"]
+        assert info["handed"] == ["index.html.clearForm"]
 
     def test_imported_object(self, tmp_path: Path) -> None:
         page = '<script type="module">\nimport { bookings } from "./lib/bookings.ts";\n'
@@ -218,7 +223,8 @@ class TestGraph:
             "lib.money.refund",
             "lib.money.tell",
         }
-        assert "calls" not in graph.metadata["files"]["lib/bookings.ts"]
+        info = graph.metadata["files"]["lib/bookings.ts"]
+        assert info["calls"] == info["handed"]
 
     def test_impact_lists_the_caller(self, tmp_path: Path) -> None:
         graph = _build(tmp_path, {**LIB, "page.ts": self.PAGE})

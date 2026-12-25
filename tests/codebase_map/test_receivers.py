@@ -39,9 +39,11 @@ def _used(graph: Graph, path: str) -> set[str]:
         if edge.target in nodes
         and edge.edge_type.value == "calls"
         and edge.metadata.get("via") != "nested"
+        and "handed" not in edge.metadata
         and nodes[edge.source].file_path == path
     }
-    return found | set(graph.metadata["files"][path].get("calls", ()))
+    info = graph.metadata["files"][path]
+    return found | {*info.get("calls", ())} - {*info.get("handed", ())}
 
 
 def _impact(graph: Graph, node_id: str) -> NodeImpact:
@@ -346,26 +348,26 @@ class TestWhichVariable:
         assert _used(_build(tmp_path, files), "page.ts") == {"api.api.load"}
 
     @pytest.mark.parametrize(
-        ("code", "status"),
+        ("code", "is_known"),
         [
-            ("function go(App) { App.save(); }", "unknown"),
-            ("function go(App) {\n  App\n    .save();\n}", "unknown"),
-            ("function go() { const App = make(); App.save(); }", "unknown"),
-            ("rows.map((App) => App.save());", "unknown"),
-            ("function go() { App.save(); }", "affected"),
-            ("function go(app) {\n  App\n    .save();\n}", "affected"),
-            ("function x(App) {}\nfunction go() { window.App.save(); }", "affected"),
+            ("function go(App) { App.save(); }", False),
+            ("function go(App) {\n  App\n    .save();\n}", False),
+            ("function go() { const App = make(); App.save(); }", False),
+            ("rows.map((App) => App.save());", False),
+            ("function go() { App.save(); }", True),
+            ("function go(app) {\n  App\n    .save();\n}", True),
+            ("function x(App) {}\nfunction go() { window.App.save(); }", True),
         ],
     )
     def test_an_object_of_another_script(
-        self, tmp_path: Path, code: str, status: str
+        self, tmp_path: Path, code: str, is_known: bool
     ) -> None:
         page = "<script>\nfunction put() {}\nconst App = { save: put };\n</script>\n"
         page += f"<script>\n{code}\n</script>\n"
         graph = _build(tmp_path, {"index.html": page})
         match = _impact(graph, "index.html.put")
-        assert match.status == status
-        assert match.affected == (["index.html.go"] if status == "affected" else [])
+        assert match.may_be_incomplete
+        assert match.affected == (["index.html.go"] if is_known else [])
 
     def test_a_method_of_another_script_after_a_line_break(
         self, tmp_path: Path
@@ -743,7 +745,7 @@ class TestImpact:
         graph = _build(tmp_path, {"api.ts": self.LISTED, "page.ts": page})
         assert _impact(graph, "api.put").affected == ["page.submit"]
         match = _impact(graph, "api.save")
-        assert match.status == "unknown"
+        assert match.may_be_incomplete
         assert match.mentions["at"] == ["api.ts:3", "page.ts:3"]
 
     @pytest.mark.parametrize(
@@ -760,7 +762,8 @@ class TestImpact:
         """`{ save: put }` gives `put` away, whoever else calls `api.save()`."""
         graph = _build(tmp_path, {"api.ts": self.LISTED, "page.ts": IMPORT + use})
         match = _impact(graph, "api.put")
-        assert match.status == ("affected" if use else "unknown")
+        assert bool(match.affected or "page.ts" in match.module_level) == bool(use)
+        assert "api.ts" in match.module_level
         assert match.may_be_incomplete
         assert match.mentions["at"] == ["api.ts:3"]
 
@@ -828,7 +831,8 @@ class TestDeclaredLaterOnTheLine:
         text = f"<script>\n{code}</script>\n" if page else code
         graph = _build(tmp_path, {name: text})
         match = _impact(graph, f"{name.removesuffix('.ts')}.save")
-        assert match.status == "unknown"
+        assert match.may_be_incomplete
+        assert (match.affected, match.module_level) == ([], [name])
         assert match.mentions["at"] == [f"{name}:{2 + page}"]
 
     @pytest.mark.parametrize(

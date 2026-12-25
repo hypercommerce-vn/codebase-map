@@ -52,6 +52,9 @@ _C_LIKE = (".dart", ".swift", ".php", ".rs", ".java", ".kt", ".kts", ".go", ".cs
 _C_LIKE += (".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".scala", ".groovy")
 _OTHER = (".rb", ".ex", ".exs", ".lua", ".r", ".jl", ".pl", ".sql", ".ipynb", ".gs")
 _CODE = _PYTHON + _SCRIPT + _MARKUP + _C_LIKE + _OTHER
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# Files that hold no JavaScript; ".gs" is Google Apps Script
+NO_SCRIPTS = tuple({*_PYTHON, *_C_LIKE, *_OTHER} - {".php", ".gs", ".ipynb"})
 
 # Dependencies and build output that only other languages have
 _SKIP_DIRS = set(DEFAULT_EXCLUDE_DIRS) | {
@@ -94,6 +97,9 @@ class SourceText:
     open: set[tuple[str, int]] = field(default_factory=set)
     handed: set[str] = field(default_factory=set)
     page: bool = False  # part of an HTML page CBM read
+    # {function: a second one that its name stands for in this file}: the default
+    # export of `const Table = memo(Rows); export default Table` is imported as `Rows`
+    also: dict[str, str] = field(default_factory=dict)
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -288,6 +294,7 @@ def _innermost(around: list[Node]) -> list[Node]:
     if len(around) < 2:
         return list(around)
     outer = {node.metadata.get("nested_in") or node.parent_class for node in around}
+    outer |= {node.metadata.get("wrapped_in") for node in around}
 
     # line -> where the first one ends that starts there, or after it
     ends: dict[int, int] = {}
@@ -320,6 +327,8 @@ _NAMES = re.compile(r"[^\W\d][\w$]*|\$[\w$]+")
 _WORDS = re.compile(r"\n|[^\W\d][\w$]*|\$[\w$]+")
 _ASCII_WORDS = re.compile(r"[\n]|[a-zA-Z_$][a-zA-Z0-9_$]*", re.ASCII)
 _LINE_BREAK = re.compile("\n")
+_RUN = re.compile(r"[\w$]+")
+_FEW_WORDS = 8  # on a line that are looked for one by one
 _QUOTED = r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'"
 _TRIPLE = (
     r"\"\"\"[^\"\\]*(?:(?:\\.|\"(?!\"\"))[^\"\\]*)*\"\"\""
@@ -474,9 +483,12 @@ def find_mentions(
             found.setdefault(name, set()).add((0, source.path, line))
         for part in _parts(source):
             for name, line, weak, loose in _names_in(part, index, in_file, values):
+                rank = 2 if weak else int(not source.parsed)
+                second = source.also.get(name)
+                if second and (loose or not in_file.explains(second, line)):
+                    found.setdefault(second, set()).add((rank, source.path, line))
                 if not loose and in_file.explains(name, line):
                     continue
-                rank = 2 if weak else int(not source.parsed)
                 found.setdefault(name, set()).add((rank, source.path, line))
     result: dict[str, dict[str, Any]] = {}
     for name in sorted(found):
@@ -565,7 +577,10 @@ class _GraphIndex:
             if both:
                 self.missed.setdefault(source, set()).update(both)
         self.module_calls = {
-            path: {graph.nodes[i].name for i in info.get("calls", ())}
+            path: {
+                graph.nodes[i].name
+                for i in {*info.get("calls", ())} - {*info.get("handed", ())}
+            }
             for path, info in (graph.metadata.get("files") or {}).items()
         }
 
@@ -583,6 +598,16 @@ class _FileIndex:
         self._methods = {node.name for node in self.nodes if node.parent_class}
         self.definitions = {(node.name, node.line_start) for node in self.nodes}
         self._starts = [node.line_start for node in self.nodes]
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # For each function the last one before it that ends later, or -1. None in
+        # between reaches a line that it does not reach, so ``_around`` skips them:
+        # looking at all takes time that grows with the square of the file.
+        self._ends_later: list[int] = []
+        for position, node in enumerate(self.nodes):
+            earlier = position - 1
+            while earlier >= 0 and self.nodes[earlier].line_end <= node.line_end:
+                earlier = self._ends_later[earlier]
+            self._ends_later.append(earlier)
         self._module_calls = index.module_calls.get(source.path, set())
         self._module_calls = self._module_calls - source.handed
         self._module_missed = source.missed
@@ -595,8 +620,15 @@ class _FileIndex:
         self._calls_itself: dict[str, bool] = {}
 
     def _around(self, line: int) -> list[Node]:
-        last = bisect_right(self._starts, line)
-        return [node for node in self.nodes[:last] if line <= node.line_end]
+        position = bisect_right(self._starts, line) - 1
+        found: list[Node] = []
+        while position >= 0:
+            if line <= self.nodes[position].line_end:
+                found.append(self.nodes[position])
+                position -= 1
+            else:
+                position = self._ends_later[position]
+        return found[::-1]
 
     def in_scope(self, name: str, line: int) -> bool:
         """True when a bare ``name`` can mean a function of this Python file.
@@ -710,6 +742,8 @@ class _FileIndex:
         )
         word = re.compile(rf"(?<![\w$.]){re.escape(name)}(?![\w$])")
         for node in self._around(line):
+            if "wrapped" in node.metadata:
+                continue  # it starts with the arguments of the wrapper
             body = "\n".join(self._lines[node.line_start - 1 : node.line_end])
             parameters = re.split(
                 r"\)\s*(?:->[^:]*)?:|=>|\)[^(){]*\{", body, maxsplit=1
@@ -1087,14 +1121,25 @@ def _positions(
     if hits:
         starts = [match.start() for match in _LINE_BREAK.finditer(text)]
         ends = [*starts[1:], len(text)]
-        for line, word in dict.fromkeys(hits):
+        on_line: dict[int, dict[str, None]] = {}
+        for line, word in hits:
+            on_line.setdefault(line, {})[word] = None
+        for line, wanted in on_line.items():
             begin, end = starts[line - 1], ends[line - 1]
-            start = text.find(word, begin, end)
-            while start >= 0:
-                after = start + len(word)
-                if not _joins(text[start - 1]) and not _joins(text[after : after + 1]):
-                    found.setdefault(word, []).append(start)
-                start = text.find(word, after, end)
+            if len(wanted) > _FEW_WORDS:
+                # one search for each word of a minified line would take too long
+                for run in _RUN.finditer(text, begin, end):
+                    if run[0] in wanted:
+                        found.setdefault(run[0], []).append(run.start())
+                continue
+            for word in wanted:
+                start = text.find(word, begin, end)
+                while start >= 0:
+                    after = start + len(word)
+                    joined = _joins(text[start - 1]) or _joins(text[after : after + 1])
+                    if not joined:
+                        found.setdefault(word, []).append(start)
+                    start = text.find(word, after, end)
     return starts, found
 
 
