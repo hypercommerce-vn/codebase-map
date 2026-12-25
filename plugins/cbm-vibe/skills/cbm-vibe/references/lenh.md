@@ -174,10 +174,13 @@ Nói rõ với người dùng khi những điểm này có thể ảnh hưởng 
   `.dart`…), trang `.html` khi cấu hình chưa có nguồn `html`, và file đang
   lỗi cú pháp. `features impact` liệt kê những
   file này trong `unread_changes` khi chúng thay đổi.
-- Lời gọi qua một đối tượng (`repo.save()`), và một đoạn xử lý được truyền
-  đi bằng tên mà không gọi. Lệnh `impact` chỉ ra những chỗ đó trong
-  `mentions`, còn `features` thì không. Công cụ vẫn theo dõi file được import, nên thay
-  đổi ở phần ngoài các đoạn xử lý của file đó vẫn được tính.
+- Lời gọi qua một đối tượng tạo lúc chạy (`repo = new Repo()`, `repo.save()`).
+  Lệnh `impact` chỉ ra những chỗ đó trong `mentions`, còn `features` thì không.
+  Công cụ vẫn theo dõi file được import, nên thay đổi ở phần ngoài các đoạn xử lý
+  của file đó vẫn được tính.
+- Một đoạn xử lý được truyền đi bằng tên (`onClick={save}`) được nối với nơi
+  truyền nó đi. Nó đi tiếp tới đâu thì công cụ không dò, nên `impact` ghi rằng
+  danh sách có thể còn thiếu.
 - File không phải mã nguồn: kiểu dáng (CSS), dữ liệu JSON, hình ảnh.
 - Hành vi lúc chạy thật: công cụ đọc code, không chạy ứng dụng. "Có bằng
   chứng" nghĩa là đã có người hoặc bài kiểm thử xác nhận, không phải công cụ
