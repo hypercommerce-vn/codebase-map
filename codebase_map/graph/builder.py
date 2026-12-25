@@ -23,6 +23,7 @@ from codebase_map.fingerprint import HASH_LENGTH, module_level_hash
 from codebase_map.graph.cache import BuildCache, CacheStats
 from codebase_map.graph.mentions import (
     MAX_PLACES,
+    NO_SCRIPTS,
     SourceText,
     find_mentions,
     find_unread,
@@ -30,6 +31,7 @@ from codebase_map.graph.mentions import (
 )
 from codebase_map.graph.models import Edge, EdgeType, Graph, Node, NodeType
 from codebase_map.graph.python_names import PythonNames
+from codebase_map.parsers.absence import OwnMethods, loaded_in
 from codebase_map.parsers.base import BaseParser, decode_source
 from codebase_map.parsers.html_parser import (
     HTML_EXTENSIONS,
@@ -37,10 +39,10 @@ from codebase_map.parsers.html_parser import (
     is_codebase_map_export,
     split_page,
 )
-from codebase_map.parsers.late_loads import files_named, loads_any_file, words_for
+from codebase_map.parsers.late_loads import files_named, words_for
 from codebase_map.parsers.python_parser import PythonParser
-from codebase_map.parsers.script_values import OwnMethods
 from codebase_map.parsers.typescript_parser import WHOLE, TypeScriptParser
+from codebase_map.parsers.wrapped_values import STATED
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +97,8 @@ class GraphBuilder:
         # (function or file, name) where each call of that name got an edge
         self._settled: set[tuple[str, str]] = set()
         self._shared_ids: set[str] = set()  # module ids that several files have
+        # Every text with JavaScript in it, or None if one could not be read
+        self._scripts: list[SourceText] | None = None
         # what ``find_unread`` says
         self._unread: tuple[dict[str, Any], list[SourceText], set[str]]
 
@@ -124,6 +128,7 @@ class GraphBuilder:
         self._link_object_calls()
         self._resolve_python_calls()
         self._unread = find_unread(self.config, self._files, self._failures)
+        self._scripts = self._all_scripts()
         self._link_python_values()
         self._link_script_values()
         self._resolve_file_imports()
@@ -429,11 +434,11 @@ class GraphBuilder:
                 what if kind == "own" else names.surely(path, what)
                 for kind, what in note["uses"]
             ]
-            for source, taken, is_certain in note["loads"]:
+            for source, taken, by in note["loads"]:
                 target = names.resolver.resolve(source, path) if taken else None
                 function = names.exported(target, taken) if target else None
                 found.append(function)
-                if target and function and is_certain:
+                if target and function and names.is_library(path, by):
                     late.append((node.id, (path, target, function)))
             uses += [(node.id, target) for target in found if target]
             if None in found:
@@ -627,6 +632,16 @@ class GraphBuilder:
         self.graph.edges = kept
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _all_scripts(self) -> list[SourceText] | None:
+        """The text of all that can have a script in it, or None if some has no text."""
+        texts = [*self._texts.values(), *self._unread[1]]
+        searched = {text.path for text in texts}
+        for path in self._unread[0]:
+            if path not in searched and not path.endswith(NO_SCRIPTS):
+                return None
+        return [text for text in texts if not text.path.endswith(NO_SCRIPTS)]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
     # The same for scripts: `rows.map(save)`, `useQuery({ queryFn: api.load })`.
     # Whoever names a function uses it, but where it goes from there is not looked
     # for. So ``impact`` still reports the place, except where the page or a method
@@ -634,11 +649,7 @@ class GraphBuilder:
     def _link_script_values(self) -> None:
         names = self._ts_names
         nodes = self.graph.nodes
-        texts = [*self._texts.values(), *self._unread[1]]
-        own = OwnMethods(
-            {node.name for node in nodes.values()},
-            [text.text for text in texts if not text.path.endswith(_PY_EXTENSION)],
-        )
+        own = OwnMethods(self._scripts and [text.text for text in self._scripts])
         known = {
             (edge.metadata.get("module_level") or edge.source, edge.target)
             for edge in self.graph.edges
@@ -867,53 +878,80 @@ class GraphBuilder:
                 loaded.update(names.resolver.under(pattern, text.path))
         self._mark_open(loaded, "loaded_whole")
         if self._late:
-            self._mark_taken_late(names, texts)
+            self._mark_taken_late(names)
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # `lazy(() => import("./page"))` uses the default export of the file. Where that
     # is all that loads it, "loaded as a whole" is no doubt about this function.
-    def _mark_taken_late(self, names: "_TsNames", texts: dict[str, SourceText]) -> None:
-        scripts = [t for t in texts.values() if not t.path.endswith(_PY_EXTENSION)]
-        if any(loads_any_file(text.text) for text in scripts):
+    def _mark_taken_late(self, names: "_TsNames") -> None:
+        passes_on = self._passes_on(names)
+        others = self._loaded_unclearly(names.resolver)
+        if others is None:
             return
-        resolver = names.resolver
-        others = {target for _, target in names.used_whole()}
-        for path, source in names.loaded:
-            if resolver.resolve(source, path) is None:
-                others.update(resolver.similar(source))
-        for text in scripts:
-            if any(hint in text.text for hint in _LOADED_HINTS):
-                for match in _LOADED_FOLDER.finditer(text.text):
-                    pattern = next(filter(None, match.groups()))
-                    others.update(resolver.under(pattern, text.path))
-        known = Counter((path, target) for path, target, _ in self._late)
-        # `export * from "./page"`: who loads that file has the page as well
-        passes_on: dict[str, set[str]] = {}
-        passed_by: dict[str, set[str]] = {}
-        for path in self._files:
-            passes_on[path] = {*names.passed_on(path)}
-            if posixpath.basename(path).startswith("index."):
-                passes_on[path].update(self._files[path].get("imports", ()))
-            for target in passes_on[path]:
-                passed_by.setdefault(target, set()).add(path)
-        wanted = _all_from({target for _, target in known}, passed_by)
-        words = words_for(wanted)
-        places: Counter[tuple[str, str]] = Counter()
-        for text in scripts:
-            for file in files_named(text.text, words):
-                is_path = file.is_loaded or "/" in file.source or file.source[0] == "."
-                target = resolver.resolve(file.source, text.path) if is_path else None
-                if target:
-                    places[text.path, target] += 1
-                elif file.is_loaded:
-                    others.update(resolver.similar(file.source))
-        others.update(place[1] for place, n in places.items() if n > known[place])
+        others |= self._named_elsewhere(names.resolver, passes_on)
         others = _all_from(others, passes_on)
         for _, _, function in self._late:
             path = _posix(self.graph.nodes[function].file_path)
             if path not in others:
                 taken = {*self._files[path].get("taken_late", ()), function}
                 self._files[path]["taken_late"] = sorted(taken)
+
+    def _passes_on(self, names: "_TsNames") -> dict[str, set[str]]:
+        """{file: those it exports as well}; who loads the first has the others too."""
+        result: dict[str, set[str]] = {}
+        for path, info in self._files.items():
+            result[path] = {*names.passed_on(path)}
+            if posixpath.basename(path).startswith("index."):
+                result[path].update(info.get("imports", ()))
+        return result
+
+    def _loaded_unclearly(self, resolver: "_TsImportResolver") -> set[str] | None:
+        """The files some `import(...)` may load without a path that leads to one.
+
+        None when that is any file, as with `import(path)`.
+        """
+        if self._scripts is None:
+            return None
+        found: set[str] = set()
+        for text in self._scripts:
+            loaded = loaded_in(text.text)
+            if not loaded.is_clear:
+                return None
+            for source in loaded.files:
+                if resolver.resolve(source, text.path) is None:
+                    # an alias, or a way out of the project and in again
+                    name = posixpath.basename(source.rstrip("/"))
+                    found.update(resolver.similar(f"/{name}"))
+            for pattern in loaded.folders:
+                files = resolver.under(pattern, text.path)
+                folder = posixpath.join(posixpath.dirname(text.path), pattern)
+                is_known = pattern[:1] == "." and not _leaves_the_root(folder)
+                if not files and not is_known:
+                    return None
+                found |= files
+        return found
+
+    def _named_elsewhere(
+        self, resolver: "_TsImportResolver", passes_on: dict[str, set[str]]
+    ) -> set[str]:
+        """The files that are named in more places than those in ``self._late``."""
+        passed_by: dict[str, set[str]] = {}
+        for path, passed in passes_on.items():
+            for target in passed:
+                passed_by.setdefault(target, set()).add(path)
+        known = Counter((path, target) for path, target, _ in self._late)
+        words = words_for(_all_from({target for _, target in known}, passed_by))
+        places: Counter[tuple[str, str]] = Counter()
+        for text in self._scripts or ():
+            for source in files_named(text.text, words):
+                # "page" alone is any word, and ``_loaded_unclearly`` saw all imports
+                if "/" in source or source[0] == "." or source.endswith(_TS_EXTENSIONS):
+                    target = resolver.resolve(source, text.path)
+                    if target:
+                        places[text.path, target] += 1
+        return {
+            target for (path, target), n in places.items() if n > known[path, target]
+        }
 
     def _note_python_module(self, edge: Edge, path: str, target: str | None) -> None:
         """Remember which name of the file ``path`` stands for a whole module."""
@@ -1031,6 +1069,10 @@ _PARSE_REVISION = "3"
 _TS_EXTENSIONS = (".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts")
 _PY_EXTENSION = ".py"
 # HC-AI | ticket: FDD-TOOL-CODEMAP
+# Whose `lazy`, `dynamic` and `defineAsyncComponent` use the default export
+_LAZY_FROM = ("react", "next/dynamic", "vue", "preact/compat", "solid-js")
+# With no import, as where the build adds it; `this.lazy(...)` is none of them
+_LAZY_GLOBALS = ("React", "Vue", "lazy", "dynamic", "defineAsyncComponent")
 # The edge to a function of a script that is named and not called. ``via`` alone does
 # not say that: `api.cancel()` runs the function that `api` lists as `cancel`.
 _HANDED_ON = {"via": "value", "handed": True}
@@ -1075,6 +1117,10 @@ def _import_kind(edge: Edge) -> str:
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
+def _leaves_the_root(path: str) -> bool:
+    return posixpath.normpath(path).startswith("..")
+
+
 def _all_from(start: set[str], following: dict[str, set[str]]) -> set[str]:
     """``start`` and all that ``following`` leads to from there."""
     found, waiting = set(start), list(start)
@@ -1222,19 +1268,12 @@ class _TsNames:
             found = self._made_export(target, name)  # as in ``resolve``
         return found
 
-    def used_whole(self) -> Iterator[tuple[str, str]]:
-        """(file, other file it has as one object), as with `import * as api`."""
-        for path, table in self.imports.items():
-            for source, exported in table.values():
-                target = self.resolver.resolve(source, path) if exported == "*" else ""
-                if target:
-                    yield path, target
-        for path, passed in self._reexports.items():
-            for source, names in passed:
-                if names and "*" in names.values():
-                    target = self.resolver.resolve(source, path)
-                    if target:
-                        yield path, target
+    def is_library(self, path: str, by: str) -> bool:
+        """True when it is known what ``by`` takes of a late import: see ``Wrapped``."""
+        if by in ("", STATED):
+            return by == STATED
+        source, _ = self.imports.get(path, {}).get(by, ("", ""))
+        return source in _LAZY_FROM or not source and by in _LAZY_GLOBALS
 
     def passed_on(self, path: str) -> Iterator[str]:
         """The files whose functions ``path`` exports as well."""

@@ -665,6 +665,19 @@ ALSO_LOADED = {
     "template": "const get = (k) => import(`./${k}`);\n",
     "any path": "const get = (path) => import(path);\n",
     "joined path": "const get = (k) => import('./' + k);\n",
+    "path after a comment": "const get = (p) => import(/* @vite-ignore */ p);\n",
+    "path after a line": "const get = (p) => import(\n  // the page's\n  p\n);\n",
+    "template after a comment": "const f = (k) => import(/* 'x' */ `./${k}`);\n",
+    "escaped path": "const m = await import('./p\\u0061ge');\n",
+    "chosen path": "const m = await import(on ? './a' : './b');\n",
+    "method of another": "loader.require(name);\n",
+    "unknown folder": "const pages = import.meta.glob('#x/*.tsx');\n",
+    "folder, out and in again": "const pages = import.meta.glob('../up/*.tsx');\n",
+    "out and in again": "const m = await import('../up/page');\n",
+    "query": "const m = await import('./page?v=1');\nm.default();\n",
+    "query of an alias": "const m = await import('#x/page?v=1');\n",
+    "deferred": "import defer * as ns from './page';\nns.default();\n",
+    "file name": "export default [route('/', 'page.tsx')];\n",
     "glob": "const pages = import.meta.glob('./*.tsx');\n",
     "unknown alias": "import P from '#x/page';\nP();\n",
 }
@@ -693,7 +706,13 @@ class TestLoadedLateAndAlso:
             {"b.tsx": "const Q = dynamic(() => import('./page'), { ssr: false });\n"},
             {"b.tsx": "import P from './page';\n"},
             {"b.ts": "log('page', './pages', 'a/page/b');\n// how to import(path)\n"},
-            {"b.ts": "loader.require(name);\nfunction require(id) {}\n"},
+            {"b.ts": "function require(id) {}\nrequire(/* a */ `./x`, 1);\n"},
+            {"b.ts": "const text = 'how to import(path)';\n"},
+            {"app.tsx": "import { lazy } from 'react';\n" + APP},
+            {
+                "app.tsx": "import * as R from 'react';\n"
+                + APP.replace("lazy", "R.lazy")
+            },
         ],
     )
     def test_nothing_else_does(self, tmp_path: Path, files: dict[str, str]) -> None:
@@ -703,6 +722,32 @@ class TestLoadedLateAndAlso:
     def test_something_else_does(self, tmp_path: Path, how: str) -> None:
         files = {"b.tsx": ALSO_LOADED[how]}
         assert self._codes(tmp_path, files)
+
+    @pytest.mark.parametrize(
+        "start",
+        [
+            "import { lazy } from './own';\n",
+            "const lazy = (load) => load().then(keep);\n",
+            "function lazy(load) {\n  return load().then(keep);\n}\n",
+        ],
+    )
+    def test_a_lazy_of_the_project(self, tmp_path: Path, start: str) -> None:
+        own = "export function lazy(load) {\n  return load().then(keep);\n}\n"
+        files = {"app.tsx": start + self.APP, "own.ts": own}
+        graph = build(tmp_path, {"page.tsx": self.PAGE, **files})
+        assert "file_loaded_whole" in [
+            reason.code for reason in impact(graph, "page.Page").reasons
+        ]
+
+    @pytest.mark.parametrize("call", ["this.lazy(", "api.lazy(", "lazy(1, "])
+    def test_another_call_of_the_name(self, tmp_path: Path, call: str) -> None:
+        files = {"app.tsx": self.APP.replace("lazy(", call)}
+        assert self._codes(tmp_path, files) == ["file_loaded_whole"]
+
+    def test_a_script_that_cannot_be_read(self, tmp_path: Path) -> None:
+        """It may load the page, and no answer may depend on that it does not."""
+        big = "<!-- -->\n" * 300_000
+        assert self._codes(tmp_path, {"b.vue": big}) == ["file_loaded_whole"]
 
     def test_in_a_file_that_is_not_read(self, tmp_path: Path) -> None:
         text = "<script>\nexport default { p: () => import('./page') };\n</script>\n"

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Iterator, NamedTuple
 
+from codebase_map.parsers.absence import TAG
 from codebase_map.parsers.function_values import _NAME, _Reader
 from codebase_map.parsers.script_scopes import Scopes
 
@@ -52,7 +53,8 @@ _TYPE_ALIAS = re.compile(r"\btype\s+[\w$]+\s*(?:<[^;]*>)?\s*\Z")
 _EXPORTS = re.compile(r"(?<![\w$.])(?:module\s*\.\s*)?exports(?:\s*\.\s*[\w$]+)?\s*\Z")
 
 # Where the function runs for the code that names it
-_LOWER_TAG = re.compile(r"<[a-z][\w-]*(?=[\s/>])")
+# Not `<my-list>`: that one has code of its own, which gets the function
+_LOWER_TAG = re.compile(r"<[a-z]\w*(?=[\s/>])")
 _ATTRIBUTE = re.compile(r"\s[\w$:-]+\s*=\s*\Z")
 _RUNS_FIRST = re.compile(
     r"\.\s*(?P<method>map|filter|forEach|find|findIndex|some|every|flatMap|sort|reduce"
@@ -61,22 +63,8 @@ _RUNS_FIRST = re.compile(
     r"(?P<timer>setTimeout|setInterval|requestAnimationFrame|queueMicrotask)\s*\Z"
 )
 _RUNS_SECOND = re.compile(r"\.\s*(?P<method>addEventListener|removeEventListener)\s*\Z")
-# What makes a method or a function of a name, where the name is followed by it
-_GIVEN = re.compile(
-    r"\s*(?:=(?![=>])|\??\s*:)\s*"
-    r"(?!\d|[\"'`\[]|(?:new|true|false|null|undefined|string|number|boolean)\b)"
-)
-_PUT = re.compile(r"\s*=(?![=>])")
-_WITH_BODY = re.compile(
-    r"\s*(?:<[^<>()]*>\s*)?\((?:[^()]|\([^()]*\)){0,400}\)\s*(?::[^{};=]{0,200})?\{"
-)
-_IN_LIST = re.compile(r"\s*[,}]")
-_QUOTED_KEY = re.compile(r"[\"'`]\s*(?::|\]\s*=(?!=)|\]\s*\(|,\s*\{)")
-_DECLARES = re.compile(r"\bfunction\s*\*?\s*\Z")
-TAG = "<"  # what ``runs`` is for an attribute of `<button>`
 
 _FAR = 300  # how much of the text before a place the patterns look at
-_NEAR = 24  # the same, for one word
 _LONGEST_TEXT = 100_000  # of a string or a template literal
 _MAX_LEVELS = 60  # brackets around a place
 _MAX_TOKENS = 200  # of a condition
@@ -455,49 +443,3 @@ class _Places:
 
 _NO_LIST = -1
 _IN_TYPES = -2
-
-
-class OwnMethods:
-    """The methods that the project itself may define, asked for with ``in``.
-
-    `grid.sort(save)` runs `save` when `sort` is the one of arrays. A `sort` of the
-    project may keep it, and not every one is in the graph: a method of an object that
-    a function returns is not. So this looks at the text, and takes much for one.
-    """
-
-    def __init__(self, names: set[str], texts: list[str]) -> None:
-        self._names = names  # of the functions in the graph
-        self._texts = texts
-        self._found: dict[str, bool] = {TAG: False}
-
-    def __contains__(self, name: str) -> bool:
-        if name not in self._found:
-            self._found[name] = name in self._names or any(
-                self._is_defined(name, text) for text in self._texts
-            )
-        return self._found[name]
-
-    @staticmethod
-    def _is_defined(name: str, text: str) -> bool:
-        at = text.find(name)
-        while at >= 0:
-            start, at = at, at + len(name)
-            before, after = text[max(start - 1, 0) : start], text[at : at + 1]
-            is_part = _WORD_CHAR.match(before) or _WORD_CHAR.match(after)
-            if is_part:
-                pass
-            elif before == ".":
-                if _PUT.match(text, at):
-                    return True
-            elif before and before in "\"'`":
-                if _QUOTED_KEY.match(text, at):
-                    return True
-            elif _GIVEN.match(text, at) or _WITH_BODY.match(text, at):
-                return True
-            elif _DECLARES.search(text, max(start - _NEAR, 0), start):
-                return True
-            elif _IN_LIST.match(text, at):
-                if text[max(start - _NEAR, 0) : start].rstrip().endswith(("{", ",")):
-                    return True
-            at = text.find(name, at)
-        return False

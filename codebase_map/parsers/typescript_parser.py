@@ -113,7 +113,8 @@ _DECORATOR = re.compile(r"^\s*@(?P<name>[A-Za-z_$][\w$.]*)")
 # VIBE-102: whole import statements, which may span several lines.
 #   import { Foo, Bar as Baz } from './x'  /  import Default from "x"  /  import "x"
 _IMPORT_STMT = re.compile(
-    r"^[ \t]*import\s+(?P<type>type\s+)?(?P<clause>[^;'\"]*?)\s*from\s*"
+    r"^[ \t]*import\s+(?P<type>type\s+)?(?:defer\s+(?=\*))?"
+    r"(?P<clause>[^;'\"]*?)\s*from\s*"
     r"['\"](?P<src>[^'\"]+)['\"]"
     r"|^[ \t]*import\s*['\"](?P<bare>[^'\"]+)['\"]",
     re.MULTILINE,

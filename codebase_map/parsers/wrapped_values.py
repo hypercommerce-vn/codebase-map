@@ -76,6 +76,8 @@ _LOADED = re.compile(
 )
 # These use the default export of what they load, and nothing else
 _TAKES_DEFAULT = frozenset(("lazy", "dynamic", "defineAsyncComponent"))
+_ITS_ARGUMENT = re.compile(r"\s*(?:async\s*)?\(\s*\)\s*(?:=>\s*\{\s*)?")
+STATED = "*"
 _THEN = re.compile(rf"\s*\.\s*(?P<name>{_NAME})\s*\(")
 _MAX_PICK = 500  # characters of `(m) => ({ default: m.Page })`
 _PICK = re.compile(
@@ -104,9 +106,11 @@ class Wrapped(NamedTuple):
     is_exported: bool
     has_function: bool  # one is written in the call
     names: list[tuple[str, int]]  # arguments that are just a name, and where
-    # What `import("./file")` gives: (where the file is named, what is taken of it,
-    # if that is certain). The second is "" when it cannot be told.
-    loaded: list[tuple[int, str, bool]]
+    # What `import("./file")` gives: (where the file is named, what is taken of it, who
+    # says that this is all). The second is "" when it cannot be told. The third is
+    # ``STATED`` when the code itself does, a name such as "lazy" or "React" when it is
+    # so as long as that is the one of the library, or "".
+    loaded: list[tuple[int, str, str]]
 
 
 class _Link(NamedTuple):
@@ -264,7 +268,7 @@ class _Finder:
             end -= 1
         named = [link.name for link in value.links if link.name]
         wrapper = named[-1].removesuffix(self._suffix) if named else ""
-        loaded = self._loads(item.value, end, wrapper) if has_function else []
+        loaded = self._loads(item.value, end, value) if has_function else []
         place = item.name, item.at, item.start, end, wrapper, item.is_exported
         return Wrapped(*place, has_function, names, loaded)
 
@@ -383,8 +387,10 @@ class _Finder:
         return "\n" in self._code[position:at]
 
     # ── what `import()` gives ────────────────────────────────────────
-    def _loads(self, start: int, end: int, wrapper: str) -> list[tuple[int, str, bool]]:
-        found: list[tuple[int, str, bool]] = []
+    def _loads(self, start: int, end: int, value: _Value) -> list[tuple[int, str, str]]:
+        found: list[tuple[int, str, str]] = []
+        last = value.links[-1]
+        takes_default = last.name.removesuffix(self._suffix) in _TAKES_DEFAULT
         for match in _LOADED.finditer(self._code, start, end):
             taken = "default"
             then = self._then(match.end())
@@ -392,9 +398,11 @@ class _Finder:
                 taken = self._picked(then.end(), self._reader.end_of(then.end() - 1))
                 if self._then(self._reader.end_of(then.end() - 1)):
                     taken = ""
-            is_named = bool(then) and taken not in ("", "default")
-            certain = is_named or (bool(taken) and wrapper in _TAKES_DEFAULT)
-            found.append((match.start("quote"), taken, certain))
+            by = STATED if then and taken not in ("", "default") else ""
+            if not by and taken and takes_default:  # `lazy(retry(...))` is not clear
+                between = self._code[last.opening + 1 : match.start()]
+                by = value.root if _ITS_ARGUMENT.fullmatch(between) else ""
+            found.append((match.start("quote"), taken, by))
         return found
 
     def _then(self, position: int) -> Optional[re.Match[str]]:
@@ -474,8 +482,8 @@ def add_wrapped(
             "id": node.id,
             "uses": _functions_named(file, value, node, by_id, places),
             "loads": [
-                [text, taken, certain]
-                for at, taken, certain in value.loaded
+                [text, taken, by if _is_free(file, by, value.at) else ""]
+                for at, taken, by in value.loaded
                 if (text := _string_at(file, at))
             ],
         }
@@ -485,6 +493,13 @@ def add_wrapped(
         note_edge = {"via": "wrapped", "values": notes}
         file.edges.append(Edge("", "", EdgeType.IMPORTS, note_edge))
     return [node for _, node in maybe]
+
+
+def _is_free(file: FoundIn, name: str, at: int) -> bool:
+    """True when the file declares no variable of that name itself."""
+    if name in ("", STATED) or name in file.imported:
+        return file.scopes.is_import(name, at) if name in file.imported else True
+    return file.scopes.variable(name, at) is None
 
 
 def _mark_same_name(nodes: list[Node]) -> None:

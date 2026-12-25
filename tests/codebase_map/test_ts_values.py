@@ -70,7 +70,6 @@ def in_go(code: str) -> str:
 RUN_HERE = [
     "return <button onClick={save}>x</button>;",
     "return <form action={save} />;",
-    "return <my-el onFoo={save} />;",
     "return <input\n    ref={ save }\n  />;",
     "rows.map(save);",
     "rows?.filter( save );",
@@ -84,6 +83,7 @@ RUN_HERE = [
 ]
 # It can go on from here to anywhere
 HANDED_ON = [
+    "return <my-el onFoo={save} />;",
     "return <Button onClick={save} />;",
     "return <motion.div onClick={save} />;",
     "return <button onClick={on ? save : null} />;",
@@ -324,6 +324,8 @@ class TestWarningStays:
             "export function make() {\n  const map = keep;\n  return { map };\n}\n",
             "Grid.prototype.map = keep;\n",
             "export const map = wrap(() => 1);\n",
+            "Reflect.set(Grid.prototype, 'map', keep);\n",
+            "class G<T> {\n  map<F extends (e: T) => void>(f: F): () => void {}\n}\n",
         ],
     )
     def test_the_project_has_a_method_of_the_name(

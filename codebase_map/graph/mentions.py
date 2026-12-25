@@ -52,6 +52,9 @@ _C_LIKE = (".dart", ".swift", ".php", ".rs", ".java", ".kt", ".kts", ".go", ".cs
 _C_LIKE += (".c", ".cc", ".cpp", ".h", ".hpp", ".m", ".mm", ".scala", ".groovy")
 _OTHER = (".rb", ".ex", ".exs", ".lua", ".r", ".jl", ".pl", ".sql", ".ipynb", ".gs")
 _CODE = _PYTHON + _SCRIPT + _MARKUP + _C_LIKE + _OTHER
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# Files that hold no JavaScript; ".gs" is Google Apps Script
+NO_SCRIPTS = tuple({*_PYTHON, *_C_LIKE, *_OTHER} - {".php", ".gs", ".ipynb"})
 
 # Dependencies and build output that only other languages have
 _SKIP_DIRS = set(DEFAULT_EXCLUDE_DIRS) | {

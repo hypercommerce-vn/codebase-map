@@ -11,24 +11,15 @@ from __future__ import annotations
 
 import posixpath
 import re
-from typing import Iterable, Iterator, NamedTuple
+from typing import Iterable, Iterator
 
-from codebase_map.parsers.typescript_parser import _CodeLines
-
-_STATIC = re.compile(r"\b(?:from|import)\s*\Z")
-_CALLED = re.compile(r"\b(?:import|require)\s*\(\s*(?:/\*[^*]*\*/\s*)*\Z")
-_BEFORE = 200  # characters that are looked at before a string
-# `import(path)`, `require("./" + name)`; `require(["a"], ...)` names its files
-_COMPUTED = re.compile(
-    r"(?<![\w$.])(?<!function )(?:import|require)\s*\(\s*"
-    r"(?:[\w$(]|(?P<quote>[\"'])[^\"'\n]*(?P=quote)\s*\+)"
+# These name what they take of the file, or pass on what others then take by name
+_STATIC = re.compile(
+    r"\bimport\b(?:[^;'\"`()*]*\bfrom)?\s*\Z"
+    r"|\bexport\s+(?:type\s+)?(?:\{[^{}]*\}|\*)\s*from\s*\Z"
 )
-_COMPUTED_TEMPLATE = re.compile(r"\b(?:import|require)\(\s*`\$\{")
-
-
-class NamedFile(NamedTuple):
-    source: str  # as it is written
-    is_loaded: bool  # it stands in `import(...)` or `require(...)`
+_FAR = 4000  # characters of an import that are looked at
+_LONGEST = 200  # characters of a path
 
 
 def words_for(paths: Iterable[str]) -> re.Pattern[str]:
@@ -41,30 +32,20 @@ def words_for(paths: Iterable[str]) -> re.Pattern[str]:
         if name.startswith("index."):  # `import("./pages")`, `import("..")`
             words.update((re.escape(posixpath.basename(folder)), r"\.\.?"))
     return re.compile(
-        rf"[\"'`/](?:{'|'.join(sorted(words - {''}))})(?:\.\w+)?/?(?P<quote>[\"'`])"
+        rf"[\"'`/](?:{'|'.join(sorted(words - {''}))})(?:\.\w+)?/?"
+        r"(?P<query>[?#][^\"'`\n]*)?(?P<quote>[\"'`])"
     )
 
 
-def files_named(text: str, words: re.Pattern[str]) -> Iterator[NamedFile]:
-    """The strings of ``text`` that ``words`` finds, but not static imports."""
+def files_named(text: str, words: re.Pattern[str]) -> Iterator[str]:
+    """The strings of ``text`` that ``words`` finds, but not those of static imports.
+
+    `import * as page from "./page"` is one of them: it has the whole file.
+    """
     for match in words.finditer(text):
         end = match.start("quote")
         line = text.rfind("\n", 0, end) + 1
-        start = text.rfind(match["quote"], max(line, end - _BEFORE), end)
-        if start < 0:
+        start = text.rfind(match["quote"], max(line, end - _LONGEST), end)
+        if start < 0 or _STATIC.search(text[max(start - _FAR, 0) : start]):
             continue
-        before = text[max(start - _BEFORE, 0) : start]
-        if not _STATIC.search(before):
-            loaded = _CALLED.search(before) is not None
-            yield NamedFile(text[start + 1 : end], loaded)
-
-
-def loads_any_file(text: str) -> bool:
-    """True for `import(path)`: only the running program knows which file that is."""
-    if _COMPUTED_TEMPLATE.search(text):
-        return True
-    if not _COMPUTED.search(text):
-        return False
-    lines = text.split("\n")  # it may be in a comment
-    code = "\n".join(line for line, _ in _CodeLines.clean_all(lines))
-    return _COMPUTED.search(code) is not None
+        yield text[start + 1 : end - len(match["query"] or "")]
