@@ -65,6 +65,10 @@ VALUES = [
     "(function (cb = make(1)) {\n  run(1);\n})();",
     "on('x', function (cb = make(1)) { run(1); });",
     "class A {\n  go = function (cb = make(1)) { run(1); };\n}",
+    # the object is on the line before, and the parser puts it in front
+    "function f() {\n  await api\n                .save(make(1), run(2));\n}",
+    "function f() {\n  return aVeryLongName\n .save(make(1), run(2));\n}",
+    "const App = {\n  a: (x) => x\n    .then(make(1), run(2)),\n};",
     # what the parser cannot tell to be the end of a template literal
     "window.f = x => `a\n${make(1)}",
 ]

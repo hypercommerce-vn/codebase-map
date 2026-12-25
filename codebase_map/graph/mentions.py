@@ -621,7 +621,7 @@ def _names_in(
 
     ``weak`` marks a name inside a string. ``loose`` marks a place that an edge to
     a function of this name does not account for, because several have the name:
-    ``run(save)`` is no call, ``api.save`` in a script is linked by its last word
+    ``run(save)`` is no call, ``api.save()`` in a script is linked for some objects
     only, and text in a string is not linked at all. The files that are used as a
     value are added to ``values``.
     """

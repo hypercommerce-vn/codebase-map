@@ -1160,7 +1160,7 @@ class TypeScriptParser(BaseParser):
 
         imported: set[str] = set()
         for edge in edges:
-            if edge.edge_type is EdgeType.IMPORTS and "reexport" not in edge.metadata:
+            if edge.edge_type is EdgeType.IMPORTS:
                 imported.update(edge.metadata.get("names", ()))
 
         for edge in edges:
@@ -1205,6 +1205,8 @@ class TypeScriptParser(BaseParser):
             if match.group("one") and not match.group("key"):
                 whole = text
         for node in nodes:
+            if whole and node.parent_class and node.metadata.get("object") == whole:
+                node.metadata["export_default"] = "module.exports"
             if node.parent_class or "nested_in" in node.metadata:
                 continue
             if node.node_type is not NodeType.FUNCTION and _CALL_BY_NAME.search(

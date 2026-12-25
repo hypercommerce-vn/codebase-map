@@ -442,6 +442,10 @@ class TestImpact:
             "api.save();\n",
             "unknown",
         ),
+        "imported function called on window": (
+            'import { save } from "./api.js";\nwindow.save();\n',
+            "affected",
+        ),
         "method of an imported module": (
             'import * as api from "./api.js";\n'
             "function save() {}\n"

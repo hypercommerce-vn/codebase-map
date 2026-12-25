@@ -10,6 +10,7 @@ import pytest
 
 from codebase_map.config import Config, SourceConfig
 from codebase_map.graph.builder import GraphBuilder
+from codebase_map.graph.impact import ImpactReport
 from codebase_map.graph.models import Graph
 from codebase_map.graph.query import QueryEngine
 
@@ -33,13 +34,19 @@ def _build(root: Path, files: dict[str, str], use_cache: bool = False) -> Graph:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     languages = ["typescript"]
-    if any(rel.endswith(".html") for rel in files):
-        languages.append("html")
+    languages += [
+        name for name in ("html", "py") if any(r.endswith(name) for r in files)
+    ]
+    languages = [{"py": "python"}.get(name, name) for name in languages]
     sources = [SourceConfig(path=".", language=language) for language in languages]
     config = Config(project="shop", sources=sources, project_root=root)
     graph = GraphBuilder(config, use_cache=use_cache).build()
     assert "receiver" not in json.dumps(graph.to_dict())
     return graph
+
+
+def _ask(root: Path, files: dict[str, str], query: str) -> ImpactReport:
+    return QueryEngine(_build(root, files)).impact_report(query)
 
 
 def _calls_from(graph: Graph, source: str) -> set[str]:
@@ -140,6 +147,20 @@ class TestImportForms:
         )
         assert _calls_from(graph, "page.load") == {"lib.plain.load"}
 
+    @pytest.mark.parametrize("end", ["module.exports = api;", "exports = api;"])
+    def test_object_that_is_the_whole_module(self, tmp_path: Path, end: str) -> None:
+        """`api.save()` is the method, not the function save() of that file."""
+        graph = _build(
+            tmp_path,
+            {
+                "api.js": "function save() {}\nfunction load() {}\n"
+                f"const api = {{\n  save() {{\n    save();\n  }},\n}};\n{end}\n",
+                "main.js": 'const api = require("./api");\n'
+                "function go() {\n  api.save();\n  api.load();\n}\n",
+            },
+        )
+        assert _calls_from(graph, "main.go") == {"api.api.save", "load"}
+
     def test_page_script(self, tmp_path: Path) -> None:
         """Also when the page has a function with the name of the method."""
         graph = _build(
@@ -156,6 +177,40 @@ class TestImportForms:
         assert graph.metadata["files"]["index.html"]["calls"] == [
             "lib.bookings.bookings.cancel"
         ]
+
+    @pytest.mark.parametrize("own", ["const bookings = { create() {} };", ""])
+    def test_only_the_script_that_imports_the_object(
+        self, tmp_path: Path, own: str
+    ) -> None:
+        """The scripts of a page do not see each other's imports."""
+        graph = _build(
+            tmp_path,
+            {
+                "lib/bookings.js": BOOKINGS,
+                "index.html": f"<script>\n{own}\nfunction one() {{\n"
+                "  bookings.create();\n}\n</script>\n"
+                '<script type="module">\n'
+                'import { bookings } from "./lib/bookings.js";\n'
+                "function two() {\n  bookings\n    .create();\n}\n</script>\n",
+            },
+        )
+        found = "index.html.bookings.create" if own else "create"
+        assert _calls_from(graph, "index.html.one") == {found}
+        assert _calls_from(graph, "index.html.two") == {CREATE}
+
+    def test_an_object_of_another_function_is_not_meant(self, tmp_path: Path) -> None:
+        graph = _build(
+            tmp_path,
+            {
+                "lib/bookings.ts": BOOKINGS,
+                "page.ts": 'import { bookings } from "./lib/bookings";\n'
+                "function test() {\n  const bookings = {\n    create() {},\n  };\n"
+                "  bookings.create();\n}\n"
+                "function submit() {\n  bookings.create();\n}\n",
+            },
+        )
+        assert _calls_from(graph, "page.submit") == {CREATE}
+        assert "page.bookings.create" in _calls_from(graph, "page.test")
 
 
 class TestImpact:
@@ -185,6 +240,63 @@ class TestImpact:
                 e.to_dict() for e in fresh.edges
             ]
             assert cached.metadata["files"] == fresh.metadata["files"]
+
+
+class TestDoubt:
+    """A call that lost its wrong link must not leave "nothing uses this" behind."""
+
+    @pytest.mark.parametrize("call", ["db.query()", "db\n    .query()"])
+    @pytest.mark.parametrize("source", ["pg", "./lib/db", "@unknown/db"])
+    def test_method_named_like_a_function_of_the_file(
+        self, tmp_path: Path, source: str, call: str
+    ) -> None:
+        files = {
+            "lib/db.ts": 'export const db = make("x");\n',
+            "users.ts": f'import {{ db }} from "{source}";\nfunction query() {{}}\n'
+            f"export function list() {{\n  {call};\n}}\n",
+            "main.ts": 'import { list } from "./users";\nlist();\n',
+        }
+        report = _ask(tmp_path, files, "users.query")
+        assert report.status == "unknown"
+        [match] = report.matches
+        assert match.mentions["at"] == [f"users.ts:{4 + call.count(chr(10))}"]
+
+    def test_the_same_in_a_page(self, tmp_path: Path) -> None:
+        files = {
+            "index.html": '<script type="module">\nimport { db } from "pg";\n'
+            "function query() {}\nfunction list() {\n  db.query();\n}\n"
+            "list();\ndb.query();\n</script>\n"
+        }
+        [match] = _ask(tmp_path, files, "query").matches
+        assert match.status == "unknown"
+        assert match.mentions["at"] == ["index.html:5", "index.html:8"]
+
+    @pytest.mark.parametrize("use", ["Object.values(plain)", "plain[name]()"])
+    def test_module_that_is_exported_as_an_object(
+        self, tmp_path: Path, use: str
+    ) -> None:
+        """`export * as plain`: who uses all of it does not name its functions."""
+        files = {
+            "lib/plain.ts": "export function load() {}\nexport function store() {}\n",
+            "lib/index.ts": 'export * as plain from "./plain";\n',
+            "page.ts": 'import { plain } from "./lib";\n'
+            f"export function run(name) {{\n  plain.load();\n  return {use};\n}}\n",
+        }
+        assert _ask(tmp_path, files, "store").status == "unknown"
+        assert _ask(tmp_path, files, "load").status == "affected"
+
+    def test_edges_of_every_kind_are_written_without_it(self, tmp_path: Path) -> None:
+        """``_build`` looks for what is only meant for the builder."""
+        graph = _build(
+            tmp_path,
+            {
+                **TestImpact.FILES,
+                "app.py": "import tasks\n\n\ndef receive():\n    run(tasks.send)\n",
+                "tasks.py": "def send():\n    pass\n",
+            },
+        )
+        kinds = {edge.metadata.get("via", "") for edge in graph.edges}
+        assert kinds == {"", "value"}
 
 
 class TestNotLinked:

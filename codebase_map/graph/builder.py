@@ -789,9 +789,10 @@ class _TsNames:
         self._declared: dict[tuple[str, str], str] = {}
         self._default: dict[str, str] = {}  # file -> node id
         self._whole: dict[str, str] = {}  # the same, for `module.exports = name`
-        # objects with methods in the same two ways; their id is of no node
+        # the same three for objects with methods; the id of an object is no node
         self._objects: dict[tuple[str, str], str] = {}
         self._default_object: dict[str, str] = {}
+        self._whole_object: dict[str, str] = {}
         self._nodes = graph.nodes
         for node in graph.nodes.values():
             if node.metadata.get("language") != "typescript":
@@ -803,6 +804,8 @@ class _TsNames:
                     self._objects[path, node.metadata["object"]] = node.parent_class
                     if node.metadata.get("export_default"):
                         self._default_object[path] = node.parent_class
+                        if node.metadata["export_default"] == "module.exports":
+                            self._whole_object[path] = node.parent_class
                 continue
             self._declared.setdefault((path, node.name), node.id)
             if node.metadata.get("export_default"):
@@ -869,18 +872,18 @@ class _TsNames:
         target = self.resolver.resolve(source, path) if source else None
         if target is None:
             return None
-        found = self._find_method(target, exported, method)
-        if not found and exported == "default":
-            found = self._find_method(target, receiver, method)  # as in ``resolve``
-        return found
+        return self._find_method(target, exported, method)
 
     def _find_method(
         self, path: str, name: str, method: str, depth: int = 0
     ) -> str | None:
         """``method`` of the object that a file exports as ``name``."""
-        if name == "*":  # `import * as api`: api.load is what the file exports
+        if name == "*" and path not in self._whole_object:
+            # `import * as api`: api.load is what the file exports as `load`
             return self._find_export(path, method)
-        if name == "default":
+        if name == "*":  # `const api = require("./api")`, where that is one object
+            owner = self._whole_object[path]
+        elif name == "default":
             owner = self._default_object.get(path)
         else:
             owner = self._objects.get((path, name))
