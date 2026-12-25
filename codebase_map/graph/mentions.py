@@ -979,7 +979,7 @@ def _script_spans(source: str) -> tuple[list[_Span], list[tuple[int, int]]]:
 
 
 def _is_inside(ranges: list[tuple[int, int]], position: int) -> bool:
-    at = bisect_right(ranges, position, key=lambda item: item[0]) - 1
+    at = bisect_right(ranges, (position, float("inf"))) - 1  # no key= in Python 3.9
     return at >= 0 and position < ranges[at][1]
 
 
