@@ -44,7 +44,8 @@ from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 # 1.13 — a file with `export *` says all that it exports itself, and `log.log()`
 # on an import is kept.
 # 1.14 — functions that a wrapper makes are nodes, or notes for the builder.
-CACHE_VERSION = "1.14"
+# 1.15 — scripts too record the names that are handed on instead of called.
+CACHE_VERSION = "1.15"
 CACHE_FILENAME = ".codebase-map-cache.json"
 
 

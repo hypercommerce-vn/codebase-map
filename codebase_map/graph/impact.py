@@ -28,7 +28,7 @@ from codebase_map.graph.mentions import (
     is_beside,
     is_test,
 )
-from codebase_map.graph.models import EdgeType, Graph, Node, NodeType
+from codebase_map.graph.models import Edge, EdgeType, Graph, Node, NodeType
 
 AFFECTED = "affected"
 NONE_FOUND = "none_found"
@@ -113,7 +113,7 @@ _TYPING = re.compile(r"(?:.*[._])?(?:typing\w*|compat|ty?|te|tp)\.Protocol")
 
 @dataclass
 class Reason:
-    """Why an answer is ``unknown``."""
+    """Why an answer is ``unknown``, or why more may be affected."""
 
     code: str
     message: str
@@ -150,6 +150,7 @@ class NodeImpact:
             or self.mentions["total"]
             or self.through_family
             or self.open_ends
+            or self.reasons
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -251,14 +252,19 @@ def _match_text(
             f"  !! {path} (code outside functions)" for path in match.module_level
         ]
     with_places = ("mentioned", "overrides")
-    lines += [f"  - {r.message}" for r in match.reasons if r.code not in with_places]
+    doubts = [f"  - {r.message}" for r in match.reasons if r.code not in with_places]
+    if doubts and match.status == AFFECTED:
+        lines.append("  There may be more that CBM does not see:")
+    lines += doubts
     if match.mentions["total"]:
         if match.status == AFFECTED:
             lines.append(
                 f"  The list may be incomplete. '{node.name}' is also used at these "
                 "places, and CBM cannot tell what they lead to:"
             )
-        lines += [f"  - {r.message}" for r in match.reasons if r.code == "mentioned"]
+        else:
+            named = [r.message for r in match.reasons if r.code == "mentioned"]
+            lines += [f"  - {message}" for message in named]
         if match.mentions in shown:
             lines.append("  ?? the places listed above")
         else:
@@ -306,8 +312,13 @@ class ImpactAnalyzer:
     def __init__(self, graph: Graph) -> None:
         self.graph = graph
         self._users: dict[str, set[str]] = {}
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        # functions that some code surely calls; the others are only handed on
+        self._called: set[str] = set()
         for edge in graph.edges:
             self._users.setdefault(edge.target, set()).add(edge.source)
+            if edge.source != edge.target and not self._only_hands_on(edge):
+                self._called.add(edge.target)
         files = graph.metadata.get("files")
         self._files: dict[str, dict[str, Any]] = (
             files if isinstance(files, dict) else {}
@@ -316,6 +327,7 @@ class ImpactAnalyzer:
         for path, info in self._files.items():
             for target in info.get("calls", ()):
                 self._module_users.setdefault(target, set()).add(path)
+            self._called.update({*info.get("calls", ())} - {*info.get("handed", ())})
         self._mentions = graph.metadata.get("mentions")
         self._unread = graph.metadata.get("unread")
         self._names = {node.name for node in graph.nodes.values()}
@@ -366,6 +378,8 @@ class ImpactAnalyzer:
             if through:
                 reasons.append(Reason("overrides", _family_message(node)))
             status = UNKNOWN if reasons else NONE_FOUND
+        elif not self._is_called(node):
+            reasons = self._doubts(node, mentions)
         ends = []
         for item in affected:
             user = self.graph.nodes.get(item)
@@ -378,12 +392,31 @@ class ImpactAnalyzer:
             node, status, affected, module_level, mentions, reasons, through, ends
         )
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # `rows.map(save)` shows one user of `save`. It does not show that there are no
+    # others, no more than when nothing at all is found: a framework may still call
+    # it, or code that loads the whole file.
+    def _only_hands_on(self, edge: Edge) -> bool:
+        if "handed" in edge.metadata:
+            return True
+        source = self.graph.nodes.get(edge.source)
+        # a function that is written in the call of a wrapper
+        in_wrapper = source is not None and "wrapped" in source.metadata
+        return in_wrapper and edge.metadata.get("via") == "nested"
+
+    def _is_called(self, node: Node) -> bool:
+        return bool(self._starts(node) & self._called)
+
+    @staticmethod
+    def _starts(node: Node) -> set[str]:
+        if node.name in ("__init__", "constructor") and node.parent_class:
+            return {node.id, node.parent_class}  # it runs where the class is created
+        return {node.id}
+
     def _affected(self, node: Node, depth: int) -> tuple[list[str], list[str]]:
         """Ids of what uses ``node`` up to ``depth`` steps away, and the files
         whose top-level code does."""
-        start = {node.id}
-        if node.name in ("__init__", "constructor") and node.parent_class:
-            start.add(node.parent_class)  # it runs where the class is created
+        start = self._starts(node)
         seen = set(start)
         files: set[str] = set()
         frontier = start
@@ -523,6 +556,8 @@ class ImpactAnalyzer:
         path = _posix(node.file_path)
         info = self._files.get(path, {})
         state = info.get("open")
+        if state == "loaded_whole" and node.id in info.get("taken_late", ()):
+            state = None  # all that loads the file takes this function
         outside = _can_be_used_outside(node, parent)
         if state == "used_as_value" and (outside or path.endswith(".py")):
             message = (

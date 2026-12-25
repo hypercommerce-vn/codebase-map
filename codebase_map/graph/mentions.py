@@ -574,7 +574,10 @@ class _GraphIndex:
             if both:
                 self.missed.setdefault(source, set()).update(both)
         self.module_calls = {
-            path: {graph.nodes[i].name for i in info.get("calls", ())}
+            path: {
+                graph.nodes[i].name
+                for i in {*info.get("calls", ())} - {*info.get("handed", ())}
+            }
             for path, info in (graph.metadata.get("files") or {}).items()
         }
 

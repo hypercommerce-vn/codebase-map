@@ -39,6 +39,7 @@ from codebase_map.parsers.function_values import (
     segments,
 )
 from codebase_map.parsers.script_scopes import HIDDEN, Scopes
+from codebase_map.parsers.script_values import values_in
 from codebase_map.parsers.wrapped_values import (
     FoundIn,
     Wrapped,
@@ -696,7 +697,21 @@ class _KnownObjects:
                 return None
         return ("own", target) if target in self._nodes else None
 
-    def for_builder(self, calls: list[list[Any]], is_page: bool) -> Edge | None:
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def name(self, kind: str, what: str) -> tuple[str, str] | None:
+        """The same for a name that stands alone; ``_mark_values`` says what it is."""
+        if kind == "import":
+            return ("name", what) if what in self._clear else None
+        if kind == "own":
+            return kind, what
+        for node in self._nodes.values():  # of a function in another script
+            if node.name == what and not node.parent_class:
+                return None if "nested_in" in node.metadata else ("own", node.id)
+        return None
+
+    def for_builder(
+        self, calls: list[list[Any]], values: list[list[Any]], is_page: bool
+    ) -> Edge | None:
         """An edge that has ``calls`` and what other files can reach here."""
         objects: dict[str, Any] = {}
         exports: dict[str, str] = {}
@@ -714,10 +729,11 @@ class _KnownObjects:
                 objects[record["name"]] = {"ids": record["ids"], "names": names}
             exports.update(note["exports"])
             own.extend(note.get("own", ()))
-        if not any((calls, objects, exports, changed, own)):
+        if not any((calls, values, objects, exports, changed, own)):
             return None
         found = {"objects": objects, "exports": exports, "changed": changed}
         metadata = {"via": "objects", **found, "own": own, "calls": calls}
+        metadata["values"] = values
         return Edge("", "", EdgeType.IMPORTS, metadata)
 
 
@@ -762,6 +778,9 @@ class TypeScriptParser(BaseParser):
 
     # What a subclass appends to the name of a method call before parsing
     member_suffix = ""
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # Functions that a file may name which are in another script of the same page
+    page_names: frozenset[str] = frozenset()
 
     def supported_extensions(self) -> list[str]:
         return [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
@@ -885,6 +904,8 @@ class TypeScriptParser(BaseParser):
         # `const name = (` seen, parameter list still open:
         # (name, line, brace depth before that line, open parentheses)
         pending_arrow: tuple[str, int, int, int] | None = None
+        # where calls were looked for: (start, end, caller, file of top-level code)
+        searched: list[tuple[int, int, str, str]] = []
 
         def new_node(name: str, ntype: NodeType, idx: int, parent: str = "") -> Node:
             owner = parent or rel_module
@@ -946,6 +967,7 @@ class TypeScriptParser(BaseParser):
         def harvest(text: str, caller_id: str, module_file: str = "") -> None:
             """Calls in ``text``, the last part of the segment being read."""
             at = part_end - len(text)
+            searched.append((at, part_end, caller_id, module_file))
             self._harvest_calls(text, caller_id, edges, module_file, at)
 
         def declare_value(value: FunctionValue, idx: int, depth_before: int) -> None:
@@ -1237,11 +1259,14 @@ class TypeScriptParser(BaseParser):
         calls_text = "\n".join(calls for _, calls in cleaned)
         scopes = Scopes(code, calls_text, reader)
         plain = nodes[:]
-        found_in = FoundIn(
-            nodes, edges, lines, line_offsets, scopes, self._imported_names(edges)
-        )
+        imported = self._imported_names(edges)
+        found_in = FoundIn(nodes, edges, lines, line_offsets, scopes, imported)
         wrapped = wrapped_values(reader, self.member_suffix)
+        names = {node.name for node in nodes if not node.parent_class}
+        names.update(value.name for value in wrapped)
+        self._add_values(edges, reader, scopes, names, imported, sorted(searched))
         maybe = self._add_wrapped(found_in, wrapped, make_wrapped)
+        self._mark_values(found_in, [*nodes, *maybe], wrapped)
         nodes.extend(maybe)  # until it is known what all have in common
 
         for node in nodes:
@@ -1267,6 +1292,77 @@ class TypeScriptParser(BaseParser):
         put_in_note(edges, maybe)
 
         return nodes, edges
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # A function that is named and not called: `rows.map(save)`. Up to ``_link_calls``
+    # it is an edge like that of a call, so that all which is found out about calls
+    # holds for it, and then a note for the builder.
+    def _add_values(
+        self,
+        edges: list[Edge],
+        reader: _Reader,
+        scopes: Scopes,
+        names: set[str],
+        imported: set[str],
+        searched: list[tuple[int, int, str, str]],
+    ) -> None:
+        """Add an edge for each place where a function may be handed on.
+
+        ``searched`` are the parts of the file where calls were looked for.
+        """
+        names = names | imported | self.page_names
+        receivers = imported | self.page_names
+        for match in reader.assignments():
+            if reader.code.startswith("{", match.end()):
+                receivers |= {match["name"], "this"}
+        starts = [part[0] for part in searched]
+        for found in values_in(reader, scopes, names, receivers):
+            position = bisect_right(starts, found.at) - 1
+            if position < 0 or found.at >= searched[position][1]:
+                continue  # `run(next = save) {` on the line that declares it
+            _, _, caller, module_file = searched[position]
+            runs = "" if self.member_suffix else found.runs
+            metadata: dict[str, Any] = {"at": found.at, "handed": {"runs": runs}}
+            if found.receiver:
+                metadata["receiver"] = found.receiver
+            if module_file:
+                metadata["module_level"] = module_file
+            edges.append(Edge(caller, found.name, EdgeType.CALLS, metadata))
+
+    def _mark_values(
+        self, file: FoundIn, nodes: list[Node], wrapped: list[Wrapped]
+    ) -> None:
+        """Note what each of these names stands for, and drop those that are no
+        function: ["import", name], ["own", node id] or ["page", name]."""
+        by_id = {node.id: node for node in nodes}
+        places = {value.at for value in wrapped}
+        module = nodes[0].metadata["module"] if nodes else ""
+        kept: list[Edge] = []
+        for edge in file.edges:
+            handed = edge.metadata.get("handed")
+            if handed is None:
+                kept.append(edge)
+                continue
+            at, name = edge.metadata["at"], edge.target
+            line = file.line_of(at)
+            handed["place"] = line, at - file.line_offsets[line - 1]
+            if "receiver" not in edge.metadata:
+                place = file.scopes.variable(name, at)
+                target = by_id.get(f"{module}.{name}")
+                if name in file.imported and file.scopes.is_import(name, at):
+                    handed["is"] = "import", name
+                elif place is None and name in self.page_names:
+                    handed["is"] = "page", name
+                elif place is None or place == HIDDEN or target is None:
+                    continue
+                elif "wrapped" in target.metadata:
+                    if place not in places:
+                        continue
+                elif target.line_start != file.line_of(place):
+                    continue
+                handed.setdefault("is", ("own", f"{module}.{name}"))
+            kept.append(edge)
+        file.edges[:] = kept
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     @staticmethod
@@ -1626,7 +1722,25 @@ class TypeScriptParser(BaseParser):
         edges = [e for e in edges if e.metadata.get("via") != "objects"]
         known = _KnownObjects(notes, edges, by_id)
         calls: list[list[Any]] = []
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        values: list[list[Any]] = []
         for edge in edges:
+            handed = edge.metadata.get("handed")
+            if handed:
+                stands_for = handed.get("is")
+                bound = edge.metadata.get("bound")
+                if bound:
+                    this = method_of_this(by_id.get(edge.source))
+                    stands_for = known.find(*bound, edge.target, this)
+                elif stands_for:
+                    stands_for = known.name(*stands_for)
+                if stands_for:
+                    owner = edge.metadata.get("in_wrapped", "")
+                    in_module = "module_level" in edge.metadata
+                    what = [*stands_for, edge.target, handed["runs"]]
+                    place = handed["place"]
+                    values.append([edge.source, owner, in_module, *what, *place])
+                continue
             receiver = edge.metadata.pop("receiver", "")
             bound = edge.metadata.pop("bound", None)
             if not bound and not (receiver and owners):
@@ -1653,7 +1767,8 @@ class TypeScriptParser(BaseParser):
                     calls.append([owner, False, *found, name])
                     in_module = in_module and owner
                 calls.append([edge.source, in_module, *found, name])
-        note = known.for_builder(calls, is_page=bool(self.member_suffix))
+        edges = [edge for edge in edges if "handed" not in edge.metadata]
+        note = known.for_builder(calls, values, is_page=bool(self.member_suffix))
         return [*edges, note] if note else edges
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP

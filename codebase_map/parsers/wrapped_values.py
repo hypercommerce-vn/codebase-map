@@ -8,8 +8,17 @@
 
 What a wrapper returns cannot be known from the text. A variable that is no function
 after all costs a node too many. One that is left out hides whoever uses it, and with
-that the users of all the code inside. So every call that gets a function counts,
-apart from a short list of those that surely give data.
+that the users of all the code inside. So a call that gets a function counts, apart
+from a short list of those that surely give data.
+
+No node is made for:
+
+* functions in an object: `createSlice({ reducers: { add(state) {} } })`
+* `exports.x = wrap(...)`, and `x = wrap(...)` below `let x`
+* `export default wrap(...)`, which has no name
+* `a ?? wrap(...)`, `on ? wrap(...) : b`
+* `new X(...)`
+* `const { a } = wrap(...)`
 
 The parser reads a file as before and what is found here comes on top: the calls in
 such a statement stay calls of the file, for the wrapper may run the function at once.
@@ -65,6 +74,8 @@ _LOADED = re.compile(
     r"(?:=>\s*(?:\(\s*)?|\breturn\s+)import\s*\(\s*(?P<quote>[\"'])\s*(?P=quote)"
     r"\s*,?\s*\)"
 )
+# These use the default export of what they load, and nothing else
+_TAKES_DEFAULT = frozenset(("lazy", "dynamic", "defineAsyncComponent"))
 _THEN = re.compile(rf"\s*\.\s*(?P<name>{_NAME})\s*\(")
 _MAX_PICK = 500  # characters of `(m) => ({ default: m.Page })`
 _PICK = re.compile(
@@ -93,9 +104,9 @@ class Wrapped(NamedTuple):
     is_exported: bool
     has_function: bool  # one is written in the call
     names: list[tuple[str, int]]  # arguments that are just a name, and where
-    # What `import("./file")` gives: (where the file is named, what is taken of it),
-    # "" when that is not clear
-    loaded: list[tuple[int, str]]
+    # What `import("./file")` gives: (where the file is named, what is taken of it,
+    # if that is certain). The second is "" when it cannot be told.
+    loaded: list[tuple[int, str, bool]]
 
 
 class _Link(NamedTuple):
@@ -253,7 +264,7 @@ class _Finder:
             end -= 1
         named = [link.name for link in value.links if link.name]
         wrapper = named[-1].removesuffix(self._suffix) if named else ""
-        loaded = self._loads(item.value, end) if has_function else []
+        loaded = self._loads(item.value, end, wrapper) if has_function else []
         place = item.name, item.at, item.start, end, wrapper, item.is_exported
         return Wrapped(*place, has_function, names, loaded)
 
@@ -372,8 +383,8 @@ class _Finder:
         return "\n" in self._code[position:at]
 
     # ── what `import()` gives ────────────────────────────────────────
-    def _loads(self, start: int, end: int) -> list[tuple[int, str]]:
-        found: list[tuple[int, str]] = []
+    def _loads(self, start: int, end: int, wrapper: str) -> list[tuple[int, str, bool]]:
+        found: list[tuple[int, str, bool]] = []
         for match in _LOADED.finditer(self._code, start, end):
             taken = "default"
             then = self._then(match.end())
@@ -381,7 +392,9 @@ class _Finder:
                 taken = self._picked(then.end(), self._reader.end_of(then.end() - 1))
                 if self._then(self._reader.end_of(then.end() - 1)):
                     taken = ""
-            found.append((match.start("quote"), taken))
+            is_named = bool(then) and taken not in ("", "default")
+            certain = is_named or (bool(taken) and wrapper in _TAKES_DEFAULT)
+            found.append((match.start("quote"), taken, certain))
         return found
 
     def _then(self, position: int) -> Optional[re.Match[str]]:
@@ -461,8 +474,8 @@ def add_wrapped(
             "id": node.id,
             "uses": _functions_named(file, value, node, by_id, places),
             "loads": [
-                [text, taken]
-                for at, taken in value.loaded
+                [text, taken, certain]
+                for at, taken, certain in value.loaded
                 if (text := _string_at(file, at))
             ],
         }

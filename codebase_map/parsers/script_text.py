@@ -94,6 +94,9 @@ class _Reading(TypeScriptParser):
         self.wrapped = values
         return []
 
+    def _add_values(self, *args) -> None:
+        pass
+
     # What an edge or a node holds is of no use here
     def _mark_receivers(self, *args) -> None:
         pass

@@ -377,7 +377,7 @@ class TestImports:
         imports = {
             edge.target: edge.metadata.get("names")
             for edge in edges
-            if edge.edge_type is EdgeType.IMPORTS
+            if edge.edge_type is EdgeType.IMPORTS and edge.target
         }
         assert imports == {
             "react": {"useState": "useState"},

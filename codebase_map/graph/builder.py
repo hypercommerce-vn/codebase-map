@@ -15,7 +15,7 @@ import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from codebase_map import __version__
 from codebase_map.config import Config, SourceConfig
@@ -28,7 +28,7 @@ from codebase_map.graph.mentions import (
     find_unread,
     open_files,
 )
-from codebase_map.graph.models import Edge, EdgeType, Graph, Node
+from codebase_map.graph.models import Edge, EdgeType, Graph, Node, NodeType
 from codebase_map.graph.python_names import PythonNames
 from codebase_map.parsers.base import BaseParser, decode_source
 from codebase_map.parsers.html_parser import (
@@ -37,7 +37,9 @@ from codebase_map.parsers.html_parser import (
     is_codebase_map_export,
     split_page,
 )
+from codebase_map.parsers.late_loads import files_named, loads_any_file, words_for
 from codebase_map.parsers.python_parser import PythonParser
+from codebase_map.parsers.script_values import OwnMethods
 from codebase_map.parsers.typescript_parser import WHOLE, TypeScriptParser
 
 logger = logging.getLogger(__name__)
@@ -88,6 +90,8 @@ class GraphBuilder:
         # HC-AI | ticket: FDD-TOOL-CODEMAP
         # (posix path, note) of the variables that a wrapper makes
         self._wrapped: list[tuple[str, dict[str, Any]]] = []
+        # (file, the file it loads late, the function it takes of that)
+        self._late: list[tuple[str, str, str]] = []
         # (function or file, name) where each call of that name got an edge
         self._settled: set[tuple[str, str]] = set()
         self._shared_ids: set[str] = set()  # module ids that several files have
@@ -121,6 +125,7 @@ class GraphBuilder:
         self._resolve_python_calls()
         self._unread = find_unread(self.config, self._files, self._failures)
         self._link_python_values()
+        self._link_script_values()
         self._resolve_file_imports()
         self._collect_module_level_calls()
         self._deduplicate_edges()
@@ -415,6 +420,7 @@ class GraphBuilder:
                     tried.append(node)
         uses: list[tuple[str, str]] = []
         open_ones: list[tuple[str, str]] = []
+        late: list[tuple[str, tuple[str, str, str]]] = []
         for path, note in self._wrapped:
             node = nodes.get(note["id"]) or maybe.get(note["id"], (None,))[0]
             if node is None or _posix(node.file_path) != path:
@@ -423,9 +429,12 @@ class GraphBuilder:
                 what if kind == "own" else names.surely(path, what)
                 for kind, what in note["uses"]
             ]
-            for source, taken in note["loads"]:
+            for source, taken, is_certain in note["loads"]:
                 target = names.resolver.resolve(source, path) if taken else None
-                found.append(names.exported(target, taken) if target else None)
+                function = names.exported(target, taken) if target else None
+                found.append(function)
+                if target and function and is_certain:
+                    late.append((node.id, (path, target, function)))
             uses += [(node.id, target) for target in found if target]
             if None in found:
                 open_ones.append((path, node.id))
@@ -444,13 +453,14 @@ class GraphBuilder:
                         self.graph.add_edge(
                             Edge(user, name, EdgeType.CALLS, dict(metadata))
                         )
+        self._late = [load for user, load in late if user in nodes and load[2] in nodes]
         for node in tried:
             if nodes.get(node.id) is not node:
                 names.drop_made(node)
         for user, target in uses:
             if user != target and user in nodes and target in nodes:
                 self.graph.add_edge(
-                    Edge(user, target, EdgeType.CALLS, {"via": "value"})
+                    Edge(user, target, EdgeType.CALLS, dict(_HANDED_ON))
                 )
         # `const Page = lazy(() => import("@ui/page"))`, which CBM did not find: the
         # function in there can be called `Page` too, and `<Page />` is its use
@@ -617,6 +627,74 @@ class GraphBuilder:
         self.graph.edges = kept
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # The same for scripts: `rows.map(save)`, `useQuery({ queryFn: api.load })`.
+    # Whoever names a function uses it, but where it goes from there is not looked
+    # for. So ``impact`` still reports the place, except where the page or a method
+    # of the language runs the function right there.
+    def _link_script_values(self) -> None:
+        names = self._ts_names
+        nodes = self.graph.nodes
+        texts = [*self._texts.values(), *self._unread[1]]
+        own = OwnMethods(
+            {node.name for node in nodes.values()},
+            [text.text for text in texts if not text.path.endswith(_PY_EXTENSION)],
+        )
+        known = {
+            (edge.metadata.get("module_level") or edge.source, edge.target)
+            for edge in self.graph.edges
+            if edge.edge_type is not EdgeType.IMPORTS
+        }
+        for path, note in self._objects:
+            for source, owner, in_module, *item in note["values"]:
+                kind, what, name, runs, line, column = item
+                if owner in nodes and "wrapped" in nodes[owner].metadata:
+                    source, in_module = owner, False
+                if not (in_module or source in nodes):
+                    continue
+                targets = self._value_targets(path, kind, what, name)
+                for target in targets:
+                    user = path if in_module else source
+                    if source == target or (user, target) in known:
+                        continue
+                    known.add((user, target))
+                    metadata = dict(_HANDED_ON)
+                    if in_module:
+                        metadata["module_level"] = path
+                    edge = Edge(source, target, EdgeType.CALLS, metadata)
+                    self.graph.add_edge(edge)
+                if len(targets) != 1 or not runs or runs in own:
+                    continue
+                if kind == "own" or names.is_only(path, what, targets[0]):
+                    self._texts[path].linked.add((line, column, name))
+
+    def _value_targets(self, path: str, kind: str, what: str, name: str) -> list[str]:
+        """The functions that a name stands for: none, one, or one and a wrapped one."""
+        names = self._ts_names
+        found: list[str | None] = [what]
+        if kind != "own" and names is None:
+            return []
+        if kind == "name":  # as in ``_resolve_typescript_calls``
+            made = names.made(path, what)
+            found = [names.resolve(path, what) or made]
+            found += [made] if names.is_exported(made) else []
+        elif kind == "import":
+            found = [names.method(path, what, name)]
+        elif kind == "listed":
+            found = [names.resolve(path, what) or names.made(path, what)]
+        result: list[str] = []
+        for node_id in found:
+            node = self.graph.nodes.get(node_id or "")
+            if node is None or node.id in result:
+                continue
+            is_class = node.node_type is NodeType.CLASS or (
+                node.node_type is NodeType.ROUTE and not node.parent_class
+            )
+            if is_class or (kind == "own" and _posix(node.file_path) != path):
+                continue
+            result.append(node.id)
+        return result
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
     # VIBE-103: which project files each file imports at runtime. Stored per
     # file as ``imports`` in the snapshot metadata, so a change to a constant
     # in one file can be traced to the code that uses it. Type-only imports
@@ -658,6 +736,7 @@ class GraphBuilder:
     def _collect_module_level_calls(self) -> None:
         kept: list[Edge] = []
         calls: dict[str, set[str]] = {}
+        run: set[tuple[str, str]] = set()  # those that are not only handed on
         for edge in self.graph.edges:
             edge.metadata.pop("hidden", None)
             path = edge.metadata.get("module_level")
@@ -665,6 +744,8 @@ class GraphBuilder:
                 kept.append(edge)
             elif edge.target in self.graph.nodes:
                 calls.setdefault(path, set()).add(edge.target)
+                if "handed" not in edge.metadata:
+                    run.add((path, edge.target))
             elif "has_twin" in edge.metadata:
                 continue
             elif path in self._texts and (path, edge.target) not in self._settled:
@@ -676,6 +757,9 @@ class GraphBuilder:
         for path, targets in calls.items():
             if path in self._files:
                 self._files[path]["calls"] = sorted(targets)
+                handed = sorted(t for t in targets if (path, t) not in run)
+                if handed:
+                    self._files[path]["handed"] = handed
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # STACK-102: the parts of the project the graph says nothing about
@@ -697,9 +781,13 @@ class GraphBuilder:
     # `const stop = watch(() => save())`: nothing has to use `stop` for `save` to
     # run. The place where the wrapper gets the function is then the one to look at.
     def _doubt_unused(self, mentions: dict[str, Any]) -> dict[str, Any]:
-        used = {edge.target for edge in self.graph.edges if edge.source != edge.target}
+        used = {
+            edge.target
+            for edge in self.graph.edges
+            if edge.source != edge.target and "handed" not in edge.metadata
+        }
         for info in self._files.values():
-            used.update(info.get("calls", ()))
+            used.update({*info.get("calls", ())} - {*info.get("handed", ())})
         added: dict[str, Any] = {}
         for node in self.graph.nodes.values():
             if "wrapped" not in node.metadata or node.id in used:
@@ -778,6 +866,54 @@ class GraphBuilder:
                 pattern = next(filter(None, match.groups()))
                 loaded.update(names.resolver.under(pattern, text.path))
         self._mark_open(loaded, "loaded_whole")
+        if self._late:
+            self._mark_taken_late(names, texts)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # `lazy(() => import("./page"))` uses the default export of the file. Where that
+    # is all that loads it, "loaded as a whole" is no doubt about this function.
+    def _mark_taken_late(self, names: "_TsNames", texts: dict[str, SourceText]) -> None:
+        scripts = [t for t in texts.values() if not t.path.endswith(_PY_EXTENSION)]
+        if any(loads_any_file(text.text) for text in scripts):
+            return
+        resolver = names.resolver
+        others = {target for _, target in names.used_whole()}
+        for path, source in names.loaded:
+            if resolver.resolve(source, path) is None:
+                others.update(resolver.similar(source))
+        for text in scripts:
+            if any(hint in text.text for hint in _LOADED_HINTS):
+                for match in _LOADED_FOLDER.finditer(text.text):
+                    pattern = next(filter(None, match.groups()))
+                    others.update(resolver.under(pattern, text.path))
+        known = Counter((path, target) for path, target, _ in self._late)
+        # `export * from "./page"`: who loads that file has the page as well
+        passes_on: dict[str, set[str]] = {}
+        passed_by: dict[str, set[str]] = {}
+        for path in self._files:
+            passes_on[path] = {*names.passed_on(path)}
+            if posixpath.basename(path).startswith("index."):
+                passes_on[path].update(self._files[path].get("imports", ()))
+            for target in passes_on[path]:
+                passed_by.setdefault(target, set()).add(path)
+        wanted = _all_from({target for _, target in known}, passed_by)
+        words = words_for(wanted)
+        places: Counter[tuple[str, str]] = Counter()
+        for text in scripts:
+            for file in files_named(text.text, words):
+                is_path = file.is_loaded or "/" in file.source or file.source[0] == "."
+                target = resolver.resolve(file.source, text.path) if is_path else None
+                if target:
+                    places[text.path, target] += 1
+                elif file.is_loaded:
+                    others.update(resolver.similar(file.source))
+        others.update(place[1] for place, n in places.items() if n > known[place])
+        others = _all_from(others, passes_on)
+        for _, _, function in self._late:
+            path = _posix(self.graph.nodes[function].file_path)
+            if path not in others:
+                taken = {*self._files[path].get("taken_late", ()), function}
+                self._files[path]["taken_late"] = sorted(taken)
 
     def _note_python_module(self, edge: Edge, path: str, target: str | None) -> None:
         """Remember which name of the file ``path`` stands for a whole module."""
@@ -894,6 +1030,10 @@ _PARSE_REVISION = "3"
 # VIBE-102: helpers for content fingerprints and TypeScript import resolution
 _TS_EXTENSIONS = (".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts")
 _PY_EXTENSION = ".py"
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# The edge to a function of a script that is named and not called. ``via`` alone does
+# not say that: `api.cancel()` runs the function that `api` lists as `cancel`.
+_HANDED_ON = {"via": "value", "handed": True}
 # `export * from` chains longer than this are not followed
 _MAX_REEXPORT_DEPTH = 5
 # STACK-102: a folder loaded by pattern: import.meta.glob("./pages/*.tsx"),
@@ -932,6 +1072,17 @@ def _import_kind(edge: Edge) -> str:
     if "names" in edge.metadata or edge.metadata.get("side_effect"):
         return "names"
     return "whole"
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _all_from(start: set[str], following: dict[str, set[str]]) -> set[str]:
+    """``start`` and all that ``following`` leads to from there."""
+    found, waiting = set(start), list(start)
+    while waiting:
+        new = following.get(waiting.pop(), set()) - found
+        found |= new
+        waiting += new
+    return found
 
 
 def _posix(path: str) -> str:
@@ -1008,7 +1159,8 @@ class _TsNames:
         self._made_default: dict[str, str] = {}
         self._made_whole: dict[str, str] = {}
         self._made_exported: set[str] = set()
-        self._with_made = False
+        # While ``_link_wrapped`` runs, some of them have no node in the graph yet
+        self._made_nodes: dict[str, Node] = {}
         for node in graph.nodes.values():
             if node.metadata.get("language") != "typescript" or node.parent_class:
                 continue
@@ -1034,6 +1186,7 @@ class _TsNames:
     def add_made(self, node: Node) -> None:
         path = _posix(node.file_path)
         self._made[path, node.name] = node.id
+        self._made_nodes[node.id] = node
         if "exported" in node.metadata:
             self._made_exported.add(node.id)
         how = node.metadata.get("export_default")
@@ -1045,6 +1198,8 @@ class _TsNames:
     def drop_made(self, node: Node) -> None:
         path = _posix(node.file_path)
         self._made.pop((path, node.name), None)
+        self._made_nodes.pop(node.id, None)
+        self._made_exported.discard(node.id)
         for table in (self._made_default, self._made_whole):
             if table.get(path) == node.id:
                 del table[path]
@@ -1066,6 +1221,33 @@ class _TsNames:
         if not found and exported == "default" and target not in self._default:
             found = self._made_export(target, name)  # as in ``resolve``
         return found
+
+    def used_whole(self) -> Iterator[tuple[str, str]]:
+        """(file, other file it has as one object), as with `import * as api`."""
+        for path, table in self.imports.items():
+            for source, exported in table.values():
+                target = self.resolver.resolve(source, path) if exported == "*" else ""
+                if target:
+                    yield path, target
+        for path, passed in self._reexports.items():
+            for source, names in passed:
+                if names and "*" in names.values():
+                    target = self.resolver.resolve(source, path)
+                    if target:
+                        yield path, target
+
+    def passed_on(self, path: str) -> Iterator[str]:
+        """The files whose functions ``path`` exports as well."""
+        for source, _ in self._reexports.get(path, []):
+            target = self.resolver.resolve(source, path)
+            if target:
+                yield target
+
+    def is_only(self, path: str, local: str, node_id: str) -> bool:
+        """True when an import surely is this function, and no whole module as well."""
+        if self.imports.get(path, {}).get(local, ("", "*"))[1] == "*":
+            return False
+        return self.surely(path, local) == node_id
 
     def is_exported(self, made: str | None) -> bool:
         return made in self._made_exported
@@ -1100,19 +1282,19 @@ class _TsNames:
         return self.exported(target, exported)
 
     def exported(self, path: str, name: str) -> str | None:
-        """The one function that a file exports as ``name``, if that is certain."""
-        return self._also_made(lambda: self._module_function(path, name, default=True))
+        """The one function that a file exports as ``name``, if that is certain.
 
-    def _also_made(self, find: Callable[[], str | None]) -> str | None:
+        To ``_link_wrapped`` it may be a wrapped value that has no node yet.
+        """
+        return self._also_made(
+            lambda made: self._module_function(path, name, made, default=True)
+        )
+
+    def _also_made(self, find: Callable[[bool], str | None]) -> str | None:
         """What ``find`` says, and if that is nothing, what it says with the wrapped
         values: a second function of the name must not make the first one unclear."""
-        found = find()
-        if found or not self._made:
-            return found
-        self._with_made = True
-        found = find()
-        self._with_made = False
-        return found
+        found = find(False)
+        return find(True) if not found and self._made else found
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # The functions of objects, `const api = { save() {}, cancel: stop }`
@@ -1138,15 +1320,15 @@ class _TsNames:
 
     def method(self, path: str, receiver: str, name: str) -> str | None:
         """The function that ``receiver.name()`` runs, where that is imported."""
-        return self._also_made(lambda: self._method(path, receiver, name))
+        return self._also_made(lambda made: self._method(path, receiver, name, made))
 
-    def _method(self, path: str, receiver: str, name: str) -> str | None:
+    def _method(self, path: str, receiver: str, name: str, made: bool) -> str | None:
         holder = self._imported_holder(path, receiver)
         if holder is None or {name, "*"} & self._changed.get(holder, set()):
             return None
         home, variable = holder
         if variable == "*":
-            return self._module_function(home, name)
+            return self._module_function(home, name, made)
         record = self._objects[holder]
         node = self._nodes.get(record["ids"].get(name, ""))
         if node is not None:
@@ -1182,11 +1364,16 @@ class _TsNames:
         )
 
     def _module_function(
-        self, path: str, name: str, depth: int = 0, default: bool = False
+        self,
+        path: str,
+        name: str,
+        made: bool,
+        depth: int = 0,
+        default: bool = False,
     ) -> str | None:
         """The function that the module ``path`` exports as ``name``.
 
-        Its default export only with ``default``.
+        A wrapped value only with ``made``, its default export only with ``default``.
         """
         if depth > _MAX_REEXPORT_DEPTH or (name == "default" and not default):
             return None
@@ -1194,23 +1381,29 @@ class _TsNames:
         found = self._declared.get((path, local))
         if name == "default":
             found = self._default.get(path)
-        if self._with_made and not found:
+        is_made = made and not found
+        if is_made:
             found = self._made.get((path, local))
             if name == "default":
                 found = self._made_default.get(path)
         if found and name == "default":
             return found
-        if found in self._made_exported:
+        if is_made and found in self._made_exported:
             return found
         if local == name and self._is_from_elsewhere(path, name):
             found = None  # what is exported is not the function of the file
-        if found and (local != name or self._nodes[found].metadata.get("exported")):
+        if found and local != name:
             return found
+        node = (self._made_nodes if is_made else self._nodes).get(found or "")
+        if node is not None and node.metadata.get("exported"):
+            return node.id
         return self._one_of_hops(
             path,
             name,
             local,
-            lambda file, item: self._module_function(file, item, depth + 1, default),
+            lambda file, item: self._module_function(
+                file, item, made, depth + 1, default
+            ),
         )
 
     def _passes_on(self, path: str, name: str) -> list[tuple[str, str]]:

@@ -483,14 +483,14 @@ class TestNoSilence:
         assert (found.affected, found.mentions["at"]) == (["k.go"], ["k.ts:1"])
 
     def test_handed_on_next_to_a_use_in_another_one(self, tmp_path: Path) -> None:
-        """`Page` uses `Row`. The file does not, or `register(Row)` were explained."""
+        """`Page` uses `Row`. The file only hands it on, and that place stays."""
         code = (
             "const Row = memo(() => 1);\nexport const Page = memo(() => <Row />);\n"
             "register(Row);\n"
         )
         found = impact(build(tmp_path, {"k.tsx": code}), "k.Row")
         assert found.affected == ["k.Page"]
-        assert found.module_level == []
+        assert found.module_level == ["k.tsx"]
         assert found.mentions["at"] == ["k.tsx:3"]
 
     def test_the_wrapper_gets_a_whole_module(self, tmp_path: Path) -> None:
@@ -634,6 +634,7 @@ class TestWithTheRest:
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 ONE = "export const x{i} = memo(() => {{ load(); const g{i} = () => x{i}(); }});"
 SIZES = {
+    "own name": lambda n: "var save = debounce((save) => save(), 1);\n" * n,
     "many": lambda n: "\n".join(ONE.format(i=i) for i in range(n)),
     "many on one line": lambda n: "".join(ONE.format(i=i) for i in range(n)),
     "in one statement": lambda n: "const "
@@ -646,6 +647,148 @@ SIZES = {
     "made of each other": lambda n: "function b0() {}\n"
     + "\n".join(f"const b{i + 1} = memo(b{i});" for i in range(n)),
 }
+
+
+# Everything that can load the page besides `lazy`, and does not say what it uses
+ALSO_LOADED = {
+    "await import": "const m = await import('./page');\nm.default();\n",
+    "its default": "const { default: P } = await import('./page');\nP();\n",
+    "on the next line": "const m = await import(\n  './page'\n);\nm.default();\n",
+    "with a comment": "const m = await import(/* a */ './page');\nm.default();\n",
+    "then": "import('./page').then((m) => m.default());\n",
+    "require": "const P = require('./page').default;\nP();\n",
+    "namespace": "import * as ns from './page';\nns.default();\n",
+    "route object": "export const routes = [{ lazy: () => import('./page') }];\n",
+    "other wrapper": "const Q = retry(() => import('./page'));\nQ();\n",
+    "body": "const Q = lazy(async () => {\n  const m = await import('./page');\n"
+    "  return m;\n});\n",
+    "template": "const get = (k) => import(`./${k}`);\n",
+    "any path": "const get = (path) => import(path);\n",
+    "joined path": "const get = (k) => import('./' + k);\n",
+    "glob": "const pages = import.meta.glob('./*.tsx');\n",
+    "unknown alias": "import P from '#x/page';\nP();\n",
+}
+
+
+class TestLoadedLateAndAlso:
+    """`lazy` shows one user of the page. It ends the doubt about the others only
+    where nothing else loads the file."""
+
+    PAGE = "export default function Page() {\n  return 1;\n}\n"
+    APP = "const P = lazy(() => import('./page'));\n"
+    APP += "export function App() {\n  return <P />;\n}\n"
+
+    def _codes(self, root: Path, files: dict[str, str]) -> list[str]:
+        graph = build(root, {"page.tsx": self.PAGE, "app.tsx": self.APP, **files})
+        found = impact(graph, "page.Page")
+        assert found.status == "affected"
+        assert {"app.App", "app.P"} <= set(found.affected)
+        assert found.may_be_incomplete == bool(found.reasons)
+        return [reason.code for reason in found.reasons]
+
+    @pytest.mark.parametrize(
+        "files",
+        [
+            {},
+            {"b.tsx": "const Q = dynamic(() => import('./page'), { ssr: false });\n"},
+            {"b.tsx": "import P from './page';\n"},
+            {"b.ts": "log('page', './pages', 'a/page/b');\n// how to import(path)\n"},
+            {"b.ts": "loader.require(name);\nfunction require(id) {}\n"},
+        ],
+    )
+    def test_nothing_else_does(self, tmp_path: Path, files: dict[str, str]) -> None:
+        assert self._codes(tmp_path, files) == []
+
+    @pytest.mark.parametrize("how", ALSO_LOADED)
+    def test_something_else_does(self, tmp_path: Path, how: str) -> None:
+        files = {"b.tsx": ALSO_LOADED[how]}
+        assert self._codes(tmp_path, files)
+
+    def test_in_a_file_that_is_not_read(self, tmp_path: Path) -> None:
+        text = "<script>\nexport default { p: () => import('./page') };\n</script>\n"
+        assert self._codes(tmp_path, {"b.vue": text}) == ["file_loaded_whole"]
+
+    def test_in_a_file_of_a_framework(self, tmp_path: Path) -> None:
+        """Next.js calls it too, by where the file is."""
+        files = {
+            "app/shop/page.tsx": self.PAGE,
+            "m.tsx": self.APP.replace("./page", "./app/shop/page"),
+        }
+        found = impact(build(tmp_path, files), "app.shop.page.Page")
+        assert [reason.code for reason in found.reasons] == ["entry_point"]
+
+    def test_what_it_takes_is_not_the_default(self, tmp_path: Path) -> None:
+        page = "export function Page() {}\nexport function other() {}\n"
+        late = "lazy(() => import('./page').then((m) => ({ default: m.Page })));\n"
+        files = {"page.tsx": page, "app.tsx": f"const P = {late}"}
+        graph = build(tmp_path, files)
+        found = impact(graph, "page.Page")
+        assert [reason.code for reason in found.reasons] == ["mentioned"]
+        [reason] = impact(graph, "page.other").reasons
+        assert reason.code == "file_loaded_whole"
+
+    @pytest.mark.parametrize("loads", [True, False])
+    def test_a_file_that_passes_it_on(self, tmp_path: Path, loads: bool) -> None:
+        late = "lazy(() => import('./page').then((m) => ({ default: m.Page })));\n"
+        files = {
+            "page.tsx": "export function Page() {}\n",
+            "app.tsx": f"const P = {late}",
+            "b.ts": "export * from './page';\n",
+            "c.ts": "export * from './b';\n",
+            "d.ts": "const m = await import('./c');\n" if loads else "log(1);\n",
+        }
+        found = impact(build(tmp_path, files), "page.Page")
+        codes = {reason.code for reason in found.reasons}
+        assert ("file_loaded_whole" in codes) == loads
+
+    def test_a_static_import_as_before(self, tmp_path: Path) -> None:
+        files = {
+            "page.tsx": self.PAGE,
+            "app.tsx": "import P from './page';\nexport const App = () => <P />;\n",
+            "b.ts": "const m = await import('./page');\n",
+        }
+        assert impact(build(tmp_path, files), "page.Page").reasons == []
+
+
+class TestValueThatIsNoFunction:
+    """`const db = createClient(config)` is looked at, and then is no node."""
+
+    MADE = [
+        "const cfg = { a: 1 };\nconst db = createClient(cfg);\n",
+        "import { cfg } from 'lib';\nconst db = memo(cfg);\n",
+        "const db = memo(gone);\n",
+    ]
+    EXPORTS = [
+        "",
+        "module.exports = { db };\n",
+        "module.exports = Object.freeze({ db });\n",
+        "module.exports = on ? { db } : {};\n",
+        "module.exports = db;\n",
+        "exports.db = db;\n",
+        "Object.assign(module.exports, { db });\n",
+        "export default { db };\n",
+        "export default db;\n",
+        "export { db };\n",
+        "export { db as store };\n",
+        "export { db } from './z';\n",
+        "window.db = db;\n",
+    ]
+    USES = [
+        "import { db } from './db';\nconst store = memo(db);\n",
+        "const { db } = require('./db');\nconst store = makeStore(db);\n",
+        "import store from './db';\nrun(store, store.db);\nstore.db();\n",
+        "import * as all from './db';\nconst g = memo(() => all.db());\n",
+        "const P = lazy(() => import('./db').then((m) => ({ default: m.db })));\n",
+    ]
+
+    @pytest.mark.parametrize("use", USES)
+    @pytest.mark.parametrize("export", EXPORTS)
+    def test_every_way_to_name_it(self, tmp_path: Path, export: str, use: str) -> None:
+        for number, made in enumerate(self.MADE):
+            files = {"db.js": made + export, "app.js": use}
+            graph = build(tmp_path / str(number), files)
+            assert "db.db" not in graph.nodes
+            assert all(edge.target != "db.db" for edge in graph.edges)
 
 
 class TestTime:

@@ -62,7 +62,11 @@ def places(report: ImpactReport) -> list[str]:
 
 def assert_not_reassuring(report: ImpactReport) -> None:
     text = report.to_text()
-    assert report.status == "unknown"
+    assert report.status in ("unknown", "affected")
+    if (
+        report.matches and not report.approximate
+    ):  # also where the code that names it is shown
+        assert report.may_be_incomplete
     assert not [word for word in REASSURING if word in text], text
 
 
@@ -251,12 +255,12 @@ class TestAffected:
             "a.tsx": 'import { save } from "./lib"\n'
             "export function A() {\n  save()\n}\n",
             "b.tsx": 'import { save } from "./lib"\nexport function B() {\n'
-            "  return <button onClick={save} />\n}\n",
+            "  return <Button onClick={save} />\n}\n",
             "lib.ts": "export function save() {}\n",
         }
         report = ask(tmp_path, files, "save")
         assert report.status == "affected"
-        assert report.matches[0].affected == ["a.A"]
+        assert report.matches[0].affected == ["a.A", "b.B"]
         assert places(report) == ["b.tsx:3"]
         assert "may be incomplete" in report.to_text()
 
@@ -1245,7 +1249,7 @@ class TestMentioned:
     @pytest.mark.parametrize(
         "files, place",
         [
-            ({"a.tsx": IMPORT + "const x = <b onClick={save} />\n"}, "a.tsx:2"),
+            ({"a.tsx": IMPORT + "const x = <B onClick={save} />\n"}, "a.tsx:2"),
             ({"a.ts": IMPORT + "const routes = { '/save': save }\n"}, "a.ts:2"),
             ({"a.ts": IMPORT + "button.onclick = save\n"}, "a.ts:2"),
             ({"a.ts": IMPORT + "export default { save }\n"}, "a.ts:2"),
@@ -1260,7 +1264,7 @@ class TestMentioned:
             ({"Page.vue": '<template><b @click="save" /></template>'}, "Page.vue:1"),
             ({"a.tsx": IMPORT + "const x = [\n<save>\n</save>]\n"}, "a.tsx:3"),
             (
-                {"a.tsx": IMPORT + "f(<p>(/m) <b onClick={save}>x</b></p>)\n"},
+                {"a.tsx": IMPORT + "f(<p>(/m) <B onClick={save}>x</B></p>)\n"},
                 "a.tsx:2",
             ),
         ],
@@ -1955,7 +1959,7 @@ class TestGlobalScripts:
     def test_a_quote_in_a_regular_expression(self, tmp_path) -> None:
         text = (
             'import { save } from "./lib"\n'
-            'const f = r => r.replace(/"/g, \'\').split(",").map(save).join(",")\n'
+            'const f = r => r.replace(/"/g, \'\').split(",").map(save || r).join("")\n'
         )
         report = ask(tmp_path, {**TestMentioned.LIB, "a.ts": text}, "save")
         assert_not_reassuring(report)
@@ -2762,12 +2766,13 @@ class TestTemplateLiteralInAnother:
                 "\n/* it's */\nfunction save() {\n  return 1;\n}\n"
             ),
         }
-        return ask(root, files, name).status
+        report = ask(root, files, name)
+        return "open" if report.may_be_incomplete else report.status
 
     @pytest.mark.parametrize("text", TEXTS)
     @pytest.mark.parametrize("use", USES)
     def test_a_use_is_seen(self, tmp_path: Path, use: str, text: str) -> None:
-        assert self._status(tmp_path, self.USES[use] % text) == "unknown"
+        assert self._status(tmp_path, self.USES[use] % text) == "open"
 
     @pytest.mark.parametrize("text", TEXTS)
     @pytest.mark.parametrize(
@@ -2781,9 +2786,9 @@ class TestTemplateLiteralInAnother:
         code = "log(`\\`npm x\\` may save time`, `${x}`);"
         assert self._status(tmp_path, code) == "none_found"
         code = "later(`${x ? `it's \\\\` : ''}`, save, 'a');"
-        assert self._status(tmp_path, code) == "unknown"
+        assert self._status(tmp_path, code) == "open"
 
     @pytest.mark.parametrize("text", TEXTS)
     def test_a_file_used_as_a_value(self, tmp_path: Path, text: str) -> None:
         code = f"later(`${{x ? `{text} ${{pick(lib)}}` : ''}}`);"
-        assert self._status(tmp_path, code, "run") == "unknown"
+        assert self._status(tmp_path, code, "run") == "open"

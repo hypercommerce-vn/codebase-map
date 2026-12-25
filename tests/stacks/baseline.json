@@ -67,10 +67,7 @@
       "src/preload.ts:listCustomers"
     ],
     "missing_calls": [],
-    "missing_module_calls": [
-      "src/main.ts:@module>src/main.ts:handleCreateCustomer",
-      "src/main.ts:@module>src/main.ts:handleListCustomers"
-    ],
+    "missing_module_calls": [],
     "missing_endpoints": [],
     "fp_endpoints": [],
     "missing_links": [
@@ -82,34 +79,24 @@
       "src/db.ts:insertCustomer>customers"
     ],
     "impact_missing": [
-      "src/db.ts:getAllCustomers <- src/main.ts:@module",
       "src/db.ts:getAllCustomers <- src/renderer/App.tsx:App",
       "src/db.ts:getAllCustomers <- src/renderer/App.tsx:loadCustomers",
-      "src/db.ts:insertCustomer <- src/main.ts:@module",
       "src/db.ts:insertCustomer <- src/renderer/CustomerForm.tsx:CustomerForm",
       "src/db.ts:insertCustomer <- src/renderer/CustomerForm.tsx:handleSubmit",
-      "src/main.ts:handleCreateCustomer <- src/main.ts:@module",
       "src/main.ts:handleCreateCustomer <- src/renderer/App.tsx:App",
       "src/main.ts:handleCreateCustomer <- src/renderer/CustomerForm.tsx:CustomerForm",
       "src/main.ts:handleCreateCustomer <- src/renderer/CustomerForm.tsx:handleSubmit",
-      "src/main.ts:handleListCustomers <- src/main.ts:@module",
       "src/main.ts:handleListCustomers <- src/renderer/App.tsx:App",
       "src/main.ts:handleListCustomers <- src/renderer/App.tsx:loadCustomers",
       "src/main.ts:handleListCustomers <- src/renderer/index.tsx:@module"
     ],
     "impact_extra": [],
     "impact_no_node": [],
-    "impact_unknown": [
-      "src/main.ts:handleCreateCustomer",
-      "src/main.ts:handleListCustomers"
-    ],
+    "impact_unknown": [],
     "impact_wrong": [],
     "silent_partial": [],
     "false_safe": [],
-    "needless_unknown": [
-      "src/preload.ts:createCustomer",
-      "src/preload.ts:listCustomers"
-    ],
+    "needless_unknown": [],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": []
@@ -165,10 +152,7 @@
     },
     "missing_functions": [],
     "missing_calls": [],
-    "missing_module_calls": [
-      "server/routes/customers.js:@module>server/controllers/customerController.js:getCustomers",
-      "server/routes/customers.js:@module>server/controllers/customerController.js:postCustomer"
-    ],
+    "missing_module_calls": [],
     "missing_endpoints": [
       "GET /api/customers",
       "POST /api/customers",
@@ -186,24 +170,17 @@
     "impact_missing": [
       "server/controllers/customerController.js:getCustomers <- client/src/App.jsx:App",
       "server/controllers/customerController.js:getCustomers <- client/src/App.jsx:load",
-      "server/controllers/customerController.js:getCustomers <- server/routes/customers.js:@module",
       "server/controllers/customerController.js:postCustomer <- client/src/App.jsx:App",
       "server/controllers/customerController.js:postCustomer <- client/src/CustomerForm.jsx:CustomerForm",
       "server/controllers/customerController.js:postCustomer <- client/src/CustomerForm.jsx:submit",
-      "server/controllers/customerController.js:postCustomer <- server/routes/customers.js:@module",
       "server/services/customerService.js:createCustomer <- client/src/CustomerForm.jsx:CustomerForm",
       "server/services/customerService.js:createCustomer <- client/src/CustomerForm.jsx:submit",
-      "server/services/customerService.js:createCustomer <- server/routes/customers.js:@module",
       "server/services/customerService.js:listCustomers <- client/src/App.jsx:App",
-      "server/services/customerService.js:listCustomers <- client/src/App.jsx:load",
-      "server/services/customerService.js:listCustomers <- server/routes/customers.js:@module"
+      "server/services/customerService.js:listCustomers <- client/src/App.jsx:load"
     ],
     "impact_extra": [],
     "impact_no_node": [],
-    "impact_unknown": [
-      "server/controllers/customerController.js:getCustomers",
-      "server/controllers/customerController.js:postCustomer"
-    ],
+    "impact_unknown": [],
     "impact_wrong": [],
     "silent_partial": [],
     "false_safe": [],
@@ -319,7 +296,6 @@
     "missing_calls": [
       "index.html:refresh>js/api.js:fetchCustomers",
       "index.html:refresh>js/main.js:renderCustomers",
-      "js/main.js:renderCustomers>js/main.js:customerRow",
       "login.html:doLogin>js/api.js:login"
     ],
     "missing_module_calls": [
@@ -340,9 +316,7 @@
       "js/api.js:login <- login.html:doLogin",
       "js/main.js:customerRow <- index.html:@module",
       "js/main.js:customerRow <- index.html:refresh",
-      "js/main.js:customerRow <- js/main.js:renderCustomers",
       "js/main.js:escapeHtml <- index.html:refresh",
-      "js/main.js:escapeHtml <- js/main.js:renderCustomers",
       "js/main.js:renderCustomers <- index.html:@module",
       "js/main.js:renderCustomers <- index.html:refresh",
       "login.html:doLogin <- login.html:@module"
@@ -357,7 +331,6 @@
       "js/api.js:createCustomer",
       "js/api.js:fetchCustomers",
       "js/api.js:login",
-      "js/main.js:customerRow",
       "js/main.js:renderCustomers",
       "login.html:doLogin"
     ],
@@ -456,9 +429,7 @@
       "uncalled": 3
     },
     "missing_functions": [],
-    "missing_calls": [
-      "app/login/page.tsx:LoginPage>app/login/actions.ts:login"
-    ],
+    "missing_calls": [],
     "missing_module_calls": [],
     "missing_endpoints": [
       "GET /api/customers",
@@ -476,17 +447,14 @@
       "app/api/customers/route.ts:POST <- app/customers/page.tsx:CustomersPage",
       "app/api/customers/route.ts:POST <- components/customer-form.tsx:CustomerForm",
       "app/api/customers/route.ts:POST <- components/customer-form.tsx:handleSubmit",
-      "app/login/actions.ts:login <- app/login/page.tsx:LoginPage",
       "lib/customers.ts:insertCustomer <- components/customer-form.tsx:CustomerForm",
       "lib/customers.ts:insertCustomer <- components/customer-form.tsx:handleSubmit",
-      "lib/supabase/server.ts:createClient <- app/login/page.tsx:LoginPage",
       "lib/supabase/server.ts:createClient <- components/customer-form.tsx:handleSubmit"
     ],
     "impact_extra": [],
     "impact_no_node": [],
     "impact_unknown": [
-      "app/api/customers/route.ts:POST",
-      "app/login/actions.ts:login"
+      "app/api/customers/route.ts:POST"
     ],
     "impact_wrong": [],
     "silent_partial": [],
@@ -910,10 +878,7 @@
     "missing_calls": [
       "src/routes/api/customers.ts:GET>src/server/customers.ts:findCustomers"
     ],
-    "missing_module_calls": [
-      "src/routes/customers.tsx:@module>src/routes/customers.tsx:CustomersPage",
-      "src/routes/login.tsx:@module>src/routes/login.tsx:LoginPage"
-    ],
+    "missing_module_calls": [],
     "missing_endpoints": [
       "GET /api/customers"
     ],
@@ -924,11 +889,6 @@
       "src/server/customers.ts:findCustomers>customers"
     ],
     "impact_missing": [
-      "src/routes/customers.tsx:CustomersPage <- src/routes/customers.tsx:@module",
-      "src/routes/customers.tsx:handleAdd <- src/routes/customers.tsx:@module",
-      "src/routes/login.tsx:LoginPage <- src/routes/login.tsx:@module",
-      "src/server/auth.ts:loginFn <- src/routes/login.tsx:@module",
-      "src/server/customers.ts:createCustomer <- src/routes/customers.tsx:@module",
       "src/server/customers.ts:findCustomers <- src/routes/api/customers.ts:GET"
     ],
     "impact_extra": [
@@ -936,10 +896,7 @@
       "src/server/customers.ts:findCustomers <- src/server/customers.ts:@module"
     ],
     "impact_no_node": [],
-    "impact_unknown": [
-      "src/routes/customers.tsx:CustomersPage",
-      "src/routes/login.tsx:LoginPage"
-    ],
+    "impact_unknown": [],
     "impact_wrong": [],
     "silent_partial": [
       "src/server/customers.ts:findCustomers"
@@ -1070,9 +1027,7 @@
       "uncalled": 1
     },
     "missing_functions": [],
-    "missing_calls": [
-      "src/hooks/useCustomers.ts:useCustomers>src/hooks/useCustomers.ts:fetchCustomers"
-    ],
+    "missing_calls": [],
     "missing_module_calls": [],
     "missing_endpoints": [
       "POST /functions/v1/create-customer"
@@ -1086,17 +1041,12 @@
       "supabase/functions/create-customer/index.ts>customers"
     ],
     "impact_missing": [
-      "src/hooks/useCustomers.ts:fetchCustomers <- src/App.tsx:App",
-      "src/hooks/useCustomers.ts:fetchCustomers <- src/hooks/useCustomers.ts:useCustomers",
-      "src/hooks/useCustomers.ts:fetchCustomers <- src/pages/Customers.tsx:Customers",
       "supabase/functions/create-customer/index.ts:validate <- src/hooks/useCustomers.ts:useCreateCustomer",
       "supabase/functions/create-customer/index.ts:validate <- src/pages/Customers.tsx:Customers"
     ],
     "impact_extra": [],
     "impact_no_node": [],
-    "impact_unknown": [
-      "src/hooks/useCustomers.ts:fetchCustomers"
-    ],
+    "impact_unknown": [],
     "impact_wrong": [],
     "silent_partial": [
       "supabase/functions/create-customer/index.ts:validate"

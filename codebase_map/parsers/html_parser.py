@@ -96,6 +96,13 @@ _MEMBER_CALL = re.compile(
 )
 _MEMBER_SUFFIX = "__cbm_member__"
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# The names that a script may give to a function or an object
+_MAY_DECLARE = re.compile(
+    r"\b(?:function\b\s*\*?|(?:const|let|var)\s|(?:window|globalThis)\s*\.)\s*"
+    r"([A-Za-z_$][\w$]*)"
+)
+
 # How the statements that non_runtime_ranges() looks for begin. Most page scripts
 # have none and need no second pass, which takes seconds on a pasted library.
 _NON_RUNTIME_LINE = re.compile(
@@ -141,8 +148,13 @@ class HtmlParser(TypeScriptParser):
         imported: list[Edge] = []  # calls of what the script itself imports
         minified: dict[str, int] = {}
         code, code_line = "", 1  # the page's scripts, each on its own lines
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        scripts = _inline_scripts(source)
+        self.page_names = frozenset(
+            name for _, body in scripts for name in _MAY_DECLARE.findall(body)
+        )
         parsed: list[tuple[list[Node], list[Edge]]] = []
-        for first_line, body in _inline_scripts(source):
+        for first_line, body in scripts:
             code += "\n" * (first_line - code_line) + body
             code_line = first_line + body.count("\n")
             padded = "\n" * (first_line - 1) + _prepare(body)
@@ -150,6 +162,10 @@ class HtmlParser(TypeScriptParser):
         one_of_each_id(parsed, lambda node_id: _MINIFIED_SUFFIX in node_id)
         self._one_of_each_id(parsed, file_path, base_module)
         for found in parsed:
+            # HC-AI | ticket: FDD-TOOL-CODEMAP
+            # In a library `a` is one of its own, also where it has no suffix
+            if any(_MINIFIED_SUFFIX in node.id for node in found[0]):
+                found[1][:] = [edge for edge in found[1] if not _is_short_value(edge)]
             for node in found[0]:
                 if _MINIFIED_SUFFIX in node.id:
                     minified[node.id] = node.line_start
@@ -159,6 +175,10 @@ class HtmlParser(TypeScriptParser):
                 name for edge in found[1] for name in edge.metadata.get("names", ())
             }
             for edge in found[1]:
+                if "handed" in edge.metadata:
+                    if edge.source not in minified:
+                        edges.append(edge)
+                    continue
                 if edge.metadata.get("receiver") in names:
                     del edge.metadata["receiver"]  # an object of another file
                 if edge.target in names:
@@ -293,6 +313,10 @@ class HtmlParser(TypeScriptParser):
         """A page's functions are UI code, like the .tsx/.jsx fallback."""
         layer = super()._infer_layer(file_path)
         return LayerType.UTIL if layer is LayerType.UNKNOWN else layer
+
+
+def _is_short_value(edge: Edge) -> bool:
+    return "handed" in edge.metadata and len(edge.target) <= 2
 
 
 def split_page(source: str) -> tuple[list[str], str]:

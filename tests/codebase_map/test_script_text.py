@@ -78,6 +78,7 @@ def _read(source: str, name: str = "sample.tsx") -> tuple[list[Node], Counter]:
         for edge in edges
         if edge.edge_type is EdgeType.CALLS
         and edge.metadata.get("via") not in ("nested", "decorator")
+        and "handed" not in edge.metadata  # it is named and not called
     )
     return nodes, calls
 
