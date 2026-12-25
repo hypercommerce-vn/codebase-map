@@ -92,10 +92,11 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 - Không chắc thì không nối: tên import bị che (tham số, biến cục bộ, `catch`, `for`, destructuring), hai đối tượng trùng tên, thuộc tính bị gán đè (`api.save = khác`, `Object.assign(api, …)`), phần đứng trước `...khác`. Bản đầu của #180/#182 không xét tên bị che.
 - PR chỉ thêm cạnh, không bỏ cạnh nào của `main`. Hai bản đầu có bỏ cạnh bị coi là thừa (`db.query()` nối vào hàm `query` của tệp); rà soát thấy cách đó làm lệnh `features` giữ "verified" khi hàm đã đổi, nên bỏ hẳn. Cạnh thừa kiểu này vẫn như cũ, chỉ gây báo thừa.
 - Sửa kèm một lỗi có sẵn: `{ send: save, save: () => 2 }` viết một dòng từng làm `impact save` nói "none found" sai.
-- Đối chiếu trình biên dịch TypeScript trên mã thật: hai dự án 96/96 và 69/69 lời gọi qua import (trước là 0), bộ mã 5.183 tệp 56/233; không mất cạnh nào của `main`, không có câu "none found" mới. Bộ mẫu trong `tests/` không đổi, `baseline.json` giữ nguyên.
+- Sửa kèm một lỗi trên `main` từ PR #188: trên Python 3.9 (bản plugin CBM-VIBE hứa hỗ trợ), dựng bản đồ dừng hẳn khi tệp JS/TS có `${...}`. Test: `test_python39.py`.
+- Đối chiếu trình biên dịch TypeScript trên mã thật: hai dự án 96/96 và 69/69 lời gọi qua import (trước là 0), bộ mã 5.183 tệp 56/233; hai dự án ghép đối tượng bằng `{ ...authApi, ...spotsApi }` vẫn 0/105; không mất cạnh nào của `main`, không có câu "none found" mới. Bộ mẫu trong `tests/` không đổi, `baseline.json` giữ nguyên.
 - Mã: `parsers/script_scopes.py` (mới: một tên ở một chỗ là biến nào), `parsers/function_values.py`, `parsers/typescript_parser.py`, `parsers/html_parser.py`, `graph/builder.py`, `graph/mentions.py`, cache 1.13. Test: `test_object_calls.py`, `test_listed_functions.py`, `test_receivers.py`, `test_links_stay.py` (cạnh cũ còn nguyên).
-- 2.599 test qua, lint đạt bản CI ghim. Rà soát độc lập sau khi gộp: 89/100 (`docs/reference/reviews/ReviewGate_PR182_Merge_2026-12-25.md`). Dựng bản đồ chậm hơn khoảng 5–10%.
-- Chưa làm: `api.bookings.create()`, phương thức `static` của class, đối tượng tạo bằng `new`, khoá trong ngoặc kép, `module.exports = { cancel: cancelBooking }`. Các chỗ này `impact` vẫn trả "chưa biết".
+- 2.609 test qua, lint đạt bản CI ghim. Rà soát độc lập sau khi gộp: 90/100 (`docs/reference/reviews/ReviewGate_PR182_Merge_2026-12-25.md`). Dựng bản đồ chậm hơn khoảng 5–10%, một dự án nhỏ 20% (1,2 → 1,4 giây).
+- Chưa làm: hàm lấy từ `...đối tượng khác` (phần hụt lớn nhất trên mã thật, 105 lời gọi ở hai dự án), `api.bookings.create()`, phương thức `static` của class, đối tượng tạo bằng `new`, khoá trong ngoặc kép, `module.exports = { cancel: cancelBooking }`. Các chỗ này `impact` vẫn trả "chưa biết".
 
 ---
 

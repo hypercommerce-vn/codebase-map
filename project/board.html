@@ -779,7 +779,7 @@ a:hover { text-decoration: underline; }
           <li>✅ Sửa tiếp STACK-102: <code>impact</code> hết báo "none found" sai khi lời gọi nằm trong chuỗi hoặc hàm import đổi tên · PR #185 merged 24/12 (<code>0935440</code>) · review gate 3 vòng 87 → 86 → 77%, rà soát thêm 80 → 92/100, không còn lỗi chặn</li>
           <li>✅ Sửa tiếp STACK-102: bốn kiểu mã còn sót và chỗ dựng chậm trên trang nhúng dữ liệu · PR #188 merged 25/12 (<code>2d7829f</code>) · im lặng sai 200 → 0 trên 4.844 ca dựng sẵn · rà soát độc lập 81 → 88 → 92/100, không có lỗi chặn</li>
           <li>🔄 STACK-103 (3 SP): nối hàm truyền như giá trị · phần Python: PR #186 merged 24/12, rà soát độc lập 3 vòng, 93/100 · app mẫu chỉ ra đủ nơi dùng 40/129 → 53/129, báo an toàn sai vẫn 0/129 · phần JS/TS làm sau khi PR #182 (gồm cả #180) vào <code>main</code>, vì sửa cùng hai tệp lõi</li>
-          <li>⏳ Ngoài kế hoạch, cần có trước phần JS/TS: nối lời gọi qua đối tượng giữa các tệp TS/JS · PR #182 (gồm cả #180) · đã gộp <code>main</code> · rà soát độc lập 89/100 · chờ CEO duyệt</li>
+          <li>⏳ Ngoài kế hoạch, cần có trước phần JS/TS: nối lời gọi qua đối tượng giữa các tệp TS/JS · PR #182 (gồm cả #180) · đã gộp <code>main</code> · rà soát độc lập 90/100 · chờ CEO duyệt</li>
           <li>⬜ STACK-104 (2 SP): PR #176 (merged 24/12, <code>e2245af</code>) đã làm phần đọc <code>&lt;script&gt;</code> trong tệp HTML · còn lại: hàm dùng chung giữa các tệp <code>.js</code></li>
           <li>✅ Ngoài kế hoạch: bot bình luận PR không còn ghi "Low" khi chưa chắc · PR #184 merged 24/12 (<code>28bdaec</code>) · review gate 95%</li>
           <li>✅ Ngoài kế hoạch: parser JavaScript/TypeScript hết mất hàm sau template lồng, hết nhận nhầm lời gọi có callback là phương thức · PR #187 merged 24/12 · review gate 3 vòng 84 → 92 → 91%, SHIPIT + NOTE</li>
@@ -1870,7 +1870,7 @@ a:hover { text-decoration: underline; }
         <td><a href="https://github.com/hypercommerce-vn/codebase-map/pull/182" target="_blank">#182</a></td>
         <td>feat(parser): link calls through objects that list functions</td>
         <td><code>claude/object-shorthand-calls</code></td>
-        <td>Đã gộp <code>main</code> · rà soát độc lập <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR182_Merge_2026-12-25.md" target="_blank">89/100</a> · 2.599 test qua · đối chiếu trình biên dịch TypeScript: 165/165 lời gọi qua import ở hai dự án thật (trước là 0)</td>
+        <td>Đã gộp <code>main</code> · rà soát độc lập <a href="https://github.com/hypercommerce-vn/codebase-map/blob/main/docs/reference/reviews/ReviewGate_PR182_Merge_2026-12-25.md" target="_blank">90/100</a> · 2.609 test qua · đối chiếu trình biên dịch TypeScript: 165/165 lời gọi qua import ở hai dự án thật (trước là 0); hai dự án ghép đối tượng bằng <code>...</code> chưa nối (0/105)</td>
         <td><span class="badge open">⏳ Chờ CEO duyệt</span></td>
       </tr>
     </tbody>
@@ -2204,7 +2204,7 @@ a:hover { text-decoration: underline; }
     </div>
     <div class="tl-item">
       <div class="tl-date">25/12/2026 · Parser</div>
-      <div class="tl-content"><strong>Bản đồ nối được lời gọi qua đối tượng giữa các tệp TS/JS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/182" target="_blank">PR #182</a>, gồm cả <a href="https://github.com/hypercommerce-vn/codebase-map/pull/180" target="_blank">#180</a>, ⏳ chờ CEO duyệt): <code>impact</code> nay liệt kê nơi gọi <code>bookings.create()</code> ở tệp khác, cả khi đối tượng chỉ liệt kê hàm như <code>{ create, cancel: cancelBooking }</code>. Đối chiếu trình biên dịch TypeScript: hai dự án thật 165/165 lời gọi qua import (trước là 0), không mất liên kết nào của bản trước. Tên bị che hoặc đối tượng bị gán đè thì không nối thêm. Gộp với <code>main</code> phải viết lại phần lõi theo cấu trúc mới; rà soát độc lập 89/100.</div>
+      <div class="tl-content"><strong>Bản đồ nối được lời gọi qua đối tượng giữa các tệp TS/JS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/182" target="_blank">PR #182</a>, gồm cả <a href="https://github.com/hypercommerce-vn/codebase-map/pull/180" target="_blank">#180</a>, ⏳ chờ CEO duyệt): <code>impact</code> nay liệt kê nơi gọi <code>bookings.create()</code> ở tệp khác, cả khi đối tượng chỉ liệt kê hàm như <code>{ create, cancel: cancelBooking }</code>. Đối chiếu trình biên dịch TypeScript: hai dự án thật 165/165 lời gọi qua import (trước là 0), không mất liên kết nào của bản trước; hai dự án ghép đối tượng bằng <code>{ ...a, ...b }</code> chưa nối được (0/105), vẫn báo "chưa biết". Tên bị che hoặc đối tượng bị gán đè thì không nối thêm. Gộp với <code>main</code> phải viết lại phần lõi theo cấu trúc mới; rà soát độc lập 90/100. Sửa kèm lỗi dựng bản đồ dừng trên Python 3.9 có từ PR #188.</div>
     </div>
   </div>
 
