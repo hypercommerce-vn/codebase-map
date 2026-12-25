@@ -85,7 +85,7 @@ Graph cache is mtime-invalidated (S2 v2.4.0): first call parses + indexes
 
 This plugin declares one PyPI dependency:
 
-- `codebase-map[mcp]>=2.4.0` — pulls `codebase-map` core + `mcp>=1.27.0`.
+- `codebase-map[mcp]>=2.4.0` — pulls `codebase-map` core + `mcp>=1.27.0,<2`.
 
 The post-install hook is the only path that actually calls pipx. If the
 hook fails (no Python, no pipx, offline), the plugin surface is still
