@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from typing import NamedTuple
+from collections import Counter
+from typing import Iterator, NamedTuple
 
 # A line ending with one of these continues on the next line.
 _CONTINUATION_ENDINGS = ("=>", "(", "[", "{", ",", "+", "-", "*", "/", "&", "|", "?")
@@ -52,7 +53,19 @@ _BIND = re.compile(r"\s*\.\s*bind\s*\(")
 _GOES_ON = re.compile(r"\s*(?:[\[.(`?|&*/%^<>=]|\+(?!\+)|-(?!-)|(?:in|instanceof)\b)")
 # `{ ...Emitter.prototype, onChange() {} }`: the other object may call onChange
 _TAKES_IN = re.compile(r"\.\.\.|__proto__\s*:")
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# `{ create, cancel: cancelBooking, refund: giveBack as Refund }`: a function that
+# the object lists. A name with more after it, as in `port.open`, is not one.
+_LISTED = re.compile(rf"(?P<name>{_NAME})(?![\w$])\s*(?=[,}}]|(?:as|satisfies)\b)")
+_QUOTED = re.compile(r"[\"'](?P<text>\s*)[\"']")
+_WORD_PART = re.compile(r"[\w$]")
 _SPACE = re.compile(r"\s*")
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# What follows a variable that is declared, and the parts of `{ "a": b, ...c }`
+_DECLARED = re.compile(r"\s*(?:=(?![=>])|:)")
+_DECLARED_NAME = re.compile(rf"(?P<name>{_NAME})\s*(?:=(?![=>])|[:!,;]|\n|\Z)")
+_NAME_IN_PATTERN = re.compile(rf"(?:\.\.\.\s*)?(?P<name>{_NAME})")
+_KEY_IN_PATTERN = re.compile(r"(?:[\w$]+|\"[^\"\n]*\"|'[^'\n]*'|\[[^\]\n]*\])\s*:\s*")
 # A "{" after one of these belongs to a return type, not to the function body
 _TYPE_AHEAD = re.compile(r"(?:[:|&<,(\[?]|=>|\b(?:is|extends|keyof|readonly))\s*\Z")
 
@@ -96,18 +109,62 @@ class Segment(NamedTuple):
     value: FunctionValue | None  # the function that starts here
 
 
-def function_values(code: str) -> list[FunctionValue]:
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+class Member(NamedTuple):
+    """What an object has under one name, as far as it can be a function."""
+
+    start: int
+    listed: str = ""  # the variable it is; "" for a function written there
+    at: int = 0  # where that variable is named
+
+
+class ObjectValue(NamedTuple):
+    """An object assigned to a variable or `window`."""
+
+    name: str
+    at: int  # where the variable is named
+    on_window: bool
+    depth: int
+    is_constant: bool  # `const`: no other value can be assigned
+    members: dict[str, Member]
+
+
+class _Property(NamedTuple):
+    start: int
+    name: str  # "" for `...other`, `[key]: x` and `"key": x`
+    value: int  # where the value starts, or the parameters of `save() {}`
+    span: tuple[int, int, bool] | None  # the function that is the whole value
+    is_method: bool = False  # `save() {}`
+    is_setter: bool = False
+
+
+def object_values(reader: _Reader) -> list[ObjectValue]:
+    """Every `const App = { ... }` and `window.App = { ... }`."""
+    code = reader.code
+    objects: list[ObjectValue] = []
+    depth = position = 0
+    for match in reader.assignments():
+        depth += code.count("{", position, match.start())
+        depth -= code.count("}", position, match.start())
+        position = match.start()
+        if code.startswith("{", match.end()):
+            on_window = match["window"] is not None
+            members = reader.object_members(match.end())
+            is_constant = match["target"].split()[-1] == "const"
+            place = match["name"], match.start("name"), on_window, depth
+            objects.append(ObjectValue(*place, is_constant, members))
+    return objects
+
+
+def function_values(code: str, reader: _Reader | None = None) -> list[FunctionValue]:
     """Every function assigned to a variable or `window`, and object methods.
 
     `const f = () => ...` is not listed: the line rules of the parser find it.
     """
-    matches = list(_ASSIGNMENT.finditer(code))
-    if not matches:
-        return []
-    reader = _Reader(code)
+    reader = reader or _Reader(code)
     values: list[FunctionValue] = []
     depth = position = 0
-    for match in matches:
+    for match in reader.assignments():
         depth += code.count("{", position, match.start())
         depth -= code.count("}", position, match.start())
         position = match.start()
@@ -148,16 +205,40 @@ class _Reader:
     reading goes on after it. What a bracket holds is then never read twice.
     """
 
-    def __init__(self, code: str) -> None:
-        self._code = code
+    def __init__(self, code: str, source: str = "") -> None:
+        self.code = code
+        self._source = source  # the same with its strings, for `"key": x`
         self._after: dict[int, int] = {}  # "(", "[", "{" or "<" of JSX -> its end
         self._closers: set[int] = set()  # brackets that close another one
         self._never_closed: set[int] = set()
+        self._assignments: list[re.Match[str]] | None = None
         self._pair_brackets()
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def assignments(self) -> list[re.Match[str]]:
+        """Every `const name = ` and `window.name = `."""
+        if self._assignments is None:
+            self._assignments = list(_ASSIGNMENT.finditer(self.code))
+        return self._assignments
+
+    def times_assigned(self) -> Counter[str]:
+        """How often each variable gets a value; `window.App = App` is none."""
+        return Counter(
+            match["name"]
+            for match in self.assignments()
+            if not (match["window"] and self.is_itself(match["name"], match.end()))
+        )
+
+    def is_itself(self, name: str, value: int) -> bool:
+        """True when the variable ``name`` is all of the value that starts here."""
+        end = value + len(name)
+        if self.code[value:end] != name or _WORD_PART.match(self.code, end):
+            return False
+        return not _GOES_ON.match(self.code, end)
 
     def _pair_brackets(self) -> None:
         """Fill ``_after``. Text between JSX tags can hold any lone bracket."""
-        code = self._code
+        code = self.code
         ended = {match["name"] for match in _END_TAG.finditer(code)}
         # innermost last: (bracket, "tag" or "text", position, name of the element)
         stack: list[tuple[str, int, str]] = []
@@ -224,25 +305,26 @@ class _Reader:
 
     def _value_ahead(self, at: int) -> bool:
         """True when what stands before ``at`` is followed by a value."""
-        return bool(_VALUE_AHEAD.search(self._code[self._before(at) : at]))
+        return bool(_VALUE_AHEAD.search(self.code[self._before(at) : at]))
 
     def _before(self, at: int) -> int:
         """A place a word or so before ``at``, over any space in between."""
-        while at and self._code[at - 1].isspace():
+        while at and self.code[at - 1].isspace():
             at -= 1
         return max(at - 10, 0)
 
     # ── where things end ─────────────────────────────────────────────
-    def closing(self, start: int, stop_at: str = "") -> int:
+    def closing(self, start: int, stop_at: str = "", until: int | None = None) -> int:
         """Index of the bracket that closes the one ``start`` is inside of.
 
         A character of ``stop_at`` outside inner brackets ends the search too.
-        The result is ``len(code)`` when nothing does.
+        The result is ``until``, or ``len(code)``, when nothing does.
         """
-        code = self._code
+        code = self.code
+        until = len(code) if until is None else until
         pattern = _STOPS[stop_at]
         position = start
-        while found := pattern.search(code, position):
+        while found := pattern.search(code, position, until):
             at, char = found.start(), found[0]
             position = at + 1
             if char in stop_at:
@@ -254,14 +336,54 @@ class _Reader:
                 position = self._after[at]
             elif char == "<" and "," in stop_at:
                 position = self._type_arguments_end(at) or position
-        return len(code)
+        return until
 
     def is_closed(self, opening: int) -> bool:
         return opening in self._after and opening not in self._never_closed
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def brackets(self) -> list[tuple[int, int]]:
+        """(start, end) of every bracket and JSX element, in order."""
+        return sorted(self._after.items())
+
+    def body_end(self, start: int) -> int:
+        """Where the block or the expression that starts here ends."""
+        first = self._skip_space(start)
+        if self.code.startswith("{", first):
+            return self._after.get(first, len(self.code))
+        return self._statement_end(first)
+
+    def typed_body_end(self, colon: int) -> int:
+        """The same after `(x): Type {` and `(x): Type =>`; without a body, the
+        place itself."""
+        code = self.code
+        position = self._skip_space(colon) + 1
+        ends = [colon]
+        for _ in range(_MAX_TYPE_PARTS):
+            found = _TYPE_PARTS.search(code, position, position + _MAX_TYPE_GAP)
+            if not found and position + _MAX_TYPE_GAP < len(code):
+                return len(code)  # too long to tell
+            if not found or found[0] == ";" or found.start() in self._closers:
+                break
+            at, position = found.start(), found.end()
+            if found[0] == "=>":
+                ends.append(self.body_end(position))
+            elif found[0] in ("(", "["):
+                position = self._after.get(at, position)
+            elif found[0] == "{":
+                position = self._after.get(at, len(code))
+                ends.append(position)
+                if not _TYPE_AHEAD.search(code[self._before(at) : at]):
+                    break
+                if not _TYPE_GOES_ON.match(code, position):
+                    break  # the next declaration
+        else:
+            return len(code)
+        return max(ends)
+
     def _type_arguments_end(self, start: int) -> int:
         """Where `<A, B>` of `get<A, B>(` or `x as Map<A, B>` ends, else 0."""
-        code = self._code
+        code = self.code
         if not start or not (code[start - 1].isalnum() or code[start - 1] in "_$"):
             return 0
         depth, position = 1, start + 1
@@ -283,8 +405,48 @@ class _Reader:
         is_cast = _CAST.search(code[max(start - 80, 0) : start])
         return position if is_cast or _CALLED.match(code, position) else 0
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def declared(self, start: int) -> set[str]:
+        """`a` and `c` of `const a = f(1, 2), { b: c } = x`; "const" ends at ``start``.
+
+        It is rather one name too many, as `B` of `const a: Map<A, B, C> = x`.
+        """
+        code, names = self.code, set()
+        end = self._statement_end(start)
+        counted = start
+        while code.count("`", counted, end) % 2:  # a template literal has line breaks
+            closed = code.find("`", end)
+            if closed < 0:
+                end = len(code)
+                break
+            counted, end = closed + 1, self._statement_end(closed)
+        while start < end:
+            start = self._skip_space(start)
+            is_pattern = code.startswith(("{", "["), start) and start in self._after
+            if is_pattern and _DECLARED.match(code, self._after[start]):
+                names |= self._names_in_pattern(start)
+            elif found := _DECLARED_NAME.match(code, start):
+                names.add(found["name"])
+            start = self.closing(start, ",", end) + 1
+        return names
+
+    def _names_in_pattern(self, opening: int) -> set[str]:
+        """`a`, `c`, `d` and `e` of `{ a = 1, b: c, x: [d], ...e }`."""
+        code, names = self.code, set()
+        position = opening
+        while position < len(code) and code[position] in "{[,":
+            start = self._skip_space(position + 1)
+            key = _KEY_IN_PATTERN.match(code, start) if code[opening] == "{" else None
+            start = key.end() if key else start
+            if code.startswith(("{", "["), start):
+                names |= self._names_in_pattern(start)
+            elif found := _NAME_IN_PATTERN.match(code, start):
+                names.add(found["name"])
+            position = self.closing(start, ",")
+        return names
+
     def _skip_space(self, start: int) -> int:
-        match = _SPACE.match(self._code, start)
+        match = _SPACE.match(self.code, start)
         return match.end() if match else start
 
     # ── functions ────────────────────────────────────────────────────
@@ -294,41 +456,91 @@ class _Reader:
         Functions inside a property's own object or in the arguments of a call
         (`save: debounce(() => ...)`) are not methods of ``owner``.
         """
-        code = self._code
-        if not self.is_closed(opening):
-            return []  # broken code: where a function ends cannot be told
-        object_span = (opening, self._after[opening])
-        if _GOES_ON.match(code, object_span[1]):
+        code = self.code
+        if not self._is_object(opening):
             return []
+        object_span = (opening, self._after[opening])
         methods: list[FunctionValue] = []
         is_mixed = False
+        for prop in self._properties(opening):
+            is_mixed = is_mixed or _TAKES_IN.match(code, prop.start) is not None
+            if prop.name and prop.span:
+                value = FunctionValue(
+                    prop.name, owner, False, 0, prop.start, *prop.span
+                )
+                value = value._replace(
+                    is_setter=prop.is_setter, object_span=object_span
+                )
+                methods.append(value)
+        return [method._replace(is_mixed=is_mixed) for method in methods]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def object_members(self, opening: int) -> dict[str, Member]:
+        """The functions that the object at ``opening`` surely has, by name.
+
+        The last of several properties with one name counts, and nothing before
+        `...other`, `[key]: x` or `"key": x`, which may put something else there.
+        """
+        members: dict[str, Member] = {}
+        if not self._is_object(opening):
+            return members
+        code = self.code
+        for prop in self._properties(opening):
+            if not prop.name:
+                if code.startswith(("...", "["), prop.start):
+                    members.clear()
+                quoted = _QUOTED.match(code, prop.start)
+                if quoted:
+                    members.pop(self._source[slice(*quoted.span("text"))], None)
+                continue
+            if prop.is_setter:
+                continue
+            members.pop(prop.name, None)
+            if prop.span:
+                members[prop.name] = Member(prop.start)
+                continue
+            listed = None if prop.is_method else _LISTED.match(code, prop.value)
+            if listed:
+                place = prop.start, listed["name"], prop.value
+                members[prop.name] = Member(*place)
+        return members
+
+    def _is_object(self, opening: int) -> bool:
+        """False for broken code, where no end can be told, and `{ ... }[name]`."""
+        if not self.is_closed(opening):
+            return False
+        return not _GOES_ON.match(self.code, self._after[opening])
+
+    def _properties(self, opening: int) -> Iterator[_Property]:
+        """What stands between the commas of the object at ``opening``."""
+        code = self.code
         position = opening
         while position < len(code) and code[position] in "{,":
             start = position = self._skip_space(position + 1)
-            is_mixed = is_mixed or _TAKES_IN.match(code, start) is not None
             prop = _PROPERTY.match(code, start)
             method = None if prop else _SHORT_METHOD.match(code, start)
-            span: tuple[int, int, bool] | None = None
+            found = _Property(start, "", start, None)
             if prop:
                 span = self.function_span(prop.end(), in_object=True)
+                found = _Property(start, prop["name"], prop.end(), span)
             elif method:
                 end = self._block_end(method.end())
-                span = (method.end(), end, False) if end > 0 else None
-            found = prop or method
-            if found and span:
-                is_setter = method is not None and method["setter"] is not None
-                value = FunctionValue(found["name"], owner, False, 0, start, *span)
-                value = value._replace(is_setter=is_setter, object_span=object_span)
-                methods.append(value)
-                position = span[1]
+                is_setter = method["setter"] is not None
+                body = (method.end(), end, False) if end > 0 else None
+                place = start, method["name"], method.end()
+                found = _Property(*place, body, True, is_setter)
+            elif listed := _LISTED.match(code, start):
+                found = _Property(start, listed["name"], start, None)
+            yield found
+            if found.span:
+                position = found.span[1]
             position = self.closing(position, ",")
-        return [method._replace(is_mixed=is_mixed) for method in methods]
 
     def function_span(
         self, start: int, in_object: bool
     ) -> tuple[int, int, bool] | None:
         """(body, end, is an arrow) of the function that is the whole value."""
-        code = self._code
+        code = self.code
         head = _FUNCTION_VALUE.match(code, start)
         if head:
             end = self._block_end(head.end())
@@ -362,7 +574,7 @@ class _Reader:
 
     def _arrow_end(self, position: int) -> int:
         """After the "=>" that follows ")" or a return type, `): T =>`, else -1."""
-        code = self._code
+        code = self.code
         arrow = start = self._skip_space(position)
         if code.startswith(":", start):
             arrow = code.find("=", start)
@@ -375,7 +587,7 @@ class _Reader:
 
         -1 when no body follows the parameters, as in a call.
         """
-        code = self._code
+        code = self.code
         position = self._skip_space(self.closing(params) + 1)
         if not code.startswith(("{", ":"), position):
             return -1
@@ -389,21 +601,30 @@ class _Reader:
 
     def _statement_end(self, start: int) -> int:
         """Where the expression at ``start`` ends, with or without a ";"."""
-        code = self._code
+        code = self.code
+        position = text_end = start  # where the text ends that was read so far
         end = self.closing(start, ";\n")
         while code.startswith("\n", end):
+            at = end
+            while at > position and code[at - 1].isspace():
+                at -= 1
+            text_end = at if at > position else text_end
             following = code.find("\n", end + 1)
             next_line = code[end + 1 : following if following > 0 else None]
-            last = code[max(self._before(end), start) : end]
+            last = code[max(text_end - 10, start) : text_end]
             if expression_ends(last, next_line.strip()):
                 break
-            end = self.closing(end + 1, ";\n")
+            position = end + 1
+            end = self.closing(position, ";\n")
         return end
 
 
 _STOPS = {
-    stop_at: re.compile(rf"[(){{}}\[\]<{stop_at}]") for stop_at in ("", ",", ";\n")
+    stop_at: re.compile(rf"[(){{}}\[\]<{stop_at}]") for stop_at in ("", ",", ";", ";\n")
 }
+_MAX_TYPE_PARTS = 60  # brackets and arrows that a return type may have
+_MAX_TYPE_GAP = 1000  # characters between two of them
+_TYPE_GOES_ON = re.compile(r"\s*(?:[{|&\[>,)?:]|=>|(?:extends|is)\b)")
 _TYPE_PARTS = re.compile(r"=>|&&|\|\||[<>(){}\[\];]")
 
 

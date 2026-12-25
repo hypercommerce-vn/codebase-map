@@ -182,10 +182,24 @@ Limits. The parsers read source text; they do not run it or type-check it:
 - A dependency that exists only at run time is not seen: a screen calling an
   endpoint through `fetch("/api/…")`, or two features sharing a database
   table. List the endpoint's file under the feature that uses it.
-- A call through an object (`repo.save()`, `this.http.get()`) is not resolved
-  to a function, and a function passed by name without being called is not an
-  edge unless it is declared inside the function that passes it. The file
-  that is imported is still tracked, so a change to its top-level code counts.
+- In TypeScript and JavaScript, `api.save()` is linked to the function it runs
+  when `api` is an object with its methods written in it
+  (`const api = { save() {} }`), an object that lists functions by name
+  (`const api = { save, load: loadAll }`) or a whole module
+  (`import * as api`), in the same file or imported from another. It is not
+  when `api` is any other object (`repo = new Repo()`, `this.http`,
+  `api.inner`), is written directly in `export default { … }`, has the
+  function under a quoted key (`{ "save": save }`), or gets it from another
+  object that is spread (`{ ...authApi, ...spotsApi }`).
+- When the calling file itself declares or imports a function called `save`,
+  `api.save()` is linked to that one as well, unless `api` is an object of the
+  same file with the method written in it. In an HTML page only an imported
+  `save` is linked this way. This reports too much rather than too little: CBM
+  may not notice that a function of an object is replaced after the object was
+  declared.
+- A function passed by name without being called is not an edge unless it is
+  declared inside the function that passes it. The file that is imported is
+  still tracked, so a change to its top-level code counts.
 - Files that are not source code (styles, JSON data, images) are not tracked.
 - When in doubt the tool asks for a recheck: a change to the top-level code
   of a file touches every feature that depends on any part of that file, and

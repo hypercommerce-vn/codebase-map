@@ -39,7 +39,11 @@ from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 # 1.10 — STACK-103: names that are handed on instead of called are recorded.
 # 1.11 — functions after a nested template literal are found, and a call that takes
 # a function is no method.
-CACHE_VERSION = "1.11"
+# 1.12 — calls on an imported object keep its name, and files say which
+# functions their objects have, also those they only list.
+# 1.13 — a file with `export *` says all that it exports itself, and `log.log()`
+# on an import is kept.
+CACHE_VERSION = "1.13"
 CACHE_FILENAME = ".codebase-map-cache.json"
 
 
@@ -200,7 +204,8 @@ class BuildCache:
                 source=e["source"],
                 target=e["target"],
                 edge_type=EdgeType(e["type"]),
-                metadata=e.get("metadata", {}),
+                # a copy: the builder takes out what it has used
+                metadata=dict(e.get("metadata", {})),
             )
             edges.append(edge)
 

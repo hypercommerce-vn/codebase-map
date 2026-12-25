@@ -159,8 +159,12 @@ class HtmlParser(TypeScriptParser):
             for edge in found[1]:
                 if edge.metadata.get("receiver") in names:
                     del edge.metadata["receiver"]  # an object of another file
+                if edge.target in names:
+                    edge.metadata.pop("bound", None)  # `window.save()`
                 if edge.source not in minified:
                     (imported if edge.target in names else edges).append(edge)
+        if any(edge.metadata.get("records") for edge in edges):
+            edges.append(self.changes_in(split_page(source)[1]))
         if minified:
             where = ", ".join(map(str, sorted(set(minified.values()))))
             print(f"[WARN] {file_path}: skipped minified functions on line {where}")
@@ -240,6 +244,11 @@ class HtmlParser(TypeScriptParser):
             for start, end in super().non_runtime_ranges(script):
                 ranges.append((first_line + start - 1, first_line + end - 1))
         return ranges
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _link_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
+        """``_parse_source`` linked them, with all scripts of the page at hand."""
+        return edges
 
     def _link_page_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
         """Point calls at the page's own functions, across its scripts.

@@ -22,18 +22,23 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from pathlib import Path
-from typing import Iterator, TypeVar
+from typing import Any, Iterator, TypeVar
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 from codebase_map.parsers.base import BaseParser, decode_source
 from codebase_map.parsers.function_values import (
     FunctionValue,
+    ObjectValue,
+    _Reader,
     expression_ends,
     function_values,
+    object_values,
     segments,
 )
+from codebase_map.parsers.script_scopes import HIDDEN, Scopes
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP
 # Reuse FDD comment annotation regex for parity with python_parser
@@ -129,6 +134,16 @@ _BOUND_TO_THIS = re.compile(r"(?:\bthis\s*\.\s*[\w$]+|\})\s*\.\s*bind\(\s*this\b
 _EXPORTED_VARIABLE = re.compile(
     r"^[ \t]*export\s+(?:const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)", re.MULTILINE
 )
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# What a file exports where it declares it: that hides the same name of `export *`
+_OWN_EXPORT = re.compile(
+    r"^[ \t]*(?:@[\w$.]+(?:\([^()\n]*\))?\s*)*export\s+"
+    r"(?:(?:declare|abstract|async)\s+)*"
+    r"(?:(?P<variables>const\b(?!\s+enum\b)|let\b|var\b)"
+    r"|(?:(?:const\s+)?enum|class|function\b\s*\*?|namespace|module|interface|type"
+    r"|import)\s*(?P<name>[A-Za-z_$][\w$]*))",
+    re.MULTILINE,
+)
 # `App` as in `register(App)` or `{ ...App }`, but not `App.save`
 _VARIABLE_USED_WHOLE = re.compile(
     r"(?:(?<![\w$.])|(?<=\.\.\.))(?P<name>[A-Za-z_$][\w$]*)(?![\w$])"
@@ -141,6 +156,49 @@ _BEFORE_NAME = re.compile(
     r"\s*(?P<name>[A-Za-z_$][\w$]*)"
 )
 _AFTER_NAME = re.compile(r"\s*(?:[)}\],;:?&|!=]|\Z|(?:as|in|instanceof)\b)|[ \t]*\n")
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# What a method is called on, when the call goes on after a line break
+_RECEIVER = re.compile(
+    r"(?:(?<![\w$.#])|(?<=\.\.\.))(?:(?:window|globalThis)\s*\??\.\s*)?"
+    r"(?P<receiver>[A-Za-z_$][\w$]*)\s*\??\.\s*\Z"
+)
+_FROM_WINDOW = re.compile(r"(?<![\w$.])(?:window|globalThis)\s*\??\.\s*\Z")
+# `api.save = other`, `api[name] = other`, `Object.assign(api, other)`, `api = other`
+_PUT_IN = re.compile(
+    r"(?<![\w$#])(?P<name>[A-Za-z_$][\w$]*)\s*"
+    r"(?:\.\s*(?P<member>[A-Za-z_$][\w$]*)\s*|(?P<any>\[[^\]\n]*\])\s*)?"
+    r"[-+*/%&|^?]{0,3}=(?![=>])"
+)
+# `const a: typeof api = x` and `type api = x` put nothing in `api`
+_ONLY_A_TYPE = re.compile(r"(?::|\b(?:typeof|type)\s)\s*\Z")
+_SPACES = re.compile(r"\s*")
+_PUT_IN_MEMBER = re.compile(r"(?:\.\s*[A-Za-z_$][\w$]*|\])\s*[-+*/%&|^?]{0,3}=(?![=>])")
+_FILLED = re.compile(
+    # in a page `assign` has the suffix of a method call
+    r"\bObject\s*\.\s*(?:assign|definePropert(?:y|ies)|setPrototypeOf)\w*\s*\(\s*"
+    r"(?:(?:window|globalThis)\s*\.\s*)?(?P<name>[A-Za-z_$][\w$]*)"
+    r"|\bdelete\s+(?:(?:window|globalThis)\s*\.\s*)?"
+    r"(?P<deleted>[A-Za-z_$][\w$]*)\s*[.\[]"
+)
+# `export default api`, also with `as Api` or in `Object.freeze(api)`
+_DEFAULT_OBJECT = re.compile(
+    r"^[ \t]*export\s+default\s+(?:"
+    r"(?P<name>[A-Za-z_$][\w$]*)\s*(?:(?:as|satisfies)\b[^;\n]*)?(?:;|$)"
+    r"|Object\s*\.\s*(?:freeze|seal|preventExtensions)\(\s*"
+    r"(?P<frozen>[A-Za-z_$][\w$]*)\s*\))",
+    re.MULTILINE,
+)
+_LISTS = re.compile(r"export(?:s|\s*\{)")
+_FROM_AHEAD = re.compile(r"\s*from\b")
+_LIST_ENTRY = re.compile(
+    r"(?P<name>[A-Za-z_$][\w$]*)(?:\s*(?P<how>:|\bas\b)\s*(?P<other>[A-Za-z_$][\w$]*))?"
+)
+# `module.exports.save = wrap(save)`, not `exports.save = save`
+_EXPORTED_VALUE = re.compile(
+    r"\bexports\s*\.\s*(?P<name>[\w$]+)\s*=(?!=)(?!\s*[\w$]+\s*;?\s*$)", re.MULTILINE
+)
+_FAR = 200  # how far before a call its receiver is looked for
+WHOLE = "="  # the name under which `module.exports = api` is listed
 _VARIABLE_KEYWORD = re.compile(r"\b(?:const|let|var)\s+$")
 # STACK-102: what makes a file a module; without it its functions are global.
 # `require(["x"], function () { ... })` loads AMD modules from a plain script, and
@@ -544,6 +602,118 @@ def _used_whole(text: str) -> set[str]:
     return names
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _receiver_before(calls: str, at: int) -> re.Match[str] | None:
+    """`api` of `api.save` where ``at`` is the place of `save`, over any line break."""
+    dot = at - 1
+    while dot > 0 and calls[dot].isspace():
+        dot -= 1
+    if dot < 0 or calls[dot] != ".":
+        return None
+    return _RECEIVER.search(calls, max(dot - _FAR, 0), at)
+
+
+def _take_out(record: dict[str, Any], member: str) -> None:
+    """Forget what an object has as ``member``: "*" is all, "" the object itself."""
+    for table in (record["ids"], record["names"]):
+        if member in ("", "*"):
+            table.clear()
+        else:
+            table.pop(member, None)
+
+
+class _KnownObjects:
+    """The objects of a file, or of all scripts of a page, and what they have."""
+
+    def __init__(
+        self, notes: list[dict[str, Any]], edges: list[Edge], nodes: dict[str, Node]
+    ) -> None:
+        self._notes = notes
+        self._nodes = nodes
+        self._shared: dict[str, list[dict[str, Any]]] = {}  # by their name
+        self._of_method: dict[str, dict[str, Any]] = {}
+        for record in (record for note in notes for record in note["records"]):
+            if record["outside"]:
+                self._shared.setdefault(record["name"], []).append(record)
+            for node_id in record["ids"].values():
+                self._of_method[node_id] = record
+        for note in notes:
+            for name in self._shared.keys() & note.get("puts", {}).keys():
+                for put in note["puts"][name]:
+                    self._change(note, name, *put)
+        # `import { api }` of two scripts of a page can be two objects
+        sources: dict[str, set[tuple[str, str]]] = {}
+        for edge in edges:
+            if "reexport" not in edge.metadata:
+                for local, exported in edge.metadata.get("names", {}).items():
+                    sources.setdefault(local, set()).add((edge.target, exported))
+        self._clear = {local for local, found in sources.items() if len(found) == 1}
+
+    def _change(
+        self, note: dict[str, Any], name: str, member: str, at: int, is_global: bool
+    ) -> None:
+        """`App.save = other` in one script, for the object App of another one."""
+        if not is_global and note["scopes"].variable(name, at) is not None:
+            return
+        for record in self._shared[name]:
+            if any(record is own for own in note["records"]):
+                continue
+            if member or is_global or not record["is_constant"]:
+                _take_out(record, member)
+
+    def find(
+        self, receiver: str, bound: Any, name: str, this: Node | None
+    ) -> tuple[str, str] | None:
+        """What ``receiver.name()`` runs, if that is clear.
+
+        ("own", node id), or for the builder to look up: ("import", receiver) and
+        ("listed", import), as in `import { stop } from "./a"; const api = { stop }`.
+        """
+        if bound == "import":
+            return ("import", receiver) if receiver in self._clear else None
+        found = [bound]
+        if bound == "this":
+            found = [self._of_method.get(this.id)] if this else []
+        elif bound == "global":  # also of another script of the page
+            found = self._shared.get(receiver, [])
+        if len(found) != 1 or not found[0] or not found[0]["is_alone"]:
+            return None
+        target = found[0]["ids"].get(name, "")
+        listed = found[0]["names"].get(name, "")
+        if listed in self._clear:
+            return "listed", listed
+        if listed:  # a function of another script of the page
+            node = next(iter(self._nodes.values()))
+            target = f"{node.metadata['module']}.{listed}"
+            if target in self._nodes and "nested_in" in self._nodes[target].metadata:
+                return None
+        return ("own", target) if target in self._nodes else None
+
+    def for_builder(self, calls: list[list[Any]], is_page: bool) -> Edge | None:
+        """An edge that has ``calls`` and what other files can reach here."""
+        objects: dict[str, Any] = {}
+        exports: dict[str, str] = {}
+        changed: dict[str, list[str]] = {}
+        own: list[str] = []
+        for note in self._notes:
+            for name, members in note["changed"].items():
+                changed.setdefault(name, []).extend(members)
+            if is_page:
+                continue  # nothing can import from it
+            for record in note["records"]:
+                if record["on_window"] or not record["outside"]:
+                    continue
+                names = {k: v for k, v in record["names"].items() if v in self._clear}
+                objects[record["name"]] = {"ids": record["ids"], "names": names}
+            exports.update(note["exports"])
+            own.extend(note.get("own", ()))
+        if not any((calls, objects, exports, changed, own)):
+            return None
+        found = {"objects": objects, "exports": exports, "changed": changed}
+        metadata = {"via": "objects", **found, "own": own, "calls": calls}
+        return Edge("", "", EdgeType.IMPORTS, metadata)
+
+
 def _rank(value: FunctionValue) -> tuple[bool, int]:
     """The lowest of several functions with one name is the one to show."""
     return value.on_window, value.depth
@@ -688,7 +858,9 @@ class TypeScriptParser(BaseParser):
         importer = file_path.as_posix()
         edges: list[Edge] = self._import_edges(lines, code_lines, rel_module, importer)
         code = "\n".join(code_lines)
-        values, left_out = self._one_of_each_name(function_values(code), code)
+        reader = _Reader(code, "\n".join(lines))
+        found_values = function_values(code, reader)
+        values, left_out = self._one_of_each_name(found_values, code)
         parts = segments(cleaned, values)
         part_offsets = [part.offset for part in parts]
         names_on_line: dict[int, dict[str, list[int]]] = {}
@@ -763,6 +935,12 @@ class TypeScriptParser(BaseParser):
                     found.setdefault(text, []).append(word.start())
             return names_on_line[idx].get(name, [])
 
+        # HC-AI | ticket: FDD-TOOL-CODEMAP
+        def harvest(text: str, caller_id: str, module_file: str = "") -> None:
+            """Calls in ``text``, the last part of the segment being read."""
+            at = part_end - len(text)
+            self._harvest_calls(text, caller_id, edges, module_file, at)
+
         def declare_value(value: FunctionValue, idx: int, depth_before: int) -> None:
             """Add a function value; its end is already known."""
             self._close_pending_siblings(open_funcs, depth_before, idx - 1)
@@ -811,7 +989,7 @@ class TypeScriptParser(BaseParser):
             self._close_pending_siblings(open_funcs, depth_before, start - 1)
             fnode = new_node(name, self._classify_func(pending_decorators), start)
             link_to_outer_function(fnode)
-            self._harvest_calls(call_tail, fnode.id, edges)
+            harvest(call_tail, fnode.id)
             self._open_function(
                 open_funcs,
                 fnode,
@@ -828,11 +1006,12 @@ class TypeScriptParser(BaseParser):
         def harvest_outside_functions(text: str) -> None:
             """Calls in a class body belong to the class; the rest to the file."""
             if class_stack:
-                self._harvest_calls(text, class_stack[-1][0].id, edges)
+                harvest(text, class_stack[-1][0].id)
             else:
-                self._harvest_calls(text, rel_module, edges, module_file=importer)
+                harvest(text, rel_module, importer)
 
-        for position, (idx, line, call_text, _, value) in enumerate(parts):
+        for position, (idx, line, call_text, offset, value) in enumerate(parts):
+            part_end = offset + len(call_text)
             # ``line`` is code only; ``call_text`` also keeps template literals
             delta = line.count("{") - line.count("}")
             following = parts[position + 1 : position + 2]
@@ -976,9 +1155,7 @@ class TypeScriptParser(BaseParser):
                 )
                 tail = self._body_tail(line, is_arrow=False)
                 if tail:
-                    self._harvest_calls(
-                        call_text[len(line) - len(tail) :], mnode.id, edges
-                    )
+                    harvest(call_text[len(line) - len(tail) :], mnode.id)
                 if delta > 0:
                     open_funcs.append(_OpenFunction(mnode, depth, True, False))
                 else:
@@ -1001,7 +1178,7 @@ class TypeScriptParser(BaseParser):
             # function they are still dependencies: of the class whose body
             # this is, or of the file (inline handlers, initialisers).
             if open_funcs:
-                self._harvest_calls(call_text, open_funcs[-1].node.id, edges)
+                harvest(call_text, open_funcs[-1].node.id)
             else:
                 harvest_outside_functions(call_text)
 
@@ -1041,6 +1218,7 @@ class TypeScriptParser(BaseParser):
             in_source.setdefault(owner, []).extend(part)
         shared = {value.owner for value in values if value.is_mixed} | default_names
         self._mark_objects(nodes, (calls_text, in_code), (source, in_source), shared)
+        self._mark_receivers(nodes, edges, reader, calls_text, line_offsets)
         hashes = named_hashes(lines, [(n.id, n.line_start, n.line_end) for n in nodes])
         for node in nodes:
             node.metadata["body_hash"] = hashes[node.id]
@@ -1095,11 +1273,252 @@ class TypeScriptParser(BaseParser):
         return kept, left_out
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # `api.save()` can only be linked when it is certain which variable
+    # `api` is here, and which function that object has under the name `save`.
+    def _mark_receivers(
+        self,
+        nodes: list[Node],
+        edges: list[Edge],
+        reader: _Reader,
+        calls: str,
+        line_offsets: list[int],
+    ) -> None:
+        """Note for each method call which variable its receiver is.
+
+        ``metadata["bound"]`` becomes (receiver, what it is): "this", "import",
+        "global" for a name the file does not declare, or the record of the object.
+        The records come with one more edge, ``via`` "objects", that
+        ``_link_calls`` makes ready for the builder.
+        """
+        placed: list[tuple[Edge, str, int]] = []
+        for edge in edges:
+            at = edge.metadata.pop("at", None)
+            found = None if at is None else _receiver_before(calls, at)
+            if found:
+                placed.append((edge, found["receiver"], found.start("receiver")))
+        imported = {
+            local
+            for edge in edges
+            if "reexport" not in edge.metadata
+            for local in edge.metadata.get("names", ())
+        }
+        code = reader.code
+        objects = object_values(reader)
+        scopes = Scopes(code, calls, reader)
+        records: dict[str, list[dict[str, Any]]] = {}
+        if objects:
+            records = self._object_records(
+                nodes, objects, scopes, imported, line_offsets, reader.times_assigned()
+            )
+        put_in, puts = self._apply_changes(reader, objects, records, scopes, imported)
+        exports = self._listed_exports(code)
+        for record in records.get(exports.get(WHOLE, ""), ()):
+            for member, *_ in puts.get("exports", ()):
+                _take_out(record, member)
+        for edge, receiver, at in placed:
+            bound: Any = None
+            if receiver == "this":
+                bound = receiver
+            elif _FROM_WINDOW.search(code, max(at - 40, 0), at):
+                bound = "global"
+            elif receiver in imported and scopes.is_import(receiver, at):
+                bound = "import"
+            elif receiver in records or self.member_suffix:
+                place = scopes.variable(receiver, at)
+                own = [r for r in records.get(receiver, ()) if r["at"] == place]
+                bound = own[0] if own else "global" if place is None else None
+            if bound:
+                edge.metadata["bound"] = receiver, bound
+        metadata: dict[str, Any] = {
+            "via": "objects",
+            "records": [record for same in records.values() for record in same],
+            # {exported name: variable} where they differ
+            "exports": {name: own for name, own in exports.items() if name != own},
+            "changed": put_in,
+        }
+        if self.member_suffix:  # the object may be in another script
+            metadata["puts"] = puts
+            metadata["scopes"] = scopes
+        if any("star" in edge.metadata for edge in edges):
+            names = {name for name, own in exports.items() if name == own}
+            for match in _OWN_EXPORT.finditer(code):
+                if match["variables"]:
+                    names.update(reader.declared(match.end()))
+                else:
+                    names.add(match["name"])
+            metadata["own"] = sorted(names)
+        edges.append(Edge("", "", EdgeType.IMPORTS, metadata))
+
+    def _object_records(
+        self,
+        nodes: list[Node],
+        objects: list[ObjectValue],
+        scopes: Scopes,
+        imported: set[str],
+        line_offsets: list[int],
+        times: Counter[str],
+    ) -> dict[str, list[dict[str, Any]]]:
+        """What each object has: ``ids`` of nodes, and ``names`` still to look up."""
+        by_id = {node.id: node for node in nodes}  # as in the graph, the last one
+        records: dict[str, list[dict[str, Any]]] = {}
+
+        def node_at(node_id: str, at: int) -> bool:
+            node = by_id.get(node_id)
+            return node is not None and node.line_start == bisect_right(
+                line_offsets, at
+            )
+
+        for item in objects:
+            ids: dict[str, str] = {}
+            names: dict[str, str] = {}
+            for name, member in item.members.items():
+                module = nodes[0].metadata["module"] if nodes else ""
+                if not member.listed:
+                    node_id = f"{module}.{item.name}.{name}"
+                    if node_at(node_id, member.start):
+                        ids[name] = node_id
+                    continue
+                if member.listed in imported and scopes.is_import(
+                    member.listed, member.at
+                ):
+                    names[name] = member.listed
+                    continue
+                node_id = f"{module}.{member.listed}"
+                if node_id not in by_id and not self.member_suffix:
+                    continue  # no function, so what it is does not matter
+                place = scopes.variable(member.listed, member.at)
+                if place is None:
+                    names[name] = member.listed  # of another script of the page
+                elif place != HIDDEN and node_at(node_id, place):
+                    ids[name] = node_id
+            # `({ api } = make())` declares nothing, but looks like it
+            if not (item.is_constant or item.on_window):
+                if scopes.variable(item.name, item.at) != item.at:
+                    ids, names = {}, {}
+            record = {
+                "name": item.name,
+                "at": item.at,
+                "is_constant": item.is_constant,
+                "outside": item.on_window or item.depth == 0,
+                "on_window": item.on_window,
+                "is_alone": times[item.name] == 1,
+                "ids": ids,
+                "names": names,
+            }
+            records.setdefault(item.name, []).append(record)
+        return records
+
+    def _apply_changes(
+        self,
+        reader: _Reader,
+        objects: list[ObjectValue],
+        records: dict[str, list[dict[str, Any]]],
+        scopes: Scopes,
+        imported: set[str],
+    ) -> tuple[dict[str, list[str]], dict[str, list[tuple[str, int, bool]]]]:
+        """Take out what `api.save = other` changes in the objects of the file.
+
+        Returns the same for imports, {name: members}, and for every name where that
+        is done: {name: (member, place, with `window.` before it)}. The member is
+        "*" for any of them and "" when the variable gets another value.
+        """
+        code = reader.code
+        changed: dict[str, set[str]] = {}
+        puts: dict[str, list[tuple[str, int, bool]]] = {}
+        matches: list[re.Match[str]] = []
+        # what the slow patterns can find is rare, so quick ones look for it first
+        is_fixed = all(item.is_constant for item in objects)
+        if self.member_suffix or not is_fixed or _PUT_IN_MEMBER.search(code):
+            matches += _PUT_IN.finditer(code)
+        if "Object" in code or "delete" in code:
+            matches += _FILLED.finditer(code)
+        for match in matches:
+            group = "name" if match["name"] else "deleted"
+            groups = match.groupdict()
+            member = groups.get("member") or "*"
+            is_whole = match.re is _PUT_IN and not (groups["member"] or groups["any"])
+            if match[group] in ("window", "globalThis"):
+                if match.re is not _PUT_IN or not groups["member"]:
+                    continue
+                group, member = "member", ""  # `window.App = other`
+                value = _SPACES.match(code, match.end()).end()
+                if reader.is_itself(match[group], value):
+                    continue
+            name, at = match[group], match.start(group)
+            is_global = bool(_FROM_WINDOW.search(code, max(at - 40, 0), at))
+            if is_whole and not is_global:
+                member = ""
+                if code.endswith(".", 0, at) or scopes.in_element(at):
+                    continue  # `this.api = x`, `<Row api={api} />`
+                if _ONLY_A_TYPE.search(code, max(at - 20, 0), at):
+                    continue
+            puts.setdefault(name, []).append((member, at, is_global))
+            if name in imported and member and not is_global:
+                if scopes.is_import(name, at):
+                    changed.setdefault(name, set()).add(member)
+                    continue
+            if name not in records:
+                continue
+            place = None if is_global else scopes.variable(name, at)
+            for record in records[name]:
+                if not (member or is_global) and record["is_constant"]:
+                    continue
+                if record["at"] != at and place in (record["at"], HIDDEN, None):
+                    _take_out(record, member)
+        return {name: sorted(members) for name, members in changed.items()}, puts
+
+    @staticmethod
+    def changes_in(markup: str) -> Edge:
+        """What `onclick="App.save = other"` changes, as the note of a script."""
+        puts: dict[str, list[tuple[str, int, bool]]] = {}
+        for match in _PUT_IN.finditer(markup) if _PUT_IN_MEMBER.search(markup) else ():
+            if match["member"] or match["any"]:
+                put = match["member"] or "*", match.start(), True
+                puts.setdefault(match["name"], []).append(put)
+        note = {"via": "objects", "records": [], "changed": {}, "puts": puts}
+        return Edge("", "", EdgeType.IMPORTS, note)
+
+    @staticmethod
+    def _listed_exports(code: str) -> dict[str, str]:
+        """{exported name: variable} of the lists; "" for another value.
+
+        `module.exports = api` is listed as ``WHOLE`` and as "default".
+        """
+        exports: dict[str, str] = {}
+        if "default" in code:
+            for match in _DEFAULT_OBJECT.finditer(code):
+                exports["default"] = match["name"] or match["frozen"]
+        for match in _EXPORT_LIST.finditer(code) if _LISTS.search(code) else ():
+            if match["one"]:
+                if match["key"]:
+                    exports[match["key"][1:]] = match["one"]
+                else:
+                    exports["default"] = exports[WHOLE] = match["one"]
+                continue
+            if _FROM_AHEAD.match(code, match.end("list")):
+                continue
+            for part in match["list"].strip("{}").split(","):
+                entry = _LIST_ENTRY.match(part.strip())
+                if not entry:
+                    continue
+                name, other = entry["name"], entry["other"] or entry["name"]
+                is_whole = entry.end() == len(part.strip())
+                if entry["how"] == "as":
+                    exports[other] = name
+                else:
+                    exports[name] = other if is_whole else ""
+        for match in _EXPORTED_VALUE.finditer(code) if exports else ():
+            if match["name"] in exports:
+                exports[match["name"]] = ""
+        return exports
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
     def _link_calls(self, nodes: list[Node], edges: list[Edge]) -> list[Edge]:
         """Point `App.save()` and `this.save()` at the methods of the object App.
 
         Only objects of the same file are known here. Any other method call
-        keeps the bare name of the method.
+        keeps the bare name of the method. What `api` surely has as `save` comes
+        on top of that: see ``_KnownObjects``.
         """
         by_id = {node.id: node for node in nodes}
         owners = {
@@ -1116,12 +1535,13 @@ class TypeScriptParser(BaseParser):
                 seen.add(node.id)
                 node = by_id.get(node.metadata.get("nested_in", ""))
 
-        def object_of_this(caller: Node | None) -> str:
+        def method_of_this(caller: Node | None) -> Node | None:
+            """The method of an object whose `this` the caller has."""
             for node in around(caller):
                 if "object" in node.metadata:
                     # an arrow function has the `this` of the code around the object
-                    return "" if "is_arrow" in node.metadata else node.parent_class
-            return ""
+                    return None if "is_arrow" in node.metadata else node
+            return None
 
         def can_see(caller: Node | None, method: Node) -> bool:
             """False for an object that is local to a function without the caller."""
@@ -1130,18 +1550,33 @@ class TypeScriptParser(BaseParser):
 
         for node in nodes:
             node.metadata.pop("rank", None)
+        notes = [e.metadata for e in edges if e.metadata.get("via") == "objects"]
+        edges = [e for e in edges if e.metadata.get("via") != "objects"]
+        known = _KnownObjects(notes, edges, by_id)
+        calls: list[list[Any]] = []
         for edge in edges:
             receiver = edge.metadata.pop("receiver", "")
-            if not receiver or not owners:
+            bound = edge.metadata.pop("bound", None)
+            if not bound and not (receiver and owners):
                 continue
+            name = edge.target.removesuffix(self.member_suffix)
             caller = by_id.get(edge.source)
-            is_this = receiver == "this"
-            owner = object_of_this(caller) if is_this else owners.get(receiver, "")
-            method = f"{owner}.{edge.target.removesuffix(self.member_suffix)}"
+            this = method_of_this(caller)
+            if receiver == "this":
+                owner = this.parent_class if this else ""
+            else:
+                owner = owners.get(receiver, "")
+            method = f"{owner}.{name}"
             if owner and method in by_id:
-                if is_this or can_see(caller, by_id[method]):
+                if receiver == "this" or can_see(caller, by_id[method]):
                     edge.target = method
-        return edges
+            found = known.find(*bound, name, this) if bound else None
+            # The edge has the method already; of an import, `found` has the variable
+            if found and (found[0] == "import" or found[1] != edge.target):
+                in_module = "module_level" in edge.metadata
+                calls.append([edge.source, in_module, *found, name])
+        note = known.for_builder(calls, is_page=bool(self.member_suffix))
+        return [*edges, note] if note else edges
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # STACK-102: an exported function can be used by something outside the
@@ -1438,20 +1873,28 @@ class TypeScriptParser(BaseParser):
 
     @staticmethod
     def _harvest_calls(
-        text: str, caller_id: str, edges: list[Edge], module_file: str = ""
+        text: str,
+        caller_id: str,
+        edges: list[Edge],
+        module_file: str = "",
+        at: int = 0,
     ) -> None:
         """Add a CALLS edge for every call and JSX component found in ``text``.
 
         With ``module_file`` the call is made by the file's top-level code,
         which is no node: the edge is marked ``module_level`` and the builder
         turns it into a dependency of the file. ``receiver`` is what a method
-        is called on; ``_link_calls`` uses it and takes it out again.
+        is called on; ``_link_calls`` uses it and takes it out again. ``at`` is
+        where ``text`` starts in the file; ``_mark_receivers`` uses the place of
+        each call.
         """
-        found: list[tuple[str, dict]] = []
+        found: list[tuple[str, dict[str, Any]]] = []
         for call in _CALL.finditer(text):
             if call.group("name") not in _CALL_BLOCKLIST:
                 receiver = call.group("receiver")
-                metadata = {"receiver": receiver} if receiver else {}
+                metadata: dict[str, Any] = {"at": at + call.start("name")}
+                if receiver:
+                    metadata["receiver"] = receiver
                 found.append((call.group("name"), metadata))
         for tag in _JSX_TAG.finditer(text):
             found.append((tag.group("name"), {"via": "jsx"}))
@@ -1530,7 +1973,10 @@ class TypeScriptParser(BaseParser):
             if match.group("type"):
                 edge.metadata["type_only"] = True
             elif clause.startswith("*"):
-                if " as " not in clause:
+                names = self._import_names(" ".join(clause.split()))
+                if names:  # `export * as api from`: {"api": "*"}
+                    edge.metadata["names"] = names
+                else:
                     edge.metadata["star"] = True
             else:
                 names = self._import_names(clause)

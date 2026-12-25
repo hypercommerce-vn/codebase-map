@@ -390,7 +390,8 @@ class TestSeveralFunctionsWithOneName:
         }
         report = ask(tmp_path, files, "login")
         states = {match.node.file_path: match for match in report.matches}
-        assert states["api.ts"].status == "unknown"
+        assert states["api.ts"].status == "affected"
+        assert states["api.ts"].may_be_incomplete
         assert "form.tsx:4" in states["api.ts"].mentions["at"]
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -451,7 +452,10 @@ class TestSeveralFunctionsWithOneName:
             f"function go() {{\n  save();\n  {use}\n}}\n",
         }
         report = ask(tmp_path, files, "api.save")
-        assert_not_reassuring(report)
+        if case == "template string":  # a call of an import, which has an edge
+            assert (report.status, report.may_be_incomplete) == ("affected", True)
+        else:
+            assert_not_reassuring(report)
         assert places(report) == [f"{name}:5"]
 
     def test_the_same_in_code_outside_functions(self, tmp_path) -> None:
@@ -1679,6 +1683,9 @@ class TestImportedUnderAnotherName:
             f'import * as store from "./store.js";\nput(1);\n{use}\n',
         }
         report = ask(tmp_path, files, "put")
+        if use == "store.put(2);":  # a call of an import, which has an edge
+            assert (report.status, report.may_be_incomplete) == ("affected", False)
+            return
         assert_not_reassuring(report)
         assert places(report) == [f"main.js:{line}" for line in lines]
 

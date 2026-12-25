@@ -25,6 +25,7 @@ from pathlib import Path
 from codebase_map.graph.models import Edge, Node
 from codebase_map.parsers.function_values import FunctionValue, segments
 from codebase_map.parsers.typescript_parser import (
+    _ARROW_OPEN,
     _CLASS_DECL,
     _DECORATOR,
     TypeScriptParser,
@@ -50,6 +51,7 @@ class _Reading(TypeScriptParser):
         self.searched: dict[int, int] = {}  # segment -> how much of its end
         # (segment, number of decorators) of each function and class
         self.declared: list[tuple[int, int]] = []
+        self.named: list[tuple[int, str, int]] = []  # (segment, name, its line)
         self._segment = 0
 
     def _one_of_each_name(  # type: ignore[override]
@@ -66,19 +68,28 @@ class _Reading(TypeScriptParser):
         super()._close_ended_values(open_funcs, position)
 
     def _harvest_calls(  # type: ignore[override]
-        self, text: str, caller_id: str, edges: list[Edge], module_file: str = ""
+        self,
+        text: str,
+        caller_id: str,
+        edges: list[Edge],
+        module_file: str = "",
+        at: int = 0,
     ) -> None:
         self.searched[self._segment] = len(text)
 
     def _make_node(self, *args, **kwargs) -> Node:
         node = super()._make_node(*args, **kwargs)
         self.declared.append((self._segment, len(node.decorators)))
+        self.named.append((self._segment, node.name, node.line_start))
         return node
 
     def _mark_objects(self, nodes, in_code, in_source, shared) -> None:
         self.calls = in_code[0]
 
     # What an edge or a node holds is of no use here
+    def _mark_receivers(self, *args) -> None:
+        pass
+
     def _import_edges(self, *args) -> list[Edge]:
         return []
 
@@ -100,6 +111,7 @@ class ScriptText:
     def __init__(self, source: str) -> None:
         self._line_offsets = [0]  # where each line starts in the code
         self._linked: set[int] = set()  # offsets
+        self._names: dict[tuple[int, str], set[int]] = {}  # (line, name) -> columns
         try:
             self._follow(source)
         except Exception:  # noqa: BLE001 — as in ``parse_file``: there are no edges
@@ -115,6 +127,25 @@ class ScriptText:
         self._link(read.declared)
         for text in code:
             self._line_offsets.append(self._line_offsets[-1] + len(text) + 1)
+        self._note_names(read.named)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def _note_names(self, named: list[tuple[int, str, int]]) -> None:
+        """Note where each declaration has its name."""
+        for position, name, line in named:
+            # `const save = (` is only known for a function where its "=>" is
+            while position and self._segments[position].line_number > line:
+                position -= 1
+            segment = self._segments[position]
+            found = _ARROW_OPEN.match(segment.code)
+            column = found.start("name") if found and found["name"] == name else -1
+            if column < 0:
+                word = re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", segment.code)
+                if word is None:
+                    continue
+                column = word.start()
+            column += segment.offset - self._line_offsets[line - 1]
+            self._names.setdefault((line, name), set()).add(column)
 
     def _link(self, declared: list[tuple[int, int]]) -> None:
         """Note the base classes, and the decorators of a declaration."""
@@ -164,6 +195,14 @@ class ScriptText:
         They have an edge without being a call.
         """
         return self._offset(line, column) in self._linked
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def names_at(self, line: int, name: str) -> set[int]:
+        """The columns where the functions called ``name`` are declared.
+
+        In `const App = { send: save, save: () => 2 }` only the second `save` is one.
+        """
+        return self._names.get((line, name), set())
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP

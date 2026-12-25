@@ -276,6 +276,37 @@ def is_beside(node: Node, line: int) -> bool:
     return "named_beside" in node.metadata and line in (node.line_start, node.line_end)
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _innermost(around: list[Node]) -> list[Node]:
+    """The functions and classes of a line that have no other one of it inside.
+
+    An edge accounts for a place because the function it starts from is reported.
+    One from `hook` does not report the `run` inside it, nor does one from a class
+    report its methods. Two that share the line, such as `{ a() {}, b() {} }`, are
+    both returned: which of them has the place is not known.
+    """
+    if len(around) < 2:
+        return list(around)
+    outer = {node.metadata.get("nested_in") or node.parent_class for node in around}
+
+    # line -> where the first one ends that starts there, or after it
+    ends: dict[int, int] = {}
+    for node in around:
+        ends[node.line_start] = min(
+            node.line_end, ends.get(node.line_start, node.line_end)
+        )
+    later: dict[int, int] = {}
+    first = max(node.line_end for node in around)
+    for start in sorted(ends, reverse=True):
+        later[start] = first
+        first = min(first, ends[start])
+    return [
+        node
+        for node in around
+        if node.id not in outer and node.line_end <= later[node.line_start]
+    ]
+
+
 def is_test(path: str) -> bool:
     return bool(_TEST_PATH.search(path))
 
@@ -364,6 +395,8 @@ _OWNER = re.compile(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\.$")
 _CALLED = re.compile(
     r"[^\S\n]*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>[^\S\n]*)?(?:\?\.)?\("
 )
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+_READ = re.compile(r"(?:\.\s*|\[[\"'`])(?P<name>[\w$]+)")  # `o.save`, `o["save"]`
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -416,7 +449,7 @@ _MAX_ALL = 4000
 
 
 def find_mentions(
-    graph: Graph, texts: list[SourceText]
+    graph: Graph, texts: list[SourceText], settled: set[tuple[str, str]]
 ) -> tuple[dict[str, dict[str, Any]], set[str]]:
     """Return the names used without an edge, and the files used as a value.
 
@@ -428,9 +461,10 @@ def find_mentions(
     A place counts when it names the function and nothing in the graph accounts
     for it: not the definition, an import or a comment, and not a line inside a
     function that has an edge to a function of that name. Places are per name,
-    not per function, because a name is all an unlinked place gives.
+    not per function, because a name is all an unlinked place gives. ``settled``
+    has (node id, name) where an edge accounts for each call of that name.
     """
-    index = _GraphIndex(graph)
+    index = _GraphIndex(graph, settled)
     # Code CBM read says the most, then other code, then words in a string
     found: dict[str, set[tuple[int, str, int]]] = {}
     values: set[str] = set()
@@ -482,7 +516,7 @@ def _parts(source: SourceText) -> list[SourceText]:
 class _GraphIndex:
     """The parts of the graph that explain why a name is written somewhere."""
 
-    def __init__(self, graph: Graph) -> None:
+    def __init__(self, graph: Graph, settled: set[tuple[str, str]]) -> None:
         self.nodes_in: dict[str, list[Node]] = {}
         count: dict[str, int] = {}
         for node in graph.nodes.values():
@@ -502,6 +536,7 @@ class _GraphIndex:
         self.shared = {name for name, total in count.items() if total > 1}
 
         self.used: dict[str, set[str]] = {}  # node id -> names it has an edge to
+        self.recursive: set[str] = set()  # ids of nodes with an edge to themselves
         # node id -> names of calls on an object that no edge could be made for
         self.missed: dict[str, set[str]] = {}
         # Python file -> (name, name it has in the file) of what it imports
@@ -518,9 +553,11 @@ class _GraphIndex:
                 owner, _, name = edge.target.rpartition(".")
                 if owner and name in self.names:
                     self.missed.setdefault(edge.source, set()).add(name)
-                elif name in self.names:
+                elif name in self.names and (edge.source, name) not in settled:
                     bare.setdefault(edge.source, set()).add(name)
-            elif edge.source != edge.target and edge.metadata.get("via") != "value":
+            elif edge.source == edge.target:
+                self.recursive.add(edge.source)
+            elif edge.metadata.get("via") != "value":
                 self.used.setdefault(edge.source, set()).add(target.name)
         # `App.save(); save()`: the edge to App.save says nothing about the other
         for source, names in bare.items():
@@ -551,6 +588,11 @@ class _FileIndex:
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
+        # What was found out before. A minified file has all its names on one line.
+        self._explained: dict[tuple[str, int], bool] = {}
+        self._on_line: dict[int, tuple[list[Node], list[Node]]] = {}
+        self._reads: dict[int, set[str]] = {}
+        self._calls_itself: dict[str, bool] = {}
 
     def _around(self, line: int) -> list[Node]:
         last = bisect_right(self._starts, line)
@@ -570,14 +612,27 @@ class _FileIndex:
         """True when an edge accounts for ``name`` on this line."""
         if not self.nodes:
             return name in self._module_calls and name not in self._module_missed
-        around = self._around(line)
+        if (name, line) not in self._explained:
+            self._explained[name, line] = self._find_edge(name, line)
+        return self._explained[name, line]
+
+    def _find_edge(self, name: str, line: int) -> bool:
+        if line not in self._on_line:
+            around = self._around(line)
+            self._on_line[line] = around, _innermost(around)
+        around, inner = self._on_line[line]
         after = bisect_right(self._starts, line)
-        if after < len(self.nodes) and self._lines[line - 1].lstrip().startswith("@"):
-            around.append(self.nodes[after])  # a decorator of the next function
         index = self._index
+        if after < len(self.nodes) and self._lines[line - 1].lstrip().startswith("@"):
+            # a decorator of the next function
+            around = [*around, self.nodes[after]]
+            if name in index.used.get(self.nodes[after].id, ()):
+                inner = around[-1:]
         if any(name in index.missed.get(node.id, ()) for node in around):
             return False
-        if any(name in index.used.get(node.id, ()) for node in around):
+        if inner and all(name in index.used.get(node.id, ()) for node in inner):
+            return not self._may_be_beside(name, line, inner)
+        if len(inner) == 1 and self._is_recursion(name, inner[0], around):
             return True
         # Inside the function itself: recursion, unless another function has the
         # same name — `login() { return api.login() }` is about the other one.
@@ -588,6 +643,56 @@ class _FileIndex:
         if around or name in self._module_missed:
             return False
         return name in self._module_calls
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # `const walk = () => { walk(); }` in a function that calls it: the inner one
+    # calls itself, which is no use from elsewhere. A `walk` that it gets in another
+    # way, `const { walk } = tree`, may be any function.
+    def _is_recursion(self, name: str, node: Node, around: list[Node]) -> bool:
+        used = self._index.used
+        if node.name != name or node.id not in self._index.recursive:
+            return False
+        if not any(name in used.get(outer.id, ()) for outer in around):
+            return False
+        if node.id in self._calls_itself:
+            return self._calls_itself[node.id]
+        word = re.escape(name)
+        other = rf"(?:[{{\[,(:]|\b(?:const|let|var)\b)\s*{word}(?![\w$])(?!\s*\()"
+        code = "\n".join(self._lines[node.line_start - 1 : node.line_end])
+        declared = re.search(rf"(?<![\w$]){word}(?![\w$])", code)
+        is_same = not declared or not re.search(other, code[declared.end() :])
+        self._calls_itself[node.id] = is_same
+        return is_same
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # Two kinds of code are in no node of their own, and an edge of the node next to
+    # them says nothing about them: a getter, `get go() { return this.o.save; }` in a
+    # class, and what shares its line with a function, as `b` does in
+    # `{ a: () => api.save(), b: o.save }`.
+    def _may_be_beside(self, name: str, line: int, inner: list[Node]) -> bool:
+        """True when ``name`` may stand in such a place of a script."""
+        node = inner[0]
+        if (
+            node.metadata.get("language") != "typescript"
+            or "nested_in" in node.metadata
+        ):
+            return False  # an outer function is reported with the one inside it
+        # `@Controller` makes a class a route
+        kinds = (NodeType.CLASS, NodeType.ROUTE)
+        if not node.parent_class and node.node_type in kinds:
+            if line == node.line_start:
+                return False
+        elif line not in (node.line_start, node.line_end):
+            return False
+        elif name in self._module_missed:
+            return True
+        if line not in self._reads:
+            self._reads[line] = {
+                found["name"]
+                for found in _READ.finditer(self._lines[line - 1])
+                if not _CALLED.match(found.string, found.end())
+            }
+        return name in self._reads[line]
 
     def is_header(self, line: int) -> bool:
         """True on a line that declares or decorates: `class A(Base):`."""
@@ -662,17 +767,28 @@ def _names_in(
     originals = set(aliases.values())  # `Card` of `import { Card as Base }`
     read: Optional[ScriptText] = None  # what the parser makes of a script
 
-    def is_linked(line: int, start: int, called: bool) -> bool:
-        """True where the parser makes an edge; ``called``: a call or an element."""
+    def script_text() -> ScriptText:
         nonlocal read
-        if python or not script:
-            return called
         if read is None:
             read = ScriptText(source.text)
+        return read
+
+    def is_linked(line: int, start: int, called: bool) -> bool:
+        """True where the parser makes an edge; ``called``: a call or an element."""
+        if python or not script:
+            return called
         column = start - lines[line - 1] - 1
-        if called and read.is_searched(line, column):
+        if called and script_text().is_searched(line, column):
             return True
-        return read.is_linked(line, column)
+        return script_text().is_linked(line, column)
+
+    def is_declared(name: str, line: int, start: int, places: list[int]) -> bool:
+        """True where the line has the name of the function that it declares."""
+        until = lines[line] if line < len(lines) else len(text)
+        if bisect_left(places, until) - bisect_left(places, lines[line - 1]) < 2:
+            return True
+        columns = script_text().names_at(line, name) if script else set()
+        return not columns or start - lines[line - 1] - 1 in columns
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     bindings: Optional[Bindings] = None
@@ -760,8 +876,9 @@ def _names_in(
                     continue
             if python or script:
                 if (name, line) in definitions and text[start - 1] != ".":
-                    definitions.discard((name, line))
-                    continue
+                    if is_declared(name, line, start, positions):
+                        definitions.discard((name, line))
+                        continue
                 if _is_binding(text, start, end, python):
                     if not (name in index.setters and text[start - 1] == "."):
                         continue
@@ -862,7 +979,7 @@ def _script_spans(source: str) -> tuple[list[_Span], list[tuple[int, int]]]:
 
 
 def _is_inside(ranges: list[tuple[int, int]], position: int) -> bool:
-    at = bisect_right(ranges, position, key=lambda item: item[0]) - 1
+    at = bisect_right(ranges, (position, float("inf"))) - 1  # no key= in Python 3.9
     return at >= 0 and position < ranges[at][1]
 
 

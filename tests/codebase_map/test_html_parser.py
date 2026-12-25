@@ -440,7 +440,7 @@ class TestImpact:
             "function save() {}\n"
             "save();\n"
             "api.save();\n",
-            "unknown",
+            "affected",
         ),
         "nested function of the same name": (
             'import { save } from "./api.js";\n'

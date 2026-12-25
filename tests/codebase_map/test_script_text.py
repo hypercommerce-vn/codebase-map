@@ -121,6 +121,17 @@ class TestSearched:
         calls = _read(source, name)[1]
         assert calls["make"] and _searched(source) == calls
 
+    def test_what_a_method_is_called_on_is_no_part_of_the_call(self) -> None:
+        """The parser looks for `api` on the line before; it searches no more text."""
+        source = "const api = {\n  save() {\n    make(api\n      // twice\n"
+        source += "      .save());\n    make(api) .save();\n  },\n};\n"
+        nodes, calls = _read(source)
+        assert calls == {"make": 2, "save": 2}
+        assert _searched(source) == calls
+        text = ScriptText(source)
+        assert text.is_searched(5, 7) and text.is_searched(3, 9)
+        assert not text.is_searched(4, 9)
+
     def test_the_line_breaks_are_those_of_the_parser(self) -> None:
         text = ScriptText("run(1);\x0crun(2);\r\nfunction go(a = run(3)) {}")
         assert text.is_searched(2, 0) and not text.is_searched(3, 16)

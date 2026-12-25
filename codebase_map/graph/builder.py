@@ -11,9 +11,10 @@ import posixpath
 import re
 import subprocess
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from codebase_map import __version__
 from codebase_map.config import Config, SourceConfig
@@ -35,7 +36,7 @@ from codebase_map.parsers.html_parser import (
     split_page,
 )
 from codebase_map.parsers.python_parser import PythonParser
-from codebase_map.parsers.typescript_parser import TypeScriptParser
+from codebase_map.parsers.typescript_parser import WHOLE, TypeScriptParser
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,10 @@ class GraphBuilder:
         # STACK-103: (posix path, edge) of the names Python files hand on, and one
         # record per file of what its names stand for. They are not in the graph.
         self._values: list[tuple[str, Edge]] = []
+        # The same for the objects of scripts and the functions they have
+        self._objects: list[tuple[str, dict[str, Any]]] = []
+        # (function or file, name) where each call of that name got an edge
+        self._settled: set[tuple[str, str]] = set()
         self._shared_ids: set[str] = set()  # module ids that several files have
         # what ``find_unread`` says
         self._unread: tuple[dict[str, Any], list[SourceText], set[str]]
@@ -107,6 +112,7 @@ class GraphBuilder:
 
         self._resolve_self_references()
         self._resolve_typescript_calls()
+        self._link_object_calls()
         self._resolve_python_calls()
         self._unread = find_unread(self.config, self._files, self._failures)
         self._link_python_values()
@@ -245,7 +251,10 @@ class GraphBuilder:
 
     def _add_edges(self, rel: Path, edges: list[Edge]) -> None:
         for edge in edges:
-            if edge.metadata.get("via") in ("value", "names"):
+            via = edge.metadata.get("via")
+            if via == "objects":
+                self._objects.append((rel.as_posix(), edge.metadata))
+            elif via in ("value", "names") and rel.suffix == _PY_EXTENSION:
                 self._values.append((rel.as_posix(), edge))
             else:
                 self.graph.add_edge(edge)
@@ -331,7 +340,7 @@ class GraphBuilder:
         if not resolver:
             return
 
-        names = self._ts_names = _TsNames(self.graph, resolver)
+        names = self._ts_names = _TsNames(self.graph, resolver, self._objects)
         for edge in self.graph.edges:
             if edge.edge_type not in (EdgeType.CALLS, EdgeType.INHERITS):
                 continue
@@ -348,6 +357,64 @@ class GraphBuilder:
             resolved = names.resolve(path, edge.target)
             if resolved:
                 edge.target = resolved
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # `api.save()` runs the `save` of the object or the module `api`, where the
+    # parser is sure which one that is; see ``_KnownObjects.find``.
+    # These edges only add to the others: `save` may have been replaced in a way
+    # that CBM does not see, by the function which the name alone leads to.
+    def _link_object_calls(self) -> None:
+        nodes = self.graph.nodes
+        names = self._ts_names
+        calls = [e for e in self.graph.edges if e.edge_type is EdgeType.CALLS]
+        known = {(edge.source, edge.target) for edge in calls}
+        open_calls = Counter(
+            (edge.metadata.get("module_level") or edge.source, edge.target)
+            for edge in calls
+            if edge.target not in nodes
+        )
+        listed: list[tuple[str, str, str]] = []
+        for path, note in self._objects:
+            for source, in_module, kind, what, name in note["calls"]:
+                module_file = path if in_module else ""
+                found: str | None = what
+                if kind == "import":
+                    found = names.method(path, what, name) if names else None
+                elif kind == "listed":
+                    found = names.resolve(path, what) if names else None
+                node = nodes.get(found or "")
+                if node is None:
+                    continue
+                if kind == "own" and _posix(node.file_path) != path:
+                    continue  # another file has a function with the same id
+                if node.name != name:
+                    listed.append((source, node.id, module_file))
+                    continue
+                open_calls[module_file or source, name] -= 1
+                self._add_call(known, source, node.id, module_file)
+        # `api.cancel()` runs `cancelBooking`, but it does not say that name. So like
+        # any function that is handed on, this explains no place that has the name.
+        for source, target, module_file in listed:
+            if self._add_call(known, source, target, module_file, via="value"):
+                if module_file:
+                    self._texts[module_file].handed.add(nodes[target].name)
+        self._settled = {key for key, count in open_calls.items() if count <= 0}
+
+    def _add_call(
+        self,
+        known: set[tuple[str, str]],
+        source: str,
+        target: str,
+        module_file: str,
+        **metadata: str,
+    ) -> bool:
+        if (source, target) in known:
+            return False
+        known.add((source, target))
+        if module_file:
+            metadata["module_level"] = module_file
+        self.graph.add_edge(Edge(source, target, EdgeType.CALLS, metadata))
+        return True
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # VIBE-103: a Python call target is spelled the way the import spells it
@@ -492,7 +559,7 @@ class GraphBuilder:
                 kept.append(edge)
             elif edge.target in self.graph.nodes:
                 calls.setdefault(path, set()).add(edge.target)
-            elif path in self._texts:
+            elif path in self._texts and (path, edge.target) not in self._settled:
                 # `presets.zero.make()`, or `make()` that is imported from a file
                 # CBM did not find: STACK-102 must not take another call to a
                 # function named `make` for this one
@@ -513,7 +580,7 @@ class GraphBuilder:
         self.graph.metadata["files"] = self._files  # calls of top-level code
         texts = sorted([*self._texts.values(), *others], key=lambda text: text.path)
         self._texts = {}
-        mentions, values = find_mentions(self.graph, texts)
+        mentions, values = find_mentions(self.graph, texts, self._settled)
         self._mark_open(values, "used_as_value")
         return unread, mentions
 
@@ -713,6 +780,9 @@ def _import_kind(edge: Edge) -> str:
     """How an IMPORTS edge uses the file: see ``mentions.open_files``."""
     if edge.metadata.get("star"):
         return "star"
+    names = edge.metadata.get("names", {})
+    if edge.metadata.get("reexport") and "*" in names.values():
+        return "whole"  # `export * as api from`: who uses what is not followed
     if edge.metadata.get("file", "").endswith(_PY_EXTENSION):
         return "names"
     if "names" in edge.metadata or edge.metadata.get("side_effect"):
@@ -774,8 +844,14 @@ def _strip_json_comments(text: str) -> str:
 class _TsNames:
     """Follow the imports and re-exports of every file to a function."""
 
-    def __init__(self, graph: Graph, resolver: "_TsImportResolver") -> None:
+    def __init__(
+        self,
+        graph: Graph,
+        resolver: "_TsImportResolver",
+        objects: list[tuple[str, dict[str, Any]]],
+    ) -> None:
         self.resolver = resolver
+        self._nodes = graph.nodes
         # functions and classes by (file, name); methods are reached by name
         # only through their class, so they are left out
         self._declared: dict[tuple[str, str], str] = {}
@@ -796,6 +872,122 @@ class _TsNames:
         # (file, what it loads) for `import("./x")`, which names no function
         self.loaded: list[tuple[str, str]] = []
         self.add_imports(graph.edges)
+        self._add_objects(objects)
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # The functions of objects, `const api = { save() {}, cancel: stop }`
+    def _add_objects(self, notes: list[tuple[str, dict[str, Any]]]) -> None:
+        # (file, variable) -> {"ids": {name: node id}, "names": {name: import}}
+        self._objects: dict[tuple[str, str], dict[str, dict[str, str]]] = {}
+        # file -> {exported name: variable}, where they differ
+        self._exports: dict[str, dict[str, str]] = {}
+        # what the file itself exports, where it also has `export *`
+        self._own: dict[str, list[str]] = {}
+        # what `api.save = other` changes in any file: names, "*" for all
+        self._changed: dict[tuple[str, str], set[str]] = {}
+        for path, note in notes:
+            self._exports[path] = note["exports"]
+            self._own[path] = note["own"]
+            for name, record in note["objects"].items():
+                self._objects[path, name] = record
+        for path, note in notes:
+            for local, members in note["changed"].items():
+                holder = self._imported_holder(path, local)
+                if holder:
+                    self._changed.setdefault(holder, set()).update(members)
+
+    def method(self, path: str, receiver: str, name: str) -> str | None:
+        """The function that ``receiver.name()`` runs, where that is imported."""
+        holder = self._imported_holder(path, receiver)
+        if holder is None or {name, "*"} & self._changed.get(holder, set()):
+            return None
+        home, variable = holder
+        if variable == "*":
+            return self._module_function(home, name)
+        record = self._objects[holder]
+        node = self._nodes.get(record["ids"].get(name, ""))
+        if node is not None:
+            return node.id if _posix(node.file_path) == home else None
+        listed = record["names"].get(name)
+        return self.resolve(home, listed) if listed else None
+
+    def _imported_holder(self, path: str, local: str) -> tuple[str, str] | None:
+        source, exported = self.imports.get(path, {}).get(local, ("", ""))
+        target = self.resolver.resolve(source, path) if source else None
+        return self._holder(target, exported) if target else None
+
+    def _holder(self, path: str, name: str, depth: int = 0) -> tuple[str, str] | None:
+        """(file, variable) of the object that ``path`` exports as ``name``.
+
+        The variable is "*" for the module itself, as in `import * as api`.
+        """
+        if depth > _MAX_REEXPORT_DEPTH:
+            return None
+        exports = self._exports.get(path, {})
+        if name == "*" and WHOLE not in exports:
+            return path, "*"
+        local = exports.get(WHOLE if name == "*" else name, name)
+        if local != name or not self._is_from_elsewhere(path, name):
+            if (path, local) in self._objects:
+                return path, local
+            if (path, local) in self._declared:
+                return None
+        return self._one_of_hops(
+            path, name, local, lambda file, item: self._holder(file, item, depth + 1)
+        )
+
+    def _module_function(self, path: str, name: str, depth: int = 0) -> str | None:
+        """The function that the module ``path`` exports as ``name``."""
+        if depth > _MAX_REEXPORT_DEPTH or name == "default":
+            return None
+        local = self._exports.get(path, {}).get(name, name)
+        found = self._declared.get((path, local))
+        if local == name and self._is_from_elsewhere(path, name):
+            found = None  # what is exported is not the function of the file
+        if found and (local != name or self._nodes[found].metadata.get("exported")):
+            return found
+        return self._one_of_hops(
+            path,
+            name,
+            local,
+            lambda file, item: self._module_function(file, item, depth + 1),
+        )
+
+    def _passes_on(self, path: str, name: str) -> list[tuple[str, str]]:
+        """Where `export { name } from` of the file ``path`` has it from."""
+        passed = self._reexports.get(path, [])
+        return [(s, names[name]) for s, names in passed if names and name in names]
+
+    def _is_from_elsewhere(self, path: str, name: str) -> bool:
+        """True when what the file declares as ``name`` is not what it exports."""
+        if self._passes_on(path, name):
+            return True
+        has_star = any(names is None for _, names in self._reexports.get(path, []))
+        return has_star and name not in self._own.get(path, ())
+
+    def _one_of_hops(
+        self, path: str, name: str, local: str, find: Callable[[str, str], Any]
+    ) -> Any:
+        """What ``find`` says of the file that ``path`` has ``name`` from."""
+        imported = self.imports.get(path, {}).get(local)
+        if local != name:
+            hops = [imported] if imported else []
+        else:
+            hops = self._passes_on(path, name)
+            if not hops and imported and not self._is_from_elsewhere(path, name):
+                hops = [imported]
+            elif not hops and name != "default":
+                if name in self._own.get(path, ()):
+                    return None  # it hides what `export *` has
+                passed = self._reexports.get(path, [])
+                hops = [(source, name) for source, names in passed if names is None]
+        found = set()
+        for source, item in hops:
+            target = self.resolver.resolve(source, path)
+            if target and target != path:
+                found.add(find(target, item))
+        found.discard(None)
+        return found.pop() if len(found) == 1 else None
 
     def add_imports(self, edges: list[Edge], known: bool = False) -> None:
         """Record what the files import. With ``known``, keep the names they have."""
