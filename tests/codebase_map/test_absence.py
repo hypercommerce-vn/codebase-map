@@ -15,7 +15,8 @@ NO_METHOD = [
     "rows?.map((row) => row.id);",
     "rows.map<Row>(save);",
     "rows\n  .filter(Boolean)\n  .map(save);",
-    "rows.\n  map(save);",
+    "rows. map(save);",
+    "rows // The rows.\n  .map(save);",
     "// a map: of all rows",
     "  /*\n   * map(fn) { of old }\n   */",
     "{/* map = 1 */}",
@@ -27,6 +28,10 @@ NO_METHOD = [
 ]
 # ... and those that make one, or may
 A_METHOD = [
+    "class A {\n  kind = 'a'; // What it is.\n  map(fn) {}\n}",
+    "const a = {\n  url: '/a', // Where it is.\n  map(fn) {},\n};",
+    "class A {\n  n = 1.\n  map(fn) {}\n}",
+    "rows.\n  map(save);",  # it is none, but the line before could be a comment
     "class A {\n  map(fn) {}\n}",
     "class A {\n  map (fn) {}\n}",
     "class A {\n  map /* a */ (fn) {}\n}",
@@ -71,6 +76,7 @@ RUNS_ALONE = [
     "setTimeout(save, 1);",
     "window.setTimeout(save, 1);",
     "const a = setTimeout(() => {\n  1;\n}, 1);",
+    "setTimeout(() => {\n  run(a, (b) => c(b));\n}, 1);\nif (a) {\n}",
     "let a: ReturnType<typeof setTimeout>;",
     "// setTimeout = 1",
 ]
@@ -82,6 +88,7 @@ OWN_TIMER = [
     "window.setTimeout = keep;",
     "Object.assign(window, { setTimeout(fn) {} });",
     "Object.assign(window, {\n  setTimeout(fn: Fn): void {},\n});",
+    "Object.assign(window, {\n  setTimeout(fn: () => void, ms = go(1)): number {},\n});",
     "vi.spyOn(window, 'setTimeout');",
     "function go(setTimeout) {}",
 ]

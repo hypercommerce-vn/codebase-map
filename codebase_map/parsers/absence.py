@@ -39,9 +39,12 @@ _BESIDE_A_NAME = frozenset(
 _WORD_BEFORE = re.compile(r"(?<!\w)(\w+)[ \t]+\Z")
 _WORD_AFTER = re.compile(r"[ \t]+(\w+)")
 _GOES_ON = re.compile(r"\s*[=:(<?!\[]")
-_MEMBER = re.compile(r"(?<!\.)\.\s*\Z")
+# On the same line: the one before can end in a comment, `// What it is.`
+_MEMBER = re.compile(r"(?<!\.)\.[^\S\n]*\Z")
 _DEFINED = re.compile(r"(?:\b(?:function|async|get|set)\s*|\*\s*)\Z")
-_WITH_BODY = re.compile(r"\([^()]*\)\s*(?::[^{};\n]*)?\{")
+_WITH_BODY = re.compile(  # `(fn: () => void, ms = 0): number {`
+    r"\((?:[^()]|\((?:[^()]|\([^()]*\)){0,200}\)){0,1000}\)\s*(?::[^{};\n]*)?\{"
+)
 _NEAR = 40  # how much of the text before a word is looked at
 _FAR = 1000  # the same, for a string that may be around it
 # Functions of the page; the other names are those of methods
@@ -112,6 +115,10 @@ class OwnMethods:
     `grid.sort(save)` runs `save` when `sort` is the one of arrays. A `sort` of the
     project may keep it. `rows.sort(` defines none, and neither does `setTimeout(` for
     the function of that name. Every other place with the word may.
+
+    Not seen: code that CBM does not search (a folder the config leaves out, a
+    `.min.js` file), a `Proxy`, names listed in a template literal (`map sort`), and
+    a method `catch` after a `try` with a brace in a string.
     """
 
     def __init__(self, texts: Optional[Iterable[str]]) -> None:
@@ -195,7 +202,11 @@ class Loaded(NamedTuple):
 
 
 def loaded_in(text: str) -> Loaded:
-    """What a file loads. Only one plain string says which file that is."""
+    """What a file loads. Only one plain string says which file that is.
+
+    Not seen: `import.defer(path)`, the function that `createRequire` gives, code in a
+    string, and a path that stands in a file CBM does not read.
+    """
     files: list[str] = []
     folders: list[str] = []
     cleaned = ""
