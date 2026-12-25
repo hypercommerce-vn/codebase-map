@@ -18,7 +18,7 @@ import pytest
 from codebase_map.config import Config, SourceConfig
 from codebase_map.features import EVIDENCE_KINDS, FeatureMap, FeatureStore
 from codebase_map.graph.builder import GraphBuilder
-from codebase_map.graph.impact import ImpactAnalyzer
+from codebase_map.graph.impact import ImpactAnalyzer, NodeImpact
 from codebase_map.graph.models import Graph
 
 SAVE = "export function save() { return 1; }\n"
@@ -236,3 +236,111 @@ def test_links_are_only_added(
     for path, info in before.metadata["files"].items():
         called = graph.metadata["files"][path].get("calls", ())
         assert set(info.get("calls", ())) <= set(called)
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# A link from `hook` reports `hook`. It says nothing about the `o.save` of a function
+# inside it, of a method next to it, or of any other function on the same line.
+API = "export const api = {\n  save() { return 1; },\n};\n"
+HOOK = "export function hook(o) {\n  api.save();\n  %s\n}\n"
+CLASS = "export class K {\n  x = api.save();\n  %s\n}\n"
+OPEN = {
+    "arrow function": HOOK % "const run = () => {\n    o.save();\n  };",
+    "function": HOOK % "function run() { o.save(); }",
+    "same object": HOOK % "const run = () => { const a = api; a.save(); };",
+    "own name": HOOK % "const run = () => { const { save } = o; save(); };",
+    "by index": HOOK % "const run = () => { o['save'](); };",
+    "handed on": HOOK % "const run = () => { go(o.save); };",
+    "default value": HOOK % "const run = (put = o.save) => { put(); };",
+    "third level": HOOK
+    % "function mid() {\n    api.save();\n    const run = () => o.save();\n  }",
+    "object inside": HOOK % "const run = {\n    go() { o.save(); },\n  };",
+    "class inside": HOOK % "class L {\n    go() {\n      o.save();\n    }\n  }",
+    "method": CLASS % "go(o) {\n    o.save();\n  }",
+    "method that hands on": CLASS % "go(o) { run(o.save); }",
+    "getter": CLASS % "get go() {\n    return this.o.save;\n  }",
+    "decorator": CLASS % "@On(o.save)\n  go() { return 1; }",
+    "two on a line": "export const App = "
+    "{ a() { api.save(); }, b(o) { o.save(); } };\n",
+    "two on a line, other order": "export const App = "
+    "{ b(o) { o.save(); }, a() { api.save(); } };\n",
+    "two arrows on a line": "export const a = () => api.save(), b = (o) => o.save();\n",
+    "next to a function": "export const App = { a: () => api.save(), b: o.save };\n",
+    "called next to one": "export const App = { a: () => api.save(), b: o.save() };\n",
+}
+KNOWN = {
+    "inner function": HOOK % "const run = () => {\n    api.save();\n  };",
+    "only the inner one": "export function hook() {\n  const run = () => {\n"
+    "    api.save();\n  };\n  return run;\n}\n",
+    "method": CLASS % "go() { api.save(); }",
+    "method that ends with its class": "export class K {\n  go() {\n"
+    "    return api.save(); } }\n",
+    "class field": CLASS % "",
+    "same function": HOOK % "return o.save;",
+    "same inner function": HOOK % "const run = () => { api.save(); return o.save; };",
+    "only the class inside": "export function hook() {\n  class L {\n    go() {\n"
+    "      api.save();\n    }\n  }\n  return L;\n}\n",
+    "two on a line": "export const App = "
+    "{ a: () => api.save(), b: () => api.save() };\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("first", "at"), [("", []), ("const { save } = o;", ["k.ts:3", "k.ts:4"])]
+)
+def test_an_inner_function_that_calls_itself(
+    tmp_path: Path, first: str, at: list[str]
+) -> None:
+    code = "export function hook(o) {\n  const save = () => {\n"
+    code += f"    {first}\n    save();\n  }};\n  save();\n}}\n"
+    graph = _build(tmp_path, {"a.ts": API, "k.ts": code})
+    [match] = ImpactAnalyzer(graph).report("a.api.save").matches
+    assert match.mentions["at"] == at
+
+
+def _impact_of_save(root: Path, code: str, place: str) -> NodeImpact:
+    files = {"a.ts": API, "k.ts": 'import { api } from "./a";\n' + code}
+    if place == "same file":
+        files = {"k.ts": API + code}
+    elif place == "page":
+        page = (API + code).replace("export ", "")
+        files = {"k.html": f"<script>\n{page}</script>\n"}
+    graph = _build(root, files)
+    [node_id] = [i for i in graph.nodes if i.endswith("api.save")]
+    [match] = ImpactAnalyzer(graph).report(node_id).matches
+    return match
+
+
+@pytest.mark.parametrize("place", ["import", "same file", "page"])
+@pytest.mark.parametrize("case", OPEN)
+def test_a_link_does_not_explain_another_function(
+    tmp_path: Path, case: str, place: str
+) -> None:
+    match = _impact_of_save(tmp_path, OPEN[case], place)
+    assert match.status == "affected"
+    assert match.may_be_incomplete and match.mentions["at"]
+
+
+@pytest.mark.parametrize("place", ["import", "same file", "page"])
+@pytest.mark.parametrize("case", KNOWN)
+def test_a_link_explains_its_own_function(
+    tmp_path: Path, case: str, place: str
+) -> None:
+    match = _impact_of_save(tmp_path, KNOWN[case], place)
+    assert match.status == "affected"
+    assert not match.may_be_incomplete
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def hook(o):\n    save()\n    def run():\n        o.save()\n    return run\n",
+        "class K:\n    x = save()\n    def go(self, o):\n        run(o.save)\n",
+    ],
+)
+def test_the_same_in_python(tmp_path: Path, code: str) -> None:
+    (tmp_path / "a.py").write_text("def save():\n    return 1\n", encoding="utf-8")
+    (tmp_path / "k.py").write_text(f"from a import save\n{code}", encoding="utf-8")
+    graph = GraphBuilder(Config.auto_detect(tmp_path), use_cache=False).build()
+    [match] = ImpactAnalyzer(graph).report("a.save").matches
+    assert match.status == "affected" and match.may_be_incomplete

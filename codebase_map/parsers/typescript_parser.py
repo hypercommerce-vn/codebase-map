@@ -134,6 +134,22 @@ _BOUND_TO_THIS = re.compile(r"(?:\bthis\s*\.\s*[\w$]+|\})\s*\.\s*bind\(\s*this\b
 _EXPORTED_VARIABLE = re.compile(
     r"^[ \t]*export\s+(?:const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)", re.MULTILINE
 )
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# What a file exports where it declares it: that hides the same name of `export *`
+_OWN_EXPORT = re.compile(
+    r"^[ \t]*(?:@[\w$.]+(?:\([^()\n]*\))?\s*)*export\s+"
+    r"(?:(?:declare|abstract|async)\s+)*(?:(?P<variables>(?:const|let|var)\s+"
+    r"(?!enum\b)(?:[{\[][^;]*?[}\]]\s*=)?(?:[^,;\n]|,(?:[ \t]*\n)?|\n(?=[ \t]*,))*)"
+    r"|(?:(?:const\s+)?enum|class|function\b\s*\*?|namespace|module|interface|type"
+    r"|import)\s*(?P<name>[A-Za-z_$][\w$]*))",
+    re.MULTILINE,
+)
+# `a` and `b` of `const a = 1, { x: b } = y`
+_VARIABLE_IN_LIST = re.compile(
+    r"(?:\b(?:const|let|var)\s|[,{\[:]|\.\.\.)\s*(?P<name>[A-Za-z_$][\w$]*)"
+    r"(?=\s*(?:[=,}\]:!;]|$))",
+    re.MULTILINE,
+)
 # `App` as in `register(App)` or `{ ...App }`, but not `App.save`
 _VARIABLE_USED_WHOLE = re.compile(
     r"(?:(?<![\w$.])|(?<=\.\.\.))(?P<name>[A-Za-z_$][\w$]*)(?![\w$])"
@@ -702,7 +718,7 @@ class _KnownObjects:
         objects: dict[str, Any] = {}
         exports: dict[str, str] = {}
         changed: dict[str, list[str]] = {}
-        variables: list[str] = []
+        own: list[str] = []
         for note in self._notes:
             for name, members in note["changed"].items():
                 changed.setdefault(name, []).extend(members)
@@ -714,11 +730,11 @@ class _KnownObjects:
                 names = {k: v for k, v in record["names"].items() if v in self._clear}
                 objects[record["name"]] = {"ids": record["ids"], "names": names}
             exports.update(note["exports"])
-            variables.extend(note.get("variables", ()))
-        if not any((calls, objects, exports, changed, variables)):
+            own.extend(note.get("own", ()))
+        if not any((calls, objects, exports, changed, own)):
             return None
         found = {"objects": objects, "exports": exports, "changed": changed}
-        metadata = {"via": "objects", **found, "variables": variables, "calls": calls}
+        metadata = {"via": "objects", **found, "own": own, "calls": calls}
         return Edge("", "", EdgeType.IMPORTS, metadata)
 
 
@@ -1348,9 +1364,12 @@ class TypeScriptParser(BaseParser):
             metadata["puts"] = puts
             metadata["scopes"] = scopes
         if any("star" in edge.metadata for edge in edges):
-            variables = {match["name"] for match in _EXPORTED_VARIABLE.finditer(code)}
-            variables.update(name for name, own in exports.items() if name == own)
-            metadata["variables"] = sorted(variables)
+            names = {name for name, own in exports.items() if name == own}
+            for match in _OWN_EXPORT.finditer(code):
+                listed = _VARIABLE_IN_LIST.finditer(match["variables"] or "")
+                names.update([match["name"]] if match["name"] else ())
+                names.update(found["name"] for found in listed)
+            metadata["own"] = sorted(names)
         edges.append(Edge("", "", EdgeType.IMPORTS, metadata))
 
     def _object_records(
@@ -1575,7 +1594,8 @@ class TypeScriptParser(BaseParser):
                 if receiver == "this" or can_see(caller, by_id[method]):
                     edge.target = method
             found = known.find(*bound, name, this) if bound else None
-            if found and found[1] != edge.target:
+            # The edge has the method already; of an import, `found` has the variable
+            if found and (found[0] == "import" or found[1] != edge.target):
                 in_module = "module_level" in edge.metadata
                 calls.append([edge.source, in_module, *found, name])
         note = known.for_builder(calls, is_page=bool(self.member_suffix))

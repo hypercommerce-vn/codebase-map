@@ -276,6 +276,28 @@ def is_beside(node: Node, line: int) -> bool:
     return "named_beside" in node.metadata and line in (node.line_start, node.line_end)
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _innermost(around: list[Node]) -> list[Node]:
+    """The functions and classes of a line that have no other one of it inside.
+
+    An edge accounts for a place because the function it starts from is reported.
+    One from `hook` does not report the `run` inside it, nor does one from a class
+    report its methods. Two that share the line, such as `{ a() {}, b() {} }`, are
+    both returned: which of them has the place is not known.
+    """
+    if len(around) < 2:
+        return list(around)
+    outer = {node.metadata.get("nested_in") or node.parent_class for node in around}
+
+    def has_inside(node: Node) -> bool:
+        return node.id in outer or any(
+            node.line_start < other.line_start and other.line_end < node.line_end
+            for other in around
+        )
+
+    return [node for node in around if not has_inside(node)]
+
+
 def is_test(path: str) -> bool:
     return bool(_TEST_PATH.search(path))
 
@@ -470,6 +492,7 @@ class _GraphIndex:
         self.shared = {name for name, total in count.items() if total > 1}
 
         self.used: dict[str, set[str]] = {}  # node id -> names it has an edge to
+        self.recursive: set[str] = set()  # ids of nodes with an edge to themselves
         # node id -> names of calls on an object that no edge could be made for
         self.missed: dict[str, set[str]] = {}
         # Python file -> (name, name it has in the file) of what it imports
@@ -488,7 +511,9 @@ class _GraphIndex:
                     self.missed.setdefault(edge.source, set()).add(name)
                 elif name in self.names and (edge.source, name) not in settled:
                     bare.setdefault(edge.source, set()).add(name)
-            elif edge.source != edge.target and edge.metadata.get("via") != "value":
+            elif edge.source == edge.target:
+                self.recursive.add(edge.source)
+            elif edge.metadata.get("via") != "value":
                 self.used.setdefault(edge.source, set()).add(target.name)
         # `App.save(); save()`: the edge to App.save says nothing about the other
         for source, names in bare.items():
@@ -539,13 +564,18 @@ class _FileIndex:
         if not self.nodes:
             return name in self._module_calls and name not in self._module_missed
         around = self._around(line)
+        inner = _innermost(around)
         after = bisect_right(self._starts, line)
+        index = self._index
         if after < len(self.nodes) and self._lines[line - 1].lstrip().startswith("@"):
             around.append(self.nodes[after])  # a decorator of the next function
-        index = self._index
+            if name in index.used.get(self.nodes[after].id, ()):
+                inner = around[-1:]
         if any(name in index.missed.get(node.id, ()) for node in around):
             return False
-        if any(name in index.used.get(node.id, ()) for node in around):
+        if inner and all(name in index.used.get(node.id, ()) for node in inner):
+            return not self._may_be_beside(name, line, inner)
+        if len(inner) == 1 and self._is_recursion(name, inner[0], around):
             return True
         # Inside the function itself: recursion, unless another function has the
         # same name — `login() { return api.login() }` is about the other one.
@@ -556,6 +586,50 @@ class _FileIndex:
         if around or name in self._module_missed:
             return False
         return name in self._module_calls
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # `const walk = () => { walk(); }` in a function that calls it: the inner one
+    # calls itself, which is no use from elsewhere. A `walk` that it gets in another
+    # way, `const { walk } = tree`, may be any function.
+    def _is_recursion(self, name: str, node: Node, around: list[Node]) -> bool:
+        used, body = self._index.used, self._lines[node.line_start - 1 : node.line_end]
+        if node.name != name or node.id not in self._index.recursive:
+            return False
+        if not any(name in used.get(outer.id, ()) for outer in around):
+            return False
+        word = re.escape(name)
+        other = rf"(?:[{{\[,(:]|\b(?:const|let|var)\b)\s*{word}(?![\w$])(?!\s*\()"
+        code = "\n".join(body)
+        declared = re.search(rf"(?<![\w$]){word}(?![\w$])", code)
+        return not declared or not re.search(other, code[declared.end() :])
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # Two kinds of code are in no node of their own, and an edge of the node next to
+    # them says nothing about them: a getter, `get go() { return this.o.save; }` in a
+    # class, and what shares its line with a function, as `b` does in
+    # `{ a: () => api.save(), b: o.save }`.
+    def _may_be_beside(self, name: str, line: int, inner: list[Node]) -> bool:
+        """True when ``name`` may stand in such a place of a script."""
+        node = inner[0]
+        if (
+            node.metadata.get("language") != "typescript"
+            or "nested_in" in node.metadata
+        ):
+            return False  # an outer function is reported with the one inside it
+        # `@Controller` makes a class a route
+        kinds = (NodeType.CLASS, NodeType.ROUTE)
+        if not node.parent_class and node.node_type in kinds:
+            if line == node.line_start:
+                return False
+        elif line not in (node.line_start, node.line_end):
+            return False
+        elif name in self._module_missed:
+            return True
+        read = rf"(?:\.\s*|\[[\"'`]){re.escape(name)}(?![\w$])"
+        return any(
+            not _CALLED.match(found.string, found.end())
+            for found in re.finditer(read, self._lines[line - 1])
+        )
 
     def is_header(self, line: int) -> bool:
         """True on a line that declares or decorates: `class A(Base):`."""

@@ -41,7 +41,9 @@ from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
 # a function is no method.
 # 1.12 — calls on an imported object keep its name, and files say which
 # functions their objects have, also those they only list.
-CACHE_VERSION = "1.12"
+# 1.13 — a file with `export *` says all that it exports itself, and `log.log()`
+# on an import is kept.
+CACHE_VERSION = "1.13"
 CACHE_FILENAME = ".codebase-map-cache.json"
 
 

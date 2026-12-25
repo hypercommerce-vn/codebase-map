@@ -191,9 +191,11 @@ Limits. The parsers read source text; they do not run it or type-check it:
   `api.inner`), is written directly in `export default { … }`, or has the
   function under a quoted key (`{ "save": save }`).
 - When the calling file itself declares or imports a function called `save`,
-  `api.save()` is linked to that one as well. This reports too much rather than
-  too little: CBM may not notice that a function of an object is replaced after
-  the object was declared.
+  `api.save()` is linked to that one as well, unless `api` is an object of the
+  same file with the method written in it. In an HTML page only an imported
+  `save` is linked this way. This reports too much rather than too little: CBM
+  may not notice that a function of an object is replaced after the object was
+  declared.
 - A function passed by name without being called is not an edge unless it is
   declared inside the function that passes it. The file that is imported is
   still tracked, so a change to its top-level code counts.

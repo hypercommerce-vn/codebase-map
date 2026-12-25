@@ -547,6 +547,81 @@ class TestWhichFunction:
         }
         assert _used(_build(tmp_path, files), "page.ts") == {"z.api.save"}
 
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    @pytest.mark.parametrize(
+        "own",
+        [
+            "export class NAME {}",
+            "@Page() export class NAME {}",
+            "export abstract class NAME {}",
+            "export enum NAME { A }",
+            "export const enum NAME { A }",
+            "export namespace NAME {}",
+            "export function NAME() {}",
+            "export const a = 1, NAME = make();",
+            "export const a = 1,\n  NAME = make();",
+            "export const { NAME } = make();",
+            "export const {\n  a,\n  b: NAME,\n} = make();",
+        ],
+    )
+    def test_an_own_export_hides_the_one_passed_on(
+        self, tmp_path: Path, own: str
+    ) -> None:
+        files = {
+            "z.ts": "export const api = { save() {} };\nexport function load() {}\n",
+            "a.ts": f"{own.replace('NAME', 'api')}\n{own.replace('NAME', 'load')}\n"
+            'export * from "./z";\n',
+            "page.ts": 'import { api } from "./a";\nimport * as all from "./a";\n'
+            "api.save();\nall.load();\n",
+        }
+        assert _used(_build(tmp_path, files), "page.ts") <= {"a.load"}
+
+    @pytest.mark.parametrize(
+        "own", ["class NAME {}", "enum NAME { A }", "export default class NAME {}"]
+    )
+    def test_what_is_not_exported_by_name_hides_nothing(
+        self, tmp_path: Path, own: str
+    ) -> None:
+        files = {
+            "z.ts": "export const api = { save() {} };\nexport function load() {}\n",
+            "a.ts": f"{own.replace('NAME', 'api')}\n" f'export * from "./z";\n',
+            "b.ts": f"{own.replace('NAME', 'load')}\n" f'export * from "./z";\n',
+            "page.ts": 'import { api } from "./a";\nimport * as all from "./b";\n'
+            "api.save();\nall.load();\n",
+        }
+        assert _used(_build(tmp_path, files), "page.ts") == {"z.api.save", "z.load"}
+
+    def test_files_that_pass_on_each_other(self, tmp_path: Path) -> None:
+        files = {
+            "a.ts": 'export * from "./b";\n',
+            "b.ts": 'export * from "./a";\n',
+            "page.ts": 'import * as all from "./a";\nall.save();\n',
+        }
+        assert _used(_build(tmp_path, files), "page.ts") == set()
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "var api = other();\nvar api = { save: put };\n",
+            "var api = { save: put };\nvar api = other();\n",
+            # the function is there first, whatever the order of the lines
+            "var put = other();\nconst api = { save: put };\n",
+        ],
+    )
+    def test_two_variables_of_one_name(self, tmp_path: Path, code: str) -> None:
+        for text in (f"function put() {{}}\n{code}", f"{code}function put() {{}}\n"):
+            graph = _build(tmp_path, {"app.ts": f"{text}api.save();\n"})
+            assert _used(graph, "app.ts") == set()
+
+    def test_an_object_with_the_name_of_its_method(self, tmp_path: Path) -> None:
+        files = {
+            "log.ts": "export const log = { log() {} };\n",
+            "page.ts": 'import { log } from "./log";\nlog.log();\n',
+        }
+        graph = _build(tmp_path, files)
+        assert _used(graph, "page.ts") == {"log.log.log"}
+        assert not _impact(graph, "log.log.log").may_be_incomplete
+
     def test_module_exports_as_a_whole(self, tmp_path: Path) -> None:
         files = {
             "api.js": "function put() {}\nconst api = { save: put };\n"
@@ -628,6 +703,22 @@ class TestImpact:
         for path in ("app.ts", "app.js"):
             is_here = graph.nodes["app.put"].file_path == path
             assert _used(graph, path) == ({"app.put"} if is_here else set())
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def test_a_file_and_a_folder_with_the_same_id(self, tmp_path: Path) -> None:
+        """`orders.api.ts` and `orders/api.ts` are both `orders.api`."""
+        (tmp_path / "orders").mkdir()
+        api = "export const api = { save() {} };\n"
+        files = {"orders.api.ts": api, "orders/api.ts": api}
+        for number, home in enumerate(files):
+            source = home.removesuffix(".ts")
+            page = f'import {{ api }} from "./{source}";\napi.save();\n'
+            files = {**files, f"page{number}.ts": page}
+        graph = _build(tmp_path, files)
+        kept = graph.nodes["orders.api.api.save"].file_path
+        for number, home in enumerate(("orders.api.ts", "orders/api.ts")):
+            found = {"orders.api.api.save"} if home == kept else set()
+            assert _used(graph, f"page{number}.ts") == found
 
     def test_a_function_with_the_name_of_the_property(self, tmp_path: Path) -> None:
         """`api.save()` runs `put`; for `save` it stays a place to look at."""

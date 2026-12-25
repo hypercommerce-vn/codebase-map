@@ -881,12 +881,13 @@ class _TsNames:
         self._objects: dict[tuple[str, str], dict[str, dict[str, str]]] = {}
         # file -> {exported name: variable}, where they differ
         self._exports: dict[str, dict[str, str]] = {}
-        self._variables: dict[str, list[str]] = {}  # what the file itself exports
+        # what the file itself exports, where it also has `export *`
+        self._own: dict[str, list[str]] = {}
         # what `api.save = other` changes in any file: names, "*" for all
         self._changed: dict[tuple[str, str], set[str]] = {}
         for path, note in notes:
             self._exports[path] = note["exports"]
-            self._variables[path] = note["variables"]
+            self._own[path] = note["own"]
             for name, record in note["objects"].items():
                 self._objects[path, name] = record
         for path, note in notes:
@@ -941,8 +942,8 @@ class _TsNames:
             return None
         local = self._exports.get(path, {}).get(name, name)
         found = self._declared.get((path, local))
-        if local == name and self._passes_on(path, name):
-            found = None  # `export { name } from` is not about a function of the file
+        if local == name and self._is_from_elsewhere(path, name):
+            found = None  # what is exported is not the function of the file
         if found and (local != name or self._nodes[found].metadata.get("exported")):
             return found
         return self._one_of_hops(
@@ -958,11 +959,11 @@ class _TsNames:
         return [(s, names[name]) for s, names in passed if names and name in names]
 
     def _is_from_elsewhere(self, path: str, name: str) -> bool:
-        """True when a variable of that name in the file is not what it exports."""
+        """True when what the file declares as ``name`` is not what it exports."""
         if self._passes_on(path, name):
             return True
         has_star = any(names is None for _, names in self._reexports.get(path, []))
-        return has_star and name not in self._variables.get(path, ())
+        return has_star and name not in self._own.get(path, ())
 
     def _one_of_hops(
         self, path: str, name: str, local: str, find: Callable[[str, str], Any]
@@ -976,7 +977,7 @@ class _TsNames:
             if not hops and imported and not self._is_from_elsewhere(path, name):
                 hops = [imported]
             elif not hops and name != "default":
-                if name in self._variables.get(path, ()):
+                if name in self._own.get(path, ()):
                     return None  # it hides what `export *` has
                 passed = self._reexports.get(path, [])
                 hops = [(source, name) for source, names in passed if names is None]
