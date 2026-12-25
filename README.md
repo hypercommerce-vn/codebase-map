@@ -210,7 +210,7 @@ and needs only Python 3.9+; build it with `python3 scripts/build_cbm_vibe.py`.
 |---------|---------|
 | `generate` | Generate function dependency graph |
 | `query` | Look up function/class details |
-| `impact` | Show impact zone for a node |
+| `impact` | What depends on a node: affected, none found, or unknown with the reason (`--json` for tools) |
 | `search` | Search nodes by keyword |
 | `summary` | Graph statistics |
 | `diff` | Git diff impact analysis |

@@ -6,8 +6,12 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from codebase_map import __version__
+
+if TYPE_CHECKING:
+    from codebase_map.graph.query import QueryEngine
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -94,6 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to graph.json",
     )
     imp.add_argument("-d", "--depth", type=int, default=3, help="Analysis depth")
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: the skills and docs already ask for this flag
+    imp.add_argument(
+        "--json", action="store_true", dest="json_output", help="Output as JSON"
+    )
 
     # summary
     s = sub.add_parser("summary", help="Show graph summary statistics")
@@ -468,7 +477,7 @@ def _load_generate_config(config_arg: str | None):
     print(f"[AUTO] No config file found. Auto-detected sources: {languages}.")
     if has_unmapped_pages(config):
         print("[AUTO] Scripts inside .html files are not in this map. To add them,")
-        print("       save these lines as codebase-map.yaml and run generate again:")
+        print("       save these lines as codebase-map.json and run generate again:")
         print(f"\n{pages_config_text(config)}\n")
     return config
 
@@ -563,10 +572,32 @@ def _cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_query(args: argparse.Namespace) -> int:
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def _open_graph(path: str) -> QueryEngine | None:
+    """The graph in ``path``; None, after saying what to do, when it cannot be read.
+
+    STACK-102: the message goes to stderr, so `--json` output stays JSON or empty.
+    """
     from codebase_map.graph.query import QueryEngine
 
-    engine = QueryEngine.from_json(args.file)
+    try:
+        return QueryEngine.from_json(path)
+    except FileNotFoundError:
+        problem = f"There is no map at {path} yet."
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        problem = f"The map at {path} cannot be read."
+    print(
+        f"[ERROR] {problem} Run `codebase-map generate` in the project folder, or "
+        "give the path of a map with `-f`.",
+        file=sys.stderr,
+    )
+    return None
+
+
+def _cmd_query(args: argparse.Namespace) -> int:
+    engine = _open_graph(args.file)
+    if engine is None:
+        return 1
     result = engine.query_node(args.name, depth=args.depth)
     if not result:
         print(f"[NOT FOUND] No node matching: {args.name}")
@@ -575,32 +606,34 @@ def _cmd_query(args: argparse.Namespace) -> int:
     return 0
 
 
+# HC-AI | ticket: FDD-TOOL-CODEMAP
 def _cmd_impact(args: argparse.Namespace) -> int:
-    from codebase_map.graph.query import QueryEngine
+    """Say what a change affects, or that it is unknown (STACK-102)."""
+    import json as json_mod
 
-    engine = QueryEngine.from_json(args.file)
-    affected = engine.impact(args.name, depth=args.depth)
-    if not affected:
-        print(f"[OK] No impact found for: {args.name}")
-        return 0
-    print(f"=== Impact Zone for '{args.name}' ({len(affected)} affected) ===")
-    for a in affected:
-        print(f"  !! {a}")
+    engine = _open_graph(args.file)
+    if engine is None:
+        return 1
+    report = engine.impact_report(args.name, depth=args.depth)
+    if args.json_output:
+        print(json_mod.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print(report.to_text())
     return 0
 
 
 def _cmd_summary(args: argparse.Namespace) -> int:
-    from codebase_map.graph.query import QueryEngine
-
-    engine = QueryEngine.from_json(args.file)
+    engine = _open_graph(args.file)
+    if engine is None:
+        return 1
     print(engine.summary())
     return 0
 
 
 def _cmd_search(args: argparse.Namespace) -> int:
-    from codebase_map.graph.query import QueryEngine
-
-    engine = QueryEngine.from_json(args.file)
+    engine = _open_graph(args.file)
+    if engine is None:
+        return 1
     results = engine.search(args.keyword)
     if not results:
         print(f"[NOT FOUND] No nodes matching: {args.keyword}")

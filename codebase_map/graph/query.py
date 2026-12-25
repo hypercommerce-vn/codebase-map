@@ -7,6 +7,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from codebase_map.graph.impact import ImpactAnalyzer, ImpactReport
 from codebase_map.graph.models import Graph, Node
 
 
@@ -131,6 +132,13 @@ class QueryEngine:
             node = results[0]
 
         return sorted(self.graph.impact_analysis(node.id, depth=depth))
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # STACK-102: ``impact`` returns an empty list both for "nothing uses it" and
+    # for "no idea". Anything shown to a person should come from here instead.
+    def impact_report(self, query: str, depth: int = 3) -> ImpactReport:
+        """What a change to ``query`` affects: affected, none_found or unknown."""
+        return ImpactAnalyzer(self.graph).report(query, depth=depth)
 
     def _find_test_files(self, node: Node) -> list[str]:
         """Suggest test files that should cover this node."""

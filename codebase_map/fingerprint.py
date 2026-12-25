@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import textwrap
+from bisect import bisect_left, bisect_right
 from typing import Iterable, Sequence
 
 HASH_LENGTH = 16
@@ -78,18 +79,16 @@ def exclusive_hashes(
     function or class that contains it — so editing a method changes the
     method's fingerprint and not its class's. The result is in input order.
     """
-    hashes: list[str] = []
-    for index, (start, end) in enumerate(ranges):
-        holes = [
-            (other_start, other_end)
-            for other, (other_start, other_end) in enumerate(ranges)
-            if other != index
-            and (other_start, other_end) != (start, end)
-            and start <= other_start
-            and other_end <= end
-        ]
-        hashes.append(lines_hash_excluding(lines, start, end, holes, keep_indent))
-    return hashes
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # A minified line can hold thousands of functions, all with the same range
+    distinct = sorted(set(ranges))
+    starts = [start for start, _ in distinct]
+    hashes: dict[tuple[int, int], str] = {}
+    for start, end in distinct:
+        inside = distinct[bisect_left(starts, start) : bisect_right(starts, end)]
+        holes = [other for other in inside if other != (start, end) and other[1] <= end]
+        hashes[start, end] = lines_hash_excluding(lines, start, end, holes, keep_indent)
+    return [hashes[start, end] for start, end in ranges]
 
 
 def named_hashes(

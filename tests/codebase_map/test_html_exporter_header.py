@@ -159,3 +159,16 @@ class TestSidebarTree:
             ["a.run", "a.App.init"],
             [["a.Cart", ["a.Cart.total"]]],
         ]
+
+    @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+    def test_object_methods_of_the_same_name_can_be_told_apart(self, html: str) -> None:
+        nodes = [
+            {"name": "save", "parent_class": "a.html.Cart"},
+            {"name": "run", "parent_class": ""},
+        ]
+        script = (
+            _js_function(html, "standaloneName")
+            + f"\nconsole.log(JSON.stringify({json.dumps(nodes)}.map(standaloneName)));"
+        )
+        assert _run_node(script) == ["Cart.save", "run"]
+        assert ' title="${n.id}">${standaloneName(n)}</span>' in html

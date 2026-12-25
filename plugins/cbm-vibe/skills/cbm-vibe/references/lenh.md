@@ -13,6 +13,7 @@ thoát khác 0 khi lỗi; với `--json`, lỗi có dạng `{"error": "..."}`.
 - [features evidence](#features-evidence) — ghi bằng chứng
 - [generate --label](#generate---label) — chụp trạng thái code
 - [features impact](#features-impact) — thay đổi đụng tới gì
+- [impact](#impact) — nơi nào đang dùng một đoạn xử lý
 - [Cách công cụ xác định "liên quan"](#cách-công-cụ-xác-định-liên-quan)
 - [Lệnh nào chạy được](#lệnh-nào-chạy-được)
 - [Những điều công cụ không thấy](#những-điều-công-cụ-không-thấy)
@@ -114,12 +115,32 @@ CBM features impact --baseline truoc-dat-lich-4 --current sau-dat-lich-4 --json
 | `features[].criteria[]` | Từng tiêu chí với `status_before` và `status_after` |
 | `unowned_changes[]` | File bị đổi mà không thuộc tính năng nào; `used_by` là các tính năng đang dùng nó |
 | `unowned_changes[].behaviour_changed` | `false`: chỉ đổi khai báo kiểu, dòng import hoặc thụt lề, cách chạy không đổi. `true`: có code chạy bị đổi. Đừng suy điều này từ `module_level_changed`, vì trường đó vẫn là `false` khi chỉ một đoạn xử lý trong file bị sửa |
+| `unread_changes[]` | File bị thêm, sửa, xoá mà công cụ **không đọc được**: `path`, `change`, `reason` (`unsupported`: loại file chưa hỗ trợ, `syntax_error`: đang lỗi cú pháp, `not_in_sources`: ngoài phần được cấu hình, `too_large`, `unreadable`), `owners` (tính năng sở hữu file). Ảnh hưởng của chúng là **chưa biết**: nói "em chưa đọc được phần này", không kết luận là không ảnh hưởng. `null` nghĩa là ảnh chụp cũ, không có dữ liệu này |
 | `summary.touched_direct`, `touched_indirect` | Danh sách `id` tính năng bị đụng |
 | `summary.criteria_to_recheck` | Số tiêu chí đang ở trạng thái cần kiểm lại |
 
 Tên file và tên đoạn xử lý trong kết quả là để **bạn** hiểu chuyện gì đã
 xảy ra. Khi nói với người dùng, đổi sang lời thường ("phần gửi tin nhắc",
 "màn hình danh sách lịch").
+
+## impact
+
+```bash
+CBM impact createBooking --json
+```
+
+Cho biết nơi nào đang dùng một đoạn xử lý, đọc từ sơ đồ của lần `generate`
+gần nhất. `status` là một trong ba:
+
+| `status` | Nghĩa là | Bạn làm gì |
+|---|---|---|
+| `affected` | Có nơi dùng: `matches[].affected` và `matches[].module_level`. `may_be_incomplete` là `true` thì danh sách có thể chưa đủ | Khi chưa đủ: xem cả `mentions.at`, `through_family` (nơi gọi qua lớp cha) và `open_ends` (hàm trong danh sách còn được dùng ở chỗ chưa nối được, hoặc `from_outside` là `true`: framework có thể gọi nó). Nói "ít nhất N nơi", không nói "chỉ N nơi" |
+| `none_found` | Đã tìm trong code của dự án mà chưa thấy nơi gọi | Nói "chưa thấy nơi nào dùng", không nói "an toàn" |
+| `unknown` | Chưa biết. Lý do ở `reasons`, chỗ cần xem ở `mentions.at` | Mở những chỗ đó ra đọc. Vẫn chưa rõ thì nói với người dùng là chưa biết |
+
+Nhiều đoạn xử lý trùng tên thì mỗi cái là một mục trong `matches`, kèm file
+của nó. `approximate` là `true` khi không có tên nào đúng y như đã gõ và công
+cụ dùng tên gần giống duy nhất; hãy kiểm xem đó có phải cái cần hỏi không.
 
 ## Cách công cụ xác định "liên quan"
 
@@ -149,8 +170,13 @@ Nói rõ với người dùng khi những điểm này có thể ảnh hưởng 
   file của điểm nhận dữ liệu phải được ghi vào cùng tính năng với màn hình.
 - Hai tính năng cùng đọc, ghi một bảng dữ liệu. Sửa cách một bên ghi có thể
   ảnh hưởng bên kia mà công cụ không báo.
+- File thuộc loại công cụ không đọc được (`.vue`, `.svelte`, `.php`,
+  `.dart`…), trang `.html` khi cấu hình chưa có nguồn `html`, và file đang
+  lỗi cú pháp. `features impact` liệt kê những
+  file này trong `unread_changes` khi chúng thay đổi.
 - Lời gọi qua một đối tượng (`repo.save()`), và một đoạn xử lý được truyền
-  đi bằng tên mà không gọi. Công cụ vẫn theo dõi file được import, nên thay
+  đi bằng tên mà không gọi. Lệnh `impact` chỉ ra những chỗ đó trong
+  `mentions`, còn `features` thì không. Công cụ vẫn theo dõi file được import, nên thay
   đổi ở phần ngoài các đoạn xử lý của file đó vẫn được tính.
 - File không phải mã nguồn: kiểu dáng (CSS), dữ liệu JSON, hình ảnh.
 - Hành vi lúc chạy thật: công cụ đọc code, không chạy ứng dụng. "Có bằng
