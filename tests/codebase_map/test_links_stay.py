@@ -11,6 +11,7 @@ function behind it has changed.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -368,3 +369,20 @@ def test_the_same_in_python(tmp_path: Path, code: str) -> None:
     graph = GraphBuilder(Config.auto_detect(tmp_path), use_cache=False).build()
     [match] = ImpactAnalyzer(graph).report("a.save").matches
     assert match.status == "affected" and match.may_be_incomplete
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "export const o = { %s };\n"
+        % ", ".join(f"f{i}: () => api.save()" for i in range(1500)),
+        "export function go() { %s }\n" % ("api.save(); " * 8000),
+    ],
+    ids=["functions", "calls"],
+)
+def test_a_long_line_takes_no_time(tmp_path: Path, code: str) -> None:
+    """In a minified file; both once took a time that grew with the square of n."""
+    start = time.process_time()
+    match = _impact_of_save(tmp_path, code, "import")
+    assert time.process_time() - start < 6
+    assert match.status == "affected" and not match.may_be_incomplete

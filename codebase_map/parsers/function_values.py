@@ -314,16 +314,17 @@ class _Reader:
         return max(at - 10, 0)
 
     # ── where things end ─────────────────────────────────────────────
-    def closing(self, start: int, stop_at: str = "") -> int:
+    def closing(self, start: int, stop_at: str = "", until: int | None = None) -> int:
         """Index of the bracket that closes the one ``start`` is inside of.
 
         A character of ``stop_at`` outside inner brackets ends the search too.
-        The result is ``len(code)`` when nothing does.
+        The result is ``until``, or ``len(code)``, when nothing does.
         """
         code = self.code
+        until = len(code) if until is None else until
         pattern = _STOPS[stop_at]
         position = start
-        while found := pattern.search(code, position):
+        while found := pattern.search(code, position, until):
             at, char = found.start(), found[0]
             position = at + 1
             if char in stop_at:
@@ -335,7 +336,7 @@ class _Reader:
                 position = self._after[at]
             elif char == "<" and "," in stop_at:
                 position = self._type_arguments_end(at) or position
-        return len(code)
+        return until
 
     def is_closed(self, opening: int) -> bool:
         return opening in self._after and opening not in self._never_closed
@@ -412,8 +413,13 @@ class _Reader:
         """
         code, names = self.code, set()
         end = self._statement_end(start)
-        while end < len(code) and code.count("`", start, end) % 2:
-            end = self._statement_end(end + 1)  # a template literal has line breaks
+        counted = start
+        while code.count("`", counted, end) % 2:  # a template literal has line breaks
+            closed = code.find("`", end)
+            if closed < 0:
+                end = len(code)
+                break
+            counted, end = closed + 1, self._statement_end(closed)
         while start < end:
             start = self._skip_space(start)
             is_pattern = code.startswith(("{", "["), start) and start in self._after
@@ -421,7 +427,7 @@ class _Reader:
                 names |= self._names_in_pattern(start)
             elif found := _DECLARED_NAME.match(code, start):
                 names.add(found["name"])
-            start = self.closing(start, ",") + 1
+            start = self.closing(start, ",", end) + 1
         return names
 
     def _names_in_pattern(self, opening: int) -> set[str]:
@@ -596,14 +602,20 @@ class _Reader:
     def _statement_end(self, start: int) -> int:
         """Where the expression at ``start`` ends, with or without a ";"."""
         code = self.code
+        position = text_end = start  # where the text ends that was read so far
         end = self.closing(start, ";\n")
         while code.startswith("\n", end):
+            at = end
+            while at > position and code[at - 1].isspace():
+                at -= 1
+            text_end = at if at > position else text_end
             following = code.find("\n", end + 1)
             next_line = code[end + 1 : following if following > 0 else None]
-            last = code[max(self._before(end), start) : end]
+            last = code[max(text_end - 10, start) : text_end]
             if expression_ends(last, next_line.strip()):
                 break
-            end = self.closing(end + 1, ";\n")
+            position = end + 1
+            end = self.closing(position, ";\n")
         return end
 
 

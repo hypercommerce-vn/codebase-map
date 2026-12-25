@@ -592,6 +592,7 @@ class TestWhichFunction:
             "export const a = create(config, NAME, { b: 1 });",
             'export const a = { NAME: "Name", b: 1 };',
             "export const { a = NAME, NAME: b } = make();",
+            "export const a: Map<string, { b: NAME }> = make();",
             "export const a = 1\nconst b = 2, NAME = 3",
         ],
     )
@@ -864,3 +865,24 @@ def test_types_without_semicolons_take_no_time(tmp_path: Path) -> None:
     start = time.perf_counter()
     TypeScriptParser().parse_file(path, "", Path("g.ts"))
     assert time.perf_counter() - start < 4
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+@pytest.mark.parametrize(
+    "code",
+    [
+        "export const page = `\n" + "some text, a = 1\n" * 8000 + "`;\n",
+        "export const a = f(b)\n" * 8000,
+        "export const a =" + "\n" * 40000 + "1, b = 2;\n",
+        "export const " + "a = f(b),\n" * 8000 + "c = 1;\n",
+        "export const {" + "a: b = 1,\n" * 8000 + "} = c;\n",
+    ],
+    ids=["template", "statements", "blank lines", "variables", "pattern"],
+)
+def test_what_a_large_file_exports_takes_no_time(tmp_path: Path, code: str) -> None:
+    """The first three once took a time that grew with the square of the size."""
+    path = tmp_path / "all.ts"
+    path.write_text(f'export * from "./b";\n{code}', encoding="utf-8")
+    start = time.process_time()
+    TypeScriptParser().parse_file(path, "", Path("all.ts"))
+    assert time.process_time() - start < 5

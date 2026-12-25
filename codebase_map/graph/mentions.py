@@ -289,13 +289,22 @@ def _innermost(around: list[Node]) -> list[Node]:
         return list(around)
     outer = {node.metadata.get("nested_in") or node.parent_class for node in around}
 
-    def has_inside(node: Node) -> bool:
-        return node.id in outer or any(
-            node.line_start < other.line_start and other.line_end < node.line_end
-            for other in around
+    # line -> where the first one ends that starts there, or after it
+    ends: dict[int, int] = {}
+    for node in around:
+        ends[node.line_start] = min(
+            node.line_end, ends.get(node.line_start, node.line_end)
         )
-
-    return [node for node in around if not has_inside(node)]
+    later: dict[int, int] = {}
+    first = max(node.line_end for node in around)
+    for start in sorted(ends, reverse=True):
+        later[start] = first
+        first = min(first, ends[start])
+    return [
+        node
+        for node in around
+        if node.id not in outer and node.line_end <= later[node.line_start]
+    ]
 
 
 def is_test(path: str) -> bool:
@@ -386,6 +395,8 @@ _OWNER = re.compile(r"(?<![\w.)\]])([^\W\d]\w*(?:\.\w+)*)\.$")
 _CALLED = re.compile(
     r"[^\S\n]*(?:<[^<>()=;\n]*(?:<[^<>()=;\n]*>[^<>()=;\n]*)*>[^\S\n]*)?(?:\?\.)?\("
 )
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+_READ = re.compile(r"(?:\.\s*|\[[\"'`])(?P<name>[\w$]+)")  # `o.save`, `o["save"]`
 _MEMBER = re.compile(r"\s*(?:\?\.(?!\[)|\.(?!__dict__))")
 _DICT_KEY = re.compile(r"\s*:")
 # HC-AI | ticket: FDD-TOOL-CODEMAP
@@ -577,6 +588,11 @@ class _FileIndex:
         self._module_missed = source.missed
         self.imported = index.imported.get(source.path, set())
         self._lines = source.text.split("\n") if self.nodes else []
+        # What was found out before. A minified file has all its names on one line.
+        self._explained: dict[tuple[str, int], bool] = {}
+        self._on_line: dict[int, tuple[list[Node], list[Node]]] = {}
+        self._reads: dict[int, set[str]] = {}
+        self._calls_itself: dict[str, bool] = {}
 
     def _around(self, line: int) -> list[Node]:
         last = bisect_right(self._starts, line)
@@ -596,12 +612,20 @@ class _FileIndex:
         """True when an edge accounts for ``name`` on this line."""
         if not self.nodes:
             return name in self._module_calls and name not in self._module_missed
-        around = self._around(line)
-        inner = _innermost(around)
+        if (name, line) not in self._explained:
+            self._explained[name, line] = self._find_edge(name, line)
+        return self._explained[name, line]
+
+    def _find_edge(self, name: str, line: int) -> bool:
+        if line not in self._on_line:
+            around = self._around(line)
+            self._on_line[line] = around, _innermost(around)
+        around, inner = self._on_line[line]
         after = bisect_right(self._starts, line)
         index = self._index
         if after < len(self.nodes) and self._lines[line - 1].lstrip().startswith("@"):
-            around.append(self.nodes[after])  # a decorator of the next function
+            # a decorator of the next function
+            around = [*around, self.nodes[after]]
             if name in index.used.get(self.nodes[after].id, ()):
                 inner = around[-1:]
         if any(name in index.missed.get(node.id, ()) for node in around):
@@ -625,16 +649,20 @@ class _FileIndex:
     # calls itself, which is no use from elsewhere. A `walk` that it gets in another
     # way, `const { walk } = tree`, may be any function.
     def _is_recursion(self, name: str, node: Node, around: list[Node]) -> bool:
-        used, body = self._index.used, self._lines[node.line_start - 1 : node.line_end]
+        used = self._index.used
         if node.name != name or node.id not in self._index.recursive:
             return False
         if not any(name in used.get(outer.id, ()) for outer in around):
             return False
+        if node.id in self._calls_itself:
+            return self._calls_itself[node.id]
         word = re.escape(name)
         other = rf"(?:[{{\[,(:]|\b(?:const|let|var)\b)\s*{word}(?![\w$])(?!\s*\()"
-        code = "\n".join(body)
+        code = "\n".join(self._lines[node.line_start - 1 : node.line_end])
         declared = re.search(rf"(?<![\w$]){word}(?![\w$])", code)
-        return not declared or not re.search(other, code[declared.end() :])
+        is_same = not declared or not re.search(other, code[declared.end() :])
+        self._calls_itself[node.id] = is_same
+        return is_same
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     # Two kinds of code are in no node of their own, and an edge of the node next to
@@ -658,11 +686,13 @@ class _FileIndex:
             return False
         elif name in self._module_missed:
             return True
-        read = rf"(?:\.\s*|\[[\"'`]){re.escape(name)}(?![\w$])"
-        return any(
-            not _CALLED.match(found.string, found.end())
-            for found in re.finditer(read, self._lines[line - 1])
-        )
+        if line not in self._reads:
+            self._reads[line] = {
+                found["name"]
+                for found in _READ.finditer(self._lines[line - 1])
+                if not _CALLED.match(found.string, found.end())
+            }
+        return name in self._reads[line]
 
     def is_header(self, line: int) -> bool:
         """True on a line that declares or decorates: `class A(Base):`."""
