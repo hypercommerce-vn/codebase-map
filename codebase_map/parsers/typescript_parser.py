@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left, bisect_right
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, TypeVar
 
 from codebase_map.fingerprint import named_hashes
 from codebase_map.graph.models import Edge, EdgeType, LayerType, Node, NodeType
@@ -160,8 +160,6 @@ _TYPE_CONTINUES_AFTER = ("=", "|", "&", ",", "<", "?", ":", "extends")
 _TYPE_CONTINUES_BEFORE = ("|", "&", "?", ":", "extends")
 _IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
 _WORD = re.compile(r"[\w$]+")
-_BACKTICK = re.compile(r"(?<!\\)((?:\\\\)*)`")  # not the escaped one of `\``
-INNER = "\0"  # stands for a "`" in ``mark_inner_templates``
 _EXPORT_DEFAULT_NAME = re.compile(
     r"^\s*export\s+default\s+(?P<name>[A-Za-z_$][\w$]*)\s*;?\s*$"
 )
@@ -275,6 +273,8 @@ _ROUTE_DECORATORS = {
 # treated as a declaration without a body.
 _MAX_SIGNATURE_LINES = 60
 
+_Lines = TypeVar("_Lines", bound="_CodeLines")
+
 
 class _CodeLines:
     """Read a file line by line and tell code from strings and comments.
@@ -295,7 +295,7 @@ class _CodeLines:
 
     def __init__(self, nested: bool = True) -> None:
         self.in_block_comment = False
-        self._nested = nested  # False: every "`" ends the open template literal
+        self.nested = nested  # False: every "`" ends the open template literal
         # The open template literals, the innermost last. Each has the number of
         # "{" open in its `${...}`: 0 in the text of the literal.
         self.templates: list[int] = []
@@ -309,7 +309,14 @@ class _CodeLines:
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     @classmethod
     def clean_all(cls, lines: list[str]) -> list[tuple[str, str]]:
-        """``clean`` for every line of a file.
+        """``clean`` for every line of a file."""
+        return cls.read_all(lines)[1]
+
+    @classmethod
+    def read_all(
+        cls: type[_Lines], lines: list[str]
+    ) -> tuple[_Lines, list[tuple[str, str]]]:
+        """The same, and what read them.
 
         A file that seems to end inside a template literal was misread somewhere,
         which hides all that follows. It is then read again by the simpler rule
@@ -320,7 +327,7 @@ class _CodeLines:
         if cleaner.templates:
             cleaner = cls(nested=False)
             cleaned = [cleaner.clean(line) for line in lines]
-        return cleaned
+        return cleaner, cleaned
 
     def clean(self, line: str) -> tuple[str, str]:
         code: list[str] = []
@@ -341,7 +348,7 @@ class _CodeLines:
                 end = line.find("*/", index)
                 stop = length if end < 0 else end + 2
                 for position in range(index, stop):
-                    # kept for ``mark_inner_templates``, which looks for each "`"
+                    # kept for ``read_templates``, which looks for each "`"
                     mark = bool(self.templates) and line[position] == "`"
                     emit(line[position], mark)
                 self.in_block_comment = end < 0
@@ -413,7 +420,7 @@ class _CodeLines:
         if mark.group() == "`":
             self.templates.pop()
             self._remember('"')  # to the code around it a value, like a string
-        elif self._nested:
+        elif self.nested:
             self.templates[-1] = 1
             self._remember("{")
         return mark.end()
@@ -521,31 +528,6 @@ class _CodeLines:
                 return position
             position += 1
         return -1
-
-
-# HC-AI | ticket: FDD-TOOL-CODEMAP
-def mark_inner_templates(text: str) -> str:
-    """``text`` with ``INNER`` for each "`" that is inside a template literal.
-
-    The "`" that are left start and end a literal, so that a search which pairs
-    each one with the next finds the whole of it. Same length, so positions hold.
-    """
-    if "${" not in text:
-        return text
-    lines = text.split("\n")
-    for number, (code, calls) in enumerate(_CodeLines.clean_all(lines)):
-        # only ``calls`` shows the inside of a literal; both stop at a comment
-        inner = {
-            mark.end()
-            for mark in _BACKTICK.finditer(calls)
-            if code[mark.end() - 1] == " "
-        }
-        if inner:
-            lines[number] = _BACKTICK.sub(
-                lambda mark: mark[1] + (INNER if mark.end() in inner else "`"),
-                lines[number],
-            )
-    return "\n".join(lines)
 
 
 # HC-AI | ticket: FDD-TOOL-CODEMAP

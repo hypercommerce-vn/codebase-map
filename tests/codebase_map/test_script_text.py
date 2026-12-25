@@ -14,7 +14,7 @@ import pytest
 
 from codebase_map.graph.models import EdgeType, Node
 from codebase_map.parsers import typescript_parser
-from codebase_map.parsers.script_text import ScriptText
+from codebase_map.parsers.script_text import INNER, ScriptText, read_templates
 from codebase_map.parsers.typescript_parser import TypeScriptParser
 
 FIXTURES = Path(__file__).parents[1] / "stacks" / "fixtures"
@@ -185,3 +185,45 @@ class TestLinked:
         line = code.count("\n", 0, at) + 1
         column = at - (code.rfind("\n", 0, at) + 1)
         assert ScriptText(code).is_linked(line, column) is linked
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def test_a_long_line_of_data_is_not_searched_for_tickets(monkeypatch) -> None:
+    """The time of that search grows with the square of the line."""
+
+    class Asked(list):
+        search = list.append
+
+    asked = Asked()
+    monkeypatch.setattr(typescript_parser, "_FDD_PATTERN", asked)
+    line = f'  const icon = "data:image/png;base64,{"iVBOR//A" * 20_000}"; save(1);'
+    read = ScriptText(f"function go() {{\n{line}\n}}\n")
+    assert read.is_searched(2, line.index("save("))
+    assert not read.is_searched(2, line.index("iVBOR"))
+    assert asked == []
+
+
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+def test_read_templates() -> None:
+    text = "a = `x ${b + 'y'} z`;\nc = `${d ? `e` : 1}`;\nf = `g`;\n"
+    marked, literals = read_templates(text)
+    assert marked == text.replace("`e`", f"{INNER}e{INNER}")
+    assert [text[start:end] for start, end in literals] == [
+        "`x ${b + 'y'} z`",
+        "`${d ? `e` : 1}`",
+        "`g`",
+    ]
+    parts = [
+        [(text[start:end], quoted) for start, end, quoted in part]
+        for part in literals.values()
+    ]
+    assert parts == [
+        [("`x ${", False), ("'y'", True), ("} z`", False)],
+        [("`${", False), ("`e`", False), ("}`", False)],
+        [("`g`", False)],
+    ]
+
+
+def test_read_templates_when_the_parser_lost_its_way() -> None:
+    text = "a = `${b`;\nc = 1;\n"
+    assert read_templates(text) == (text, {})
