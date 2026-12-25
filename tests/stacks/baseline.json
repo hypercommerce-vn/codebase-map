@@ -905,20 +905,13 @@
       "uncalled": 1
     },
     "missing_functions": [
-      "src/routes/api/customers.ts:GET",
-      "src/server/auth.ts:loginFn",
-      "src/server/customers.ts:createCustomer",
-      "src/server/customers.ts:getCustomers"
+      "src/routes/api/customers.ts:GET"
     ],
     "missing_calls": [
-      "src/routes/api/customers.ts:GET>src/server/customers.ts:findCustomers",
-      "src/routes/customers.tsx:handleAdd>src/server/customers.ts:createCustomer",
-      "src/routes/login.tsx:LoginPage>src/server/auth.ts:loginFn",
-      "src/server/customers.ts:getCustomers>src/server/customers.ts:findCustomers"
+      "src/routes/api/customers.ts:GET>src/server/customers.ts:findCustomers"
     ],
     "missing_module_calls": [
       "src/routes/customers.tsx:@module>src/routes/customers.tsx:CustomersPage",
-      "src/routes/customers.tsx:@module>src/server/customers.ts:getCustomers",
       "src/routes/login.tsx:@module>src/routes/login.tsx:LoginPage"
     ],
     "missing_endpoints": [
@@ -935,41 +928,24 @@
       "src/routes/customers.tsx:handleAdd <- src/routes/customers.tsx:@module",
       "src/routes/login.tsx:LoginPage <- src/routes/login.tsx:@module",
       "src/server/auth.ts:loginFn <- src/routes/login.tsx:@module",
-      "src/server/auth.ts:loginFn <- src/routes/login.tsx:LoginPage",
       "src/server/customers.ts:createCustomer <- src/routes/customers.tsx:@module",
-      "src/server/customers.ts:createCustomer <- src/routes/customers.tsx:CustomersPage",
-      "src/server/customers.ts:createCustomer <- src/routes/customers.tsx:handleAdd",
-      "src/server/customers.ts:findCustomers <- src/routes/api/customers.ts:GET",
-      "src/server/customers.ts:findCustomers <- src/routes/customers.tsx:@module",
-      "src/server/customers.ts:findCustomers <- src/server/customers.ts:getCustomers",
-      "src/server/customers.ts:getCustomers <- src/routes/customers.tsx:@module"
+      "src/server/customers.ts:findCustomers <- src/routes/api/customers.ts:GET"
     ],
     "impact_extra": [
       "src/server/customers.ts:findCustomers <- src/routes/api/customers.ts:@module",
       "src/server/customers.ts:findCustomers <- src/server/customers.ts:@module"
     ],
-    "impact_no_node": [
-      "src/server/auth.ts:loginFn",
-      "src/server/customers.ts:createCustomer",
-      "src/server/customers.ts:getCustomers"
-    ],
+    "impact_no_node": [],
     "impact_unknown": [
       "src/routes/customers.tsx:CustomersPage",
-      "src/routes/login.tsx:LoginPage",
-      "src/server/auth.ts:loginFn",
-      "src/server/customers.ts:createCustomer",
-      "src/server/customers.ts:getCustomers"
+      "src/routes/login.tsx:LoginPage"
     ],
-    "impact_wrong": [
-      "src/server/customers.ts:findCustomers"
-    ],
+    "impact_wrong": [],
     "silent_partial": [
       "src/server/customers.ts:findCustomers"
     ],
     "false_safe": [],
-    "needless_unknown": [
-      "src/routes/api/customers.ts:GET"
-    ],
+    "needless_unknown": [],
     "name_lookup_differs": [],
     "fp_nodes": [],
     "fp_edges": [

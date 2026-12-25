@@ -31,6 +31,7 @@ from codebase_map.parsers.typescript_parser import (
     TypeScriptParser,
     _CodeLines,
 )
+from codebase_map.parsers.wrapped_values import FoundIn, Wrapped
 
 INNER = "\0"  # stands for a "`" in the text of ``read_templates``
 _BACKTICK = re.compile(r"(?<!\\)((?:\\\\)*)`")  # not the escaped one of `\``
@@ -53,6 +54,7 @@ class _Reading(TypeScriptParser):
         self.declared: list[tuple[int, int]] = []
         self.named: list[tuple[int, str, int]] = []  # (segment, name, its line)
         self._segment = 0
+        self.wrapped: list[Wrapped] = []
 
     def _one_of_each_name(  # type: ignore[override]
         self, values: list[FunctionValue], code: str
@@ -85,6 +87,12 @@ class _Reading(TypeScriptParser):
 
     def _mark_objects(self, nodes, in_code, in_source, shared) -> None:
         self.calls = in_code[0]
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    # They change nothing about where the parser looks for calls
+    def _add_wrapped(self, file: FoundIn, values: list[Wrapped], make) -> list[Node]:
+        self.wrapped = values
+        return []
 
     # What an edge or a node holds is of no use here
     def _mark_receivers(self, *args) -> None:
@@ -128,6 +136,10 @@ class ScriptText:
         for text in code:
             self._line_offsets.append(self._line_offsets[-1] + len(text) + 1)
         self._note_names(read.named)
+        for value in read.wrapped:
+            line = bisect_right(self._line_offsets, value.at)
+            column = value.at - self._line_offsets[line - 1]
+            self._names.setdefault((line, value.name), set()).add(column)
 
     # HC-AI | ticket: FDD-TOOL-CODEMAP
     def _note_names(self, named: list[tuple[int, str, int]]) -> None:

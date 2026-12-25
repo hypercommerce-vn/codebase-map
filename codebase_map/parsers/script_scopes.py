@@ -63,7 +63,7 @@ class Scopes:
 
     def __init__(self, code: str, calls: str, reader: _Reader) -> None:
         self.code = code
-        self._calls = calls
+        self.calls = calls
         self._reader = reader
         self._variables: dict[str, list[_Variable]] = {}
         self._places: dict[str, list[int]] = {}  # of every name
@@ -148,7 +148,7 @@ class Scopes:
         start = max(self.code.rfind("`", 0, at), 0)
         if (name, start) not in self._in_text:
             end = self.code.find("`", at)
-            text = self._calls[start : end if end > 0 else None]
+            text = self.calls[start : end if end > 0 else None]
             word = rf"(?<![\w$.]){re.escape(name)}(?![\w$])(?!\s*(?:\?\.|\.))"
             self._in_text[name, start] = re.search(word, text) is not None
         return self._in_text[name, start]

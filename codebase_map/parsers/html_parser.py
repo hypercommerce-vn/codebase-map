@@ -23,6 +23,7 @@ from codebase_map.parsers.typescript_parser import (
     ES_MODULE,
     TypeScriptParser,
 )
+from codebase_map.parsers.wrapped_values import one_of_each_id
 
 # The builder matches extensions case-sensitively; Windows tools write .HTM
 HTML_EXTENSIONS = (".html", ".htm", ".HTML", ".HTM")
@@ -146,6 +147,7 @@ class HtmlParser(TypeScriptParser):
             code_line = first_line + body.count("\n")
             padded = "\n" * (first_line - 1) + _prepare(body)
             parsed.append(super()._parse_source(padded, file_path, base_module))
+        one_of_each_id(parsed, lambda node_id: _MINIFIED_SUFFIX in node_id)
         self._one_of_each_id(parsed, file_path, base_module)
         for found in parsed:
             for node in found[0]:
@@ -261,6 +263,7 @@ class HtmlParser(TypeScriptParser):
         object of the page (``App.reset()``) are linked first.
         """
         own = {node.name: node.id for node in nodes if not node.parent_class}
+        wrapped = {node.id for node in nodes if "wrapped" in node.metadata}
         linked: list[Edge] = []
         for edge in super()._link_calls(nodes, edges):
             if edge.edge_type is not EdgeType.IMPORTS:
@@ -271,7 +274,14 @@ class HtmlParser(TypeScriptParser):
                     is_foreign = "module_level" in edge.metadata
                 if is_foreign and name in own:
                     continue
-                edge.target = name if is_foreign else own.get(name, name)
+                target = own.get(name, name)
+                # HC-AI | ticket: FDD-TOOL-CODEMAP
+                # not for a parameter of that name, nor for the call in a wrapped
+                # value that counts for the file as well: see the builder
+                unsure = "hidden" in edge.metadata or "in_wrapped" in edge.metadata
+                if unsure and target in wrapped:
+                    target = name
+                edge.target = name if is_foreign else target
             linked.append(edge)
         return linked
 
