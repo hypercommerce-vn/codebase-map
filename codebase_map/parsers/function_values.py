@@ -60,6 +60,12 @@ _LISTED = re.compile(rf"(?P<name>{_NAME})(?![\w$])\s*(?=[,}}]|(?:as|satisfies)\b
 _QUOTED = re.compile(r"[\"'](?P<text>\s*)[\"']")
 _WORD_PART = re.compile(r"[\w$]")
 _SPACE = re.compile(r"\s*")
+# HC-AI | ticket: FDD-TOOL-CODEMAP
+# What follows a variable that is declared, and the parts of `{ "a": b, ...c }`
+_DECLARED = re.compile(r"\s*(?:=(?![=>])|:)")
+_DECLARED_NAME = re.compile(rf"(?P<name>{_NAME})\s*(?:=(?![=>])|[:!,;]|\n|\Z)")
+_NAME_IN_PATTERN = re.compile(rf"(?:\.\.\.\s*)?(?P<name>{_NAME})")
+_KEY_IN_PATTERN = re.compile(r"(?:[\w$]+|\"[^\"\n]*\"|'[^'\n]*'|\[[^\]\n]*\])\s*:\s*")
 # A "{" after one of these belongs to a return type, not to the function body
 _TYPE_AHEAD = re.compile(r"(?:[:|&<,(\[?]|=>|\b(?:is|extends|keyof|readonly))\s*\Z")
 
@@ -397,6 +403,41 @@ class _Reader:
             return 0
         is_cast = _CAST.search(code[max(start - 80, 0) : start])
         return position if is_cast or _CALLED.match(code, position) else 0
+
+    # HC-AI | ticket: FDD-TOOL-CODEMAP
+    def declared(self, start: int) -> set[str]:
+        """`a` and `c` of `const a = f(1, 2), { b: c } = x`; "const" ends at ``start``.
+
+        It is rather one name too many, as `B` of `const a: Map<A, B, C> = x`.
+        """
+        code, names = self.code, set()
+        end = self._statement_end(start)
+        while end < len(code) and code.count("`", start, end) % 2:
+            end = self._statement_end(end + 1)  # a template literal has line breaks
+        while start < end:
+            start = self._skip_space(start)
+            is_pattern = code.startswith(("{", "["), start) and start in self._after
+            if is_pattern and _DECLARED.match(code, self._after[start]):
+                names |= self._names_in_pattern(start)
+            elif found := _DECLARED_NAME.match(code, start):
+                names.add(found["name"])
+            start = self.closing(start, ",") + 1
+        return names
+
+    def _names_in_pattern(self, opening: int) -> set[str]:
+        """`a`, `c`, `d` and `e` of `{ a = 1, b: c, x: [d], ...e }`."""
+        code, names = self.code, set()
+        position = opening
+        while position < len(code) and code[position] in "{[,":
+            start = self._skip_space(position + 1)
+            key = _KEY_IN_PATTERN.match(code, start) if code[opening] == "{" else None
+            start = key.end() if key else start
+            if code.startswith(("{", "["), start):
+                names |= self._names_in_pattern(start)
+            elif found := _NAME_IN_PATTERN.match(code, start):
+                names.add(found["name"])
+            position = self.closing(start, ",")
+        return names
 
     def _skip_space(self, start: int) -> int:
         match = _SPACE.match(self.code, start)

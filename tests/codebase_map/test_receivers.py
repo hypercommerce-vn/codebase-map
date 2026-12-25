@@ -562,6 +562,11 @@ class TestWhichFunction:
             "export const a = 1,\n  NAME = make();",
             "export const { NAME } = make();",
             "export const {\n  a,\n  b: NAME,\n} = make();",
+            "export const a = f(1, 2), NAME = make();",
+            "export const a = {\n  b: 1,\n}, NAME = make();",
+            "export const a = `\n  b\n`, NAME = make();",
+            "export const { a: { b, c: [NAME] } = {} } = make();",
+            "export const { a, ...NAME } = make();",
         ],
     )
     def test_an_own_export_hides_the_one_passed_on(
@@ -577,7 +582,18 @@ class TestWhichFunction:
         assert _used(_build(tmp_path, files), "page.ts") <= {"a.load"}
 
     @pytest.mark.parametrize(
-        "own", ["class NAME {}", "enum NAME { A }", "export default class NAME {}"]
+        "own",
+        [
+            "class NAME {}",
+            "enum NAME { A }",
+            "export default class NAME {}",
+            "const NAME = make();\nexport const a = { users, NAME, orders };",
+            "export const a = on ? other : NAME;",
+            "export const a = create(config, NAME, { b: 1 });",
+            'export const a = { NAME: "Name", b: 1 };',
+            "export const { a = NAME, NAME: b } = make();",
+            "export const a = 1\nconst b = 2, NAME = 3",
+        ],
     )
     def test_what_is_not_exported_by_name_hides_nothing(
         self, tmp_path: Path, own: str

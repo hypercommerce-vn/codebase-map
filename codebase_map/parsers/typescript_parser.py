@@ -138,16 +138,10 @@ _EXPORTED_VARIABLE = re.compile(
 # What a file exports where it declares it: that hides the same name of `export *`
 _OWN_EXPORT = re.compile(
     r"^[ \t]*(?:@[\w$.]+(?:\([^()\n]*\))?\s*)*export\s+"
-    r"(?:(?:declare|abstract|async)\s+)*(?:(?P<variables>(?:const|let|var)\s+"
-    r"(?!enum\b)(?:[{\[][^;]*?[}\]]\s*=)?(?:[^,;\n]|,(?:[ \t]*\n)?|\n(?=[ \t]*,))*)"
+    r"(?:(?:declare|abstract|async)\s+)*"
+    r"(?:(?P<variables>const\b(?!\s+enum\b)|let\b|var\b)"
     r"|(?:(?:const\s+)?enum|class|function\b\s*\*?|namespace|module|interface|type"
     r"|import)\s*(?P<name>[A-Za-z_$][\w$]*))",
-    re.MULTILINE,
-)
-# `a` and `b` of `const a = 1, { x: b } = y`
-_VARIABLE_IN_LIST = re.compile(
-    r"(?:\b(?:const|let|var)\s|[,{\[:]|\.\.\.)\s*(?P<name>[A-Za-z_$][\w$]*)"
-    r"(?=\s*(?:[=,}\]:!;]|$))",
     re.MULTILINE,
 )
 # `App` as in `register(App)` or `{ ...App }`, but not `App.save`
@@ -1366,9 +1360,10 @@ class TypeScriptParser(BaseParser):
         if any("star" in edge.metadata for edge in edges):
             names = {name for name, own in exports.items() if name == own}
             for match in _OWN_EXPORT.finditer(code):
-                listed = _VARIABLE_IN_LIST.finditer(match["variables"] or "")
-                names.update([match["name"]] if match["name"] else ())
-                names.update(found["name"] for found in listed)
+                if match["variables"]:
+                    names.update(reader.declared(match.end()))
+                else:
+                    names.add(match["name"])
             metadata["own"] = sorted(names)
         edges.append(Edge("", "", EdgeType.IMPORTS, metadata))
 

@@ -188,8 +188,9 @@ Limits. The parsers read source text; they do not run it or type-check it:
   (`const api = { save, load: loadAll }`) or a whole module
   (`import * as api`), in the same file or imported from another. It is not
   when `api` is any other object (`repo = new Repo()`, `this.http`,
-  `api.inner`), is written directly in `export default { … }`, or has the
-  function under a quoted key (`{ "save": save }`).
+  `api.inner`), is written directly in `export default { … }`, has the
+  function under a quoted key (`{ "save": save }`), or gets it from another
+  object that is spread (`{ ...authApi, ...spotsApi }`).
 - When the calling file itself declares or imports a function called `save`,
   `api.save()` is linked to that one as well, unless `api` is an object of the
   same file with the method written in it. In an HTML page only an imported

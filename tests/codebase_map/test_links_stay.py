@@ -259,6 +259,8 @@ OPEN = {
     "method": CLASS % "go(o) {\n    o.save();\n  }",
     "method that hands on": CLASS % "go(o) { run(o.save); }",
     "getter": CLASS % "get go() {\n    return this.o.save;\n  }",
+    "getter of a route": "@Controller()\n"
+    + CLASS % "get go() {\n    return this.o.save;\n  }",
     "decorator": CLASS % "@On(o.save)\n  go() { return 1; }",
     "two on a line": "export const App = "
     "{ a() { api.save(); }, b(o) { o.save(); } };\n",
@@ -266,6 +268,8 @@ OPEN = {
     "{ b(o) { o.save(); }, a() { api.save(); } };\n",
     "two arrows on a line": "export const a = () => api.save(), b = (o) => o.save();\n",
     "next to a function": "export const App = { a: () => api.save(), b: o.save };\n",
+    "by index next to one": "export const App = "
+    "{ a: () => api.save(), b: o['save'] };\n",
     "called next to one": "export const App = { a: () => api.save(), b: o.save() };\n",
 }
 KNOWN = {
@@ -296,6 +300,26 @@ def test_an_inner_function_that_calls_itself(
     graph = _build(tmp_path, {"a.ts": API, "k.ts": code})
     [match] = ImpactAnalyzer(graph).report("a.api.save").matches
     assert match.mentions["at"] == at
+
+
+def test_an_inner_method_that_calls_what_it_is_given(tmp_path: Path) -> None:
+    """`save()` in the method `save` is the parameter, no call of itself."""
+    code = "export function hook(save) {\n  api.save();\n  const o = {\n"
+    code += "    save() {\n      save();\n    },\n  };\n  return o;\n}\n"
+    files = {"a.ts": API, "k.ts": 'import { api } from "./a";\n' + code}
+    [match] = ImpactAnalyzer(_build(tmp_path, files)).report("a.api.save").matches
+    assert "k.ts:6" in match.mentions["at"]
+
+
+def test_a_recursion_that_another_class_can_take_over(tmp_path: Path) -> None:
+    """`self.visit()` in `Walker.visit` runs the `visit` of a subclass."""
+    code = "class Walker:\n    def visit(self, node):\n        self.visit(node.next)\n"
+    (tmp_path / "a.py").write_text(code, encoding="utf-8")
+    code = "from a import Walker\nclass Printer(Walker):\n"
+    code += "    def visit(self, node):\n        return node\n"
+    (tmp_path / "k.py").write_text(code, encoding="utf-8")
+    graph = GraphBuilder(Config.auto_detect(tmp_path), use_cache=False).build()
+    assert graph.metadata["mentions"]["visit"]["at"] == ["a.py:3"]
 
 
 def _impact_of_save(root: Path, code: str, place: str) -> NodeImpact:
