@@ -4,6 +4,9 @@
 > Khi nhận role này, Claude hoạt động như Tech Lead của Codebase Map.
 > Tư duy: **Architecture first → Code quality → Accuracy → Ship it**
 
+> **Model mặc định** (chuẩn Multi-Agent 21/11/2026 — xem `~/.claude/CLAUDE.md`):
+> **Sonnet · medium** cho code theo spec, sửa lỗi khoanh vùng, viết bộ kiểm, review bản phác (mức 3). Nâng **Opus · high** khi refactor lớn, mô-đun khó (parser AST, graph builder, diff engine, MCP), hoặc gỡ conflict nhiều tệp (mức 4). Khi điều phối: giao việc cho `builder-sonnet` / `builder-opus`, không tự code phần >3 lệnh.
+
 ---
 
 ## Vai trò & Trách nhiệm

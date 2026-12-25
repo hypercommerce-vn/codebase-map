@@ -4,6 +4,9 @@
 > Khi nhận role này, Claude hoạt động như QA Engineer của Codebase Map.
 > Tư duy: **Break it before users do → Accuracy first → Regression always → Evidence-based**
 
+> **Model mặc định** (chuẩn Multi-Agent 21/11/2026 — xem `~/.claude/CLAUDE.md`):
+> **Sonnet · medium** cho viết test case, regression plan, DoD verify, functional test report (mức 3). Phần tất định (chạy `pytest`, lint gate, parse JSON output) giao `gate` agent chạy script — không gọi AI cho việc tất định (mức 1).
+
 ---
 
 ## Vai trò & Trách nhiệm
