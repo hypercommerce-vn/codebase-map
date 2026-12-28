@@ -38,6 +38,14 @@ Tất cả sprints COMPLETE (85 SP, 582 tests):
 
 ---
 
+## 🎓 CBM-COURSE — Khoá học doanh nghiệp (project riêng từ 27/12/2026)
+
+- Khoá học cho doanh nghiệp dùng Claude, học viên không chuyên IT. Từ 27/12/2026, theo yêu cầu của CEO, khoá học là project riêng ở kho riêng tư, có tệp điều phối, tệp trạng thái và bảng điều hành riêng. Đề án, giáo trình và tài liệu không nằm trong repo này vì repo công khai; repo này chỉ giữ dòng trạng thái và phần liên quan tới Codebase Map.
+- Phần của Codebase Map: khoá học dùng tính năng đọc hàm JavaScript trong tệp `.html` (PR #176, merged 24/12/2026, `e2245af`), nhờ đó Codebase Map đọc được công cụ chỉ gồm một trang web.
+- Đo ngày 24/12/2026 trên một ứng dụng thử nghiệm 12 tệp Python (bản `main` đã gồm PR #151 và #183): `impact` ra 9 nơi dùng của hàm tính giá. Sau một lần sửa, `features` chuyển 2 trong 4 tiêu chí sang cần kiểm lại; 2 tiêu chí còn lại phụ thuộc vào chỗ sửa qua dữ liệu dùng chung nhưng vẫn ghi đã kiểm, tức CBM chưa thấy loại phụ thuộc này.
+
+---
+
 ## 🌐 CBM-WEB — Website dự án v0.1 (✅ design 15/11 · PR #152 merged 16/11/2026 · chờ deploy)
 
 - Thư mục `website/`, nhánh `feat/cbm-website`. Landing tĩnh song ngữ (`/` VI, `/en/` EN) + demo thật `/demo/`.
