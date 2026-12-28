@@ -816,6 +816,21 @@ a:hover { text-decoration: underline; }
         <strong style="color:var(--text);">Phát hiện khi làm:</strong> parser Python đọc nhầm comment tài liệu có chữ <code>flow:</code> thành chú thích flow → demo hiện chip "name1, name2" (<code>python_parser.py</code> <code>_FLOW_PATTERN</code>). ✅ Đã sửa ở PR #148 (merge 15/11), nhánh website đã merge main và build lại: demo hết chip giả.
       </div>
     </div>
+    <!-- HC-AI | ticket: FDD-TOOL-CODEMAP -->
+    <div class="sprint-card" style="border-left: 3px solid #0d9488;">
+      <div class="sprint-card-header">
+        <h3>CBM-COURSE · Khoá học doanh nghiệp</h3>
+        <span class="badge active">Project riêng từ 27/12/2026</span>
+      </div>
+      <p>Khoá học cho doanh nghiệp dùng Claude, học viên không chuyên IT. Từ 27/12/2026, theo yêu cầu của CEO, khoá học là project riêng ở kho riêng tư và được theo dõi trên bảng điều hành riêng. Board này chỉ giữ dòng trạng thái và phần liên quan tới Codebase Map.</p>
+      <div style="margin-top:10px; padding:8px 10px; background:var(--bg-muted); border-radius:6px; font-size:11px; color:var(--text-muted);">
+        <strong style="color:var(--text);">Phần của Codebase Map:</strong>
+        <ul style="margin:4px 0 0 16px; padding:0;">
+          <li>✅ <a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a> đã merge 24/12/2026: đọc được hàm JavaScript trong công cụ chỉ gồm một trang web (một tệp <code>.html</code>). Khoá học dùng tính năng này</li>
+          <li>Đo ngày 24/12/2026 trên một ứng dụng thử nghiệm 12 tệp Python: <code>impact</code> ra 9 nơi dùng của hàm tính giá. Sau một lần sửa, <code>features</code> chuyển 2 trong 4 tiêu chí sang cần kiểm lại; 2 tiêu chí còn lại phụ thuộc vào chỗ sửa qua dữ liệu dùng chung nhưng vẫn ghi đã kiểm, tức CBM chưa thấy loại phụ thuộc này</li>
+        </ul>
+      </div>
+    </div>
   </div>
 
   <!-- ═══ CBM Claude Integration Initiative Panel ═══ -->
@@ -2205,6 +2220,10 @@ a:hover { text-decoration: underline; }
     <div class="tl-item">
       <div class="tl-date">25/12/2026 · Parser</div>
       <div class="tl-content"><strong>Bản đồ nối được lời gọi qua đối tượng giữa các tệp TS/JS</strong> (<a href="https://github.com/hypercommerce-vn/codebase-map/pull/182" target="_blank">PR #182</a>, gồm cả <a href="https://github.com/hypercommerce-vn/codebase-map/pull/180" target="_blank">#180</a>, ⏳ chờ CEO duyệt): <code>impact</code> nay liệt kê nơi gọi <code>bookings.create()</code> ở tệp khác, cả khi đối tượng chỉ liệt kê hàm như <code>{ create, cancel: cancelBooking }</code>. Đối chiếu trình biên dịch TypeScript: hai dự án thật 165/165 lời gọi qua import (trước là 0), không mất liên kết nào của bản trước; hai dự án ghép đối tượng bằng <code>{ ...a, ...b }</code> chưa nối được (0/105), vẫn báo "chưa biết". Tên bị che hoặc đối tượng bị gán đè thì không nối thêm. Gộp với <code>main</code> phải viết lại phần lõi theo cấu trúc mới; rà soát độc lập 90/100. Sửa kèm lỗi dựng bản đồ dừng trên Python 3.9 có từ PR #188.</div>
+    </div>
+    <div class="tl-item">
+      <div class="tl-date">27/12/2026 · CBM-COURSE</div>
+      <div class="tl-content"><strong>Khoá học doanh nghiệp tách thành project riêng</strong> theo yêu cầu của CEO: kho riêng tư, ngoài repo này, có bảng điều hành riêng. Repo công khai này chỉ giữ dòng trạng thái và phần liên quan tới Codebase Map: khoá học dùng tính năng đọc công cụ chỉ gồm một trang web của <a href="https://github.com/hypercommerce-vn/codebase-map/pull/176" target="_blank">PR #176</a>.</div>
     </div>
   </div>
 
